@@ -1,0 +1,37 @@
+name: Discover Edge configuration on both APIM versions
+on:
+  push:
+    branches: [validation/edge-api-102]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        apim: ["4.13.6", "4.14.0-alpha.1"]
+    env:
+      APIM_VERSION: ${{ matrix.apim }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start disposable APIM
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          make init
+          docker compose -p edge102 -f docker-compose.yml up -d --wait --wait-timeout 360 apim-management-api
+      - name: Read Edge API responses and try native configuration
+        run: python3 -I .github/validation/edge_discovery.py
+      - name: Remove the disposable stack
+        if: always()
+        run: |
+          docker compose -p edge102 -f docker-compose.yml down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=edge102)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=edge102)"
+          rm -f .env
