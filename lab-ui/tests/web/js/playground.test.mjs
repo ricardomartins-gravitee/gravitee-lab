@@ -634,14 +634,17 @@ test("a Deploy at work says so on its button, with the verb of its job", async (
 const LINES = [{ name: "My Account", state: "ok", detail: "Connected", target: { kind: "platform", id: "my-account" } },
   { name: "Hybrid gateway", state: "warn", detail: "None in Development", fix: "gateway" },
   { name: "Cloud Token", state: "warn", detail: "Not set", fix: "token" },
-  { name: "Malt server", state: "warn", detail: "Needs settings", target: { kind: "addon", id: "malt" }, file: "addons/malt/.env" }];
+  { name: "Malt server", state: "warn", detail: "Needs settings", target: { kind: "addon", id: "malt" }, file: "addons/malt/.env" },
+  { name: "Acme Hostels", state: "warn", detail: "Needs settings: HOTELS_KEY", target: { kind: "playground", id: "hotels" }, file: "playgrounds/hotels/.env" }];
 const lines = () => section.querySelectorAll(".pg-prep-item").map((li) => [text(li.querySelector(".pg-prep-name")),
-  li.classList.contains("warn") ? "needs you" : li.classList.contains("auto") ? "start" : "in place", li.querySelectorAll(".pg-prep-action .icon-btn").map((b) => b.getAttribute("data-tip"))]);
+  li.classList.contains("warn") ? "needs you" : li.classList.contains("auto") ? "start" : "in place", li.querySelectorAll(".pg-prep-action .icon-btn").map((b) => b.getAttribute("data-settings") || b.getAttribute("data-tip"))]);
 
 test("Before you start is read for the place, and a line that a form answers offers it: a plus for the gateway, a key for the Cloud Token", async () => {
   await visit({ ...off }, { kept: DEV.id, places: [BARE, TEST, OTHER, SLOW], checks: (query) => (query ? LINES : []) });
   assert.deepEqual(lines(), [["Hybrid gateway", "needs you", ["Create hybrid gateway"]], ["Cloud Token", "needs you", ["Add Cloud Token"]],
-    ["Malt server", "needs you", ["Settings"]], ["My Account", "in place", []]]);
+    ["Malt server", "needs you", ["addon:malt"]], ["Acme Hostels", "needs you", ["playground:hotels"]], ["My Account", "in place", []]]);
+  assert.equal(section.querySelectorAll(".pg-prep-action .btn").length, 0, "a setting of the playground's own is not the license");
+  assert.equal(section.querySelector('.pg-prep-name a[href="#/playgrounds/hotels"]'), null, "the playground's own line does not lead to its own page");
   assert.equal(section.querySelector('.pg-prep-name a[href="#/cloud/my-account"]').textContent, "My Account", "the platform leads to its row");
   assert.deepEqual(buttons().at(-1), ["Start", "Set up a gateway in Development (My Account) first"]);
   await leave();
@@ -1334,16 +1337,15 @@ test("a Lab that reads a level other than the playground's says so, and what to 
   await leave();
 });
 
-test("what it uses of this machine is one line among what Start does, in its author's words, once each and cut", async () => {
+test("what it uses of this machine is one line among what Start does, in its author's words, once each and whole, under its name", async () => {
   const use = (service, why) => ({ service, what: ["runs privileged"], why });
   await visit({ ...off, uses_machine: [use("kea", "Runs nested containers"), use("kea-agent", "Runs nested containers"), use("socket", "Reads the Docker socket")] }, { platforms: [], places: [] });
   const line = prepared().find((one) => one.name === "Uses this machine");
-  assert.deepEqual([line.kind, line.action], ["auto", "Runs nested containers, Reads the Docker socket"]);
+  assert.deepEqual([line.kind, line.action, line.sub], ["auto", "", "Runs nested containers, Reads the Docker socket"]);
   await leave();
   const long = "x".repeat(300);
   await visit({ ...off, uses_machine: [use("kea", long)] }, { platforms: [], places: [] });
-  const cut = prepared().find((one) => one.name === "Uses this machine").action;
-  assert.ok(cut.length <= 120 && cut.endsWith("\u2026"), "the author's text is cut");
+  assert.equal(prepared().find((one) => one.name === "Uses this machine").sub, long, "the author's text is whole");
   await leave();
   await visit({ ...off, uses_machine: [use("kea", HOSTILE)] }, { platforms: [], places: [] });
   assert.equal(section.querySelectorAll("img").length, 0, "text, never markup");
@@ -1415,6 +1417,6 @@ test("a catalog's name and the author's words are text, never markup, in the hea
   const named = section.querySelectorAll(".pairs a").find((link) => link.getAttribute("href").startsWith("#/catalogs/"));
   assert.equal(text(named), HOSTILE, "as text, whole");
   assert.ok(prepared().some((line) => line.name === `Needs the catalog ${HOSTILE}`));
-  assert.ok(prepared().some((line) => line.action === HOSTILE));
+  assert.ok(prepared().some((line) => line.sub === HOSTILE));
   await leave();
 });
