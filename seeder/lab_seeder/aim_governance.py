@@ -265,8 +265,10 @@ class Governance:
                 raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
                                 "delete it, the seed leaves it alone")
             if found is None:
+                # 4.14.0 requires timeToRunSeconds on create too; the file does not give it, so a default is sent
+                create = {**body, **({"timeToRunSeconds": 3600} if chosen == "rules" and "timeToRunSeconds" not in body else {})}
                 with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
-                    made = self.aim.post("/approval-rules", json=body).json()
+                    made = self.aim.post("/approval-rules", json=create).json()
                     record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
                 log(SECTION, f"✓ Approval rule created: {name}")
                 controls.touched()

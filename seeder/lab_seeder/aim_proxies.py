@@ -620,13 +620,20 @@ class McpProxies:
                 record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
         enabled = bool(spec.get("fga"))
-        toggled = self.g.aim.get(f"/mcp-proxies/{found['id']}").json().get("fgaEnabled", False) != enabled
+        state = self.g.aim.get(f"/mcp-proxies/{found['id']}").json()
+        toggled = state.get("fgaEnabled", False) != enabled
         if toggled:
             self.g.aim.put(f"/mcp-studios/{found['id']}/fga", json={"enabled": enabled})
+        approval = spec.get("humanApproval")
+        hold = approval is not None and bool(approval.get("enabled", True))
+        approval_toggled = approval is not None and self.approval_of(found["id"], state) != hold
+        if approval_toggled:
+            self.g.aim.put(f"/mcp-proxies/{found['id']}/human-approval", json={"enabled": hold})
+            log(SECTION, f"  ✓ Human approval {'on' if hold else 'off'}")
         routed = self.route_http_backends(found["id"])
         settings_changed = self.studio_api_fields(found["id"], name, studio_fields(spec, f"MCP studio {name}"))
         recording = self.studio_analytics(found["id"], analytics)
-        self.deploy(found["id"], toggled or recomposed or routed or settings_changed or recording)
+        self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed or recording)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
         self.subscribe(found["id"], name, subscriptions)
