@@ -2,7 +2,7 @@
   "level": 13,
   "managed": {
     ".catalog/standard.mk": "8d6e95b924a887a6a855be1a5184e339e489a5dcc930f91e69e74461a9e13673",
-    ".github/actions/lab/action.yml": "710837b604b83d07b6f842035e8f5eab03a6f8fb60d6811ebb1f4b729d0f8911",
+    ".github/actions/lab/action.yml": "85a43a63147f00d4337aa5c55b7628a182d8898717262c6d1e02f35c7661ef9c",
     ".github/dependabot.yml": "19a96c12c714bf4648853665627140f2bdc5c825eca83ad30cbce630de7c9a5d",
     ".github/rulesets/default-branch.json": "93a95c25b86c3728d840348e6cb74e87c1a83ce8e88503a8bde6bfef6b219ba7",
     ".github/rulesets/history.json": "5369ff0084ecbb835c8c74e96356b5dedf822403fdad370c3725c7eff9c62f9e",

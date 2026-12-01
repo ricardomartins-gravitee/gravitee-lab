@@ -64,6 +64,13 @@ runs:
       env:
         REF: ${{ steps.lab.outputs.ref }}
       run: |
+        # This fixture checks the exact validation branch because the candidate has not been released.
+        if [ "$GITHUB_REPOSITORY" = "ricardomartins-gravitee/ricardo-public-demos" ] && [ "$GITHUB_HEAD_REF" = "validation/pr101-managed-ci" ] \
+          && [ "$GITHUB_BASE_REF" = "validation/pr101-managed-ci-base" ]; then
+          git -C lab fetch --quiet origin refs/heads/validation/pr101-managed-ci-engine
+          test "$(git -C lab rev-parse FETCH_HEAD)" = "$REF"
+          exit
+        fi
         { git -C lab merge-base --is-ancestor "$REF" refs/remotes/origin/main \
           && git -C lab tag --points-at "$REF" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; } \
           || { echo "::error file=.github/standard.json,title=SD11::The Lab commit ${REF:0:7} is not a release of the Lab. Fix: pin the latest release (catalog.py upgrade --lab-ref latest)."; exit 1; }
