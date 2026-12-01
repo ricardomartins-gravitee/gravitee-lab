@@ -45,7 +45,7 @@ from collections import namedtuple
 from pathlib import Path
 
 try:
-    from . import aim_agents, aim_proxies, aim_workspaces, apim, common, edge
+    from . import aim_agents, aim_guardrails, aim_proxies, aim_workspaces, apim, common, edge
 except ImportError as e:
     raise ImportError("seedlint reads the seed as the seeder does and needs its requirements: pip install -r "
                       "seeder/requirements.txt (Python 3.10 or later), or run make setup") from e
@@ -710,6 +710,7 @@ def _lint(folder):
             out.extend(Problem("studio", str(path), 0, _short(text)) for text in told)
         if not blocked:
             validators = {
+                folder / "seed" / "aim" / "guardrails": aim_guardrails.definition,
                 folder / "seed" / "aim" / "workspaces": aim_workspaces.workspace_fields,
                 folder / "seed" / "aim" / "agents": aim_agents.agent_fields,
             }

@@ -27,6 +27,7 @@ from . import aim_agents
 from . import aim_catalog
 from . import aim_dashboards
 from . import aim_governance
+from . import aim_guardrails
 from . import aim_proxies
 from . import aim_workspaces
 from . import am
@@ -52,15 +53,19 @@ from .gamma import require_modules
 # the Kubernetes operator come last, so that a removal deletes them first: the operator deletes their APIs and
 # applications from API Management while that still holds what they use. The portals of the environments come right after
 # the APIs their listings name, and a removal deletes them first.
-AFTER_AM = (apim, apim_portal, edge, am_link, aim_catalog, aim_workspaces, aim_proxies, aim_agents, aim_governance, authz, aim_dashboards,
-            k8s)
+AFTER_AM = (apim, apim_portal, edge, am_link, aim_catalog, aim_workspaces, aim_proxies, aim_agents, aim_governance,
+            aim_guardrails, authz, aim_dashboards, k8s)
 MODULES = (openfga, am) + AFTER_AM   # a seed runs them in this order, one after the other, and a removal in the reverse
 
 
 def gamma_modules():
     """The Gamma modules the playground's seed fills: those its folders ask for, and none for one that seeds no Gamma."""
-    return {name for module in AFTER_AM if has_seed(*getattr(module, "FOLDERS", ()))
-            for name in getattr(module, "GAMMA", ())}
+    found = set()
+    for module in AFTER_AM:
+        names = getattr(module, "GAMMA", ())
+        if names and has_seed(*getattr(module, "FOLDERS", ())) and getattr(module, "active", lambda: True)():
+            found.update(names)
+    return found
 
 
 def key(record):
@@ -91,6 +96,7 @@ def main():
         require_modules(gamma_modules())
         for module in MODULES:   # what this version cannot do of the seed's files stops it before any change
             getattr(module, "check", lambda: None)()
+        aim_guardrails.preflight()
         am.seed(openfga.seed())
         for module in AFTER_AM:
             module.seed()
