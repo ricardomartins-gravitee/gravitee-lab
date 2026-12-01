@@ -78,17 +78,19 @@ def apis(root):
            "endpointGroups": [{"name": "default", "type": "http-proxy", "loadBalancer": {"type": "ROUND_ROBIN"},
                                "endpoints": [{"name": "fixture", "type": "http-proxy", "weight": 1,
                                               "configuration": {"target": "http://edge-proof-backend:80"}}]}]}
+    legacy = os.environ["APIM_VERSION"] == "4.13.6"
     plan = {"id": str(uuid.uuid4()), "name": PLAN, "description": "Edge proof subscription", "definitionVersion": "V4",
-            "validation": "AUTO", "mode": "STANDARD", "status": "PUBLISHED", "flows": [], "security": {"type": "API_KEY"}}
+            "validation": "AUTO", "mode": "STANDARD", "status": "PUBLISHED", "flows": [], "security": {"type": "API_KEY" if legacy else "KEY_LESS"}}
     write(root, "seed/apim/apis/edge-proof.json", {"api": api, "plans": [plan]})
-    write(root, "seed/apim/applications/caller.yaml", {"name": APP, "description": "Disposable Edge proof caller"})
-    write(root, "seed/apim/subscriptions/proof.yaml", {"subscriptions": [{"api": API_NAME, "plan": PLAN, "application": APP}]})
-    seed(root, "Provision the fixture API, application and subscription")
+    if legacy:
+        write(root, "seed/apim/applications/caller.yaml", {"name": APP, "description": "Disposable Edge proof caller"})
+        write(root, "seed/apim/subscriptions/proof.yaml", {"subscriptions": [{"api": API_NAME, "plan": PLAN, "application": APP}]})
+    seed(root, "Provision the fixture API and plan")
     ids = {row["kind"]: row["id"] for row in records(root)}
     result = session.get(f"{APIS}/{ids['api']}/plans", timeout=20)
     result.raise_for_status()
     plan_id = next(p["id"] for p in result.json()["data"] if p["name"] == PLAN)
-    return {"apiId": ids["api"], "planId": plan_id, "subscriptionId": ids["subscription"]}
+    return {"apiId": ids["api"], "planId": plan_id}
 
 
 def desired(ids):
@@ -115,8 +117,8 @@ def verify(root, ids):
     current = live()
     assert record["before"] is None and record["wrote"] == current
     assert current["reactorUrl"] == FIRST and current["shadowAi"]["reportInterval"] == "PT2M"
-    for key, value in given["proxy"].items():
-        assert current["proxy"][key] == value, f"Edge changed the fixture {key}"
+    from lab_seeder.common import contains
+    assert contains(current["proxy"], given["proxy"]), "Edge changed the fixture proxy"
     output = seed(fresh, "Re-seed the same fixture")
     assert "Edge configuration up to date" in output and live() == current and records(fresh) == [record]
 

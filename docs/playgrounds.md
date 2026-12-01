@@ -642,7 +642,8 @@ shadowAi:
   reportInterval: PT2M
 ```
 
-**API Management 4.14.0-alpha.1** uses per-app interception. Use the app name from the Edge catalog, with domains and routes of its own:
+**API Management 4.14.0-alpha.1** uses per-app interception. Use the app name from the Edge catalog and give it its domains
+and routes. Each route takes a keyless or OAuth2 plan. This example uses a keyless plan:
 
 ```yaml
 gatewayUrl: '${EDGE_GATEWAY_URL}'
@@ -659,7 +660,6 @@ proxy:
           apiPath: /interception/claude
           apiId: '${EDGE_API_ID}'
           planId: '${EDGE_PLAN_ID}'
-          subscriptionId: '${EDGE_SUBSCRIPTION_ID}'
 shadowAi:
   domains:
     - {name: api.example.com}
