@@ -228,6 +228,8 @@ returns before it reads a setting or connects.
 | `apim/shared-policy-groups` | Shared policy group exports, `.json`, deployed before their APIs |
 | `apim/applications` | Applications |
 | `apim/subscriptions` | Subscriptions |
+| `apim/users.yaml` | Users of the platform's own environment |
+| `apim/groups` | Groups of the platform's own environment, with their members |
 | `aim` | Agent Management, in Gamma |
 | `aim/credentials` | Credentials |
 | `aim/providers` | AI providers |
@@ -238,6 +240,7 @@ returns before it reads a setting or connects.
 | `aim/knowledge` | Knowledge |
 | `aim/skills` | Skills |
 | `aim/agents` | Agents |
+| `aim/agent-identity-providers` | Agent Identity Providers, whose client ids can be the identity of an agent |
 | `aim/api-tools` | API tools |
 | `aim/workflow-tools` | Workflow tools, from an Arazzo document |
 | `aim/workspaces` | AI workspaces |
