@@ -1528,7 +1528,7 @@ test("a catalog's name and the author's words are text, never markup, in the hea
 });
 
 
-test("private Start and Apply confirm only their runtime; Update is direct and Stop keeps every runtime's data", async () => {
+test("private Start and settings changes confirm only their sandbox; Update is direct and Stop keeps its data", async () => {
   const { independentAction } = await import("../../../web/js/dialogs/runtimes.js");
   await visit({ ...off, runtime: { mode: "independent", prepared: true } }, { platforms: [], places: [] });
   const item = store.state.playgrounds.find((p) => p.id === "hotels");
@@ -1536,7 +1536,8 @@ test("private Start and Apply confirm only their runtime; Update is direct and S
     server.calls = [];
     const asked = independentAction(item, verb);
     await flush();
-    assert.ok(effects().notes.some(([label, values]) => label === "Keeps" && values.includes("All its data")), verb);
+    const data = verb === "apply" ? "Sandbox data and ports" : "All its data";
+    assert.ok(effects().notes.some(([label, values]) => label === "Keeps" && values.includes(data)), verb);
     assert.equal(posts(verb).length, 0, "waits for confirmation");
     await answer(true);
     await asked;

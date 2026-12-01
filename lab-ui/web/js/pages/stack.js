@@ -11,7 +11,7 @@ import { selectLogs } from "./logs.js";
 import { selectProduct } from "./plugins.js";
 import { openFile, openSettings } from "../dialogs/editor.js";
 import { Combo } from "../components/combo.js";
-import { independentAction } from "../dialogs/runtimes.js";
+import { independentAction, sandboxActionLabel } from "../dialogs/runtimes.js";
 import { License } from "../dialogs/license.js";
 
 // An action of the platform in the head: it shows on its button as it works
@@ -312,8 +312,10 @@ function runtimeHead(scope) {
   const root = $("[data-container-head]", page);
   const verbs = scope ? [...(scope.running || scope.active ? ["stop"] : ["start"]), ...(scope.running ? ["restart", "update"] : []), ...(scope.initialized ? ["apply"] : [])] : [];
   setHTML(root, scope ? `<div class="page-actions">${scope.source ? `<a class="btn" href="#/playgrounds/${esc(scope.id)}">Open sandbox</a>` : ""}${verbs.map((verb) => actionButton({
-    key: `playground:${scope.id}`, verb, label: verb[0].toUpperCase() + verb.slice(1), icon: verb === "start" ? "play" : verb === "update" ? "download" : verb,
-    cls: `btn${verb === (scope.running ? "apply" : "start") ? " primary" : ""}`, attrs: `data-container-action="${verb}" data-busy aria-label="${esc(`${verb[0].toUpperCase() + verb.slice(1)} ${scope.name}`)}"`,
+    key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label: sandboxActionLabel(verb),
+    icon: verb === "start" ? "play" : verb === "update" ? "download" : verb,
+    cls: `btn${verb === (scope.running ? "apply" : "start") ? " primary" : ""}`,
+    attrs: `data-container-action="${verb}" data-busy aria-label="${esc(`${sandboxActionLabel(verb)}${verb === "apply" ? " for" : ""} ${scope.name}`)}"`,
   })).join("")}</div>` : "");
   for (const button of $$("[data-container-action]", root)) {
     const verb = button.dataset.containerAction;

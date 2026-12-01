@@ -189,11 +189,13 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     if (button.hasAttribute("data-runtime-menu")) {
       const item = source(row), blocked = wait();
       const choices = [
-        { label: "Open sandbox", onSelect: () => navigate(row.id), disabled: !item, reason: item ? "" : "Catalog source unavailable" },
-        { label: "Source playground", onSelect: () => navigate(row.playground || row.id), disabled: !item, reason: item ? "" : "Catalog source unavailable" },
-        { label: "Clone sandbox", disabled: !!blocked || !item || !row.running || !!cannot(row), reason: blocked || cannot(row) || "Start this sandbox first",
+        { label: "Open sandbox", hint: "Guide and consoles", onSelect: () => navigate(row.id), disabled: !item, reason: item ? "" : "Catalog source unavailable" },
+        { label: "Source playground", hint: "Open the parent playground", onSelect: () => navigate(row.playground || row.id),
+          disabled: !item, reason: item ? "" : "Catalog source unavailable" },
+        { label: "Clone sandbox", hint: "Copy data and settings", disabled: !!blocked || !item || !row.running || !!cannot(row), reason: blocked || cannot(row) || "Start this sandbox first",
           onSelect: () => createRuntime(item, row.id) },
-        { label: "Restart", disabled: !!blocked || !row.running || !!cannot(row), reason: blocked || cannot(row) || "Start this sandbox first", onSelect: () => act(row, "restart") },
+        { label: "Restart", hint: "Restart running containers", disabled: !!blocked || !row.running || !!cannot(row),
+          reason: blocked || cannot(row) || "Start this sandbox first", onSelect: () => act(row, "restart") },
         ...runtimeActionEntries(store.item("playground", row.id) || { id: row.id, name: row.name,
           runtime: { prepared: row.prepared, initialized: row.initialized, running: !!row.running } }).map((entry) => ({ ...entry,
           disabled: !!blocked || !!cannot(row) || entry.disabled, reason: blocked || cannot(row) || entry.reason })),

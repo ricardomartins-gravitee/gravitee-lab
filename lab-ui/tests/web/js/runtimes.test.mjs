@@ -58,7 +58,7 @@ async function show(rows = [privateRow], playground = null) {
 async function menu(label) {
   root.querySelector("[data-runtime-menu]").click();
   await flush();
-  assert.doesNotMatch(text(page.ids.menu), /Rebuild/, "runtime controls reuse the existing Apply and Update concepts");
+  assert.doesNotMatch(text(page.ids.menu), /Rebuild/);
   const entry = page.ids.menu.querySelectorAll(".menu-item").find((el) => text(el).startsWith(label));
   assert.ok(entry, label);
   page.doc.dispatchEvent(new Ev("click", { target: entry }));
@@ -158,15 +158,23 @@ test("storage details show captured image references and exact identities", asyn
   close();
 });
 
-test("Apply opens its scoped confirmation before sending a change", async () => {
-  await show();
-  await menu("Apply");
-  assert.equal(calls.at(-1).path, "/api/runtimes/local/a/check?action=apply");
-  assert.match(text(page.ids["choice-title"]), /Apply Private A/);
-  assert.match(text(page.ids["choice-list"]), /All its data/);
-  assert.deepEqual(posts(), []);
-  await choice(false);
-  close();
+test("Use Lab and playground settings explains the source and container effects before confirmation", async () => {
+  for (const scope of ["Recreates changed running containers", "Settings take effect on the next Start"]) {
+    await show();
+    requirements.dialog.scope = scope;
+    await menu("Use Lab and playground settings");
+    assert.equal(calls.at(-1).path, "/api/runtimes/local/a/check?action=apply");
+    assert.equal(text(page.ids["choice-title"]), "Use Lab and playground settings for Private A");
+    assert.equal(text(page.ids["choice-ok"]), "Use Lab and playground settings");
+    const details = text(page.ids["choice-list"]);
+    assert.match(details, /the Lab’s saved settings and the source playground’s settings and configuration files/);
+    assert.ok(details.includes(scope));
+    assert.match(details, /Sandbox data and ports/);
+    assert.match(details, /Versions chosen in Images/);
+    assert.deepEqual(posts(), []);
+    await choice(false);
+    close();
+  }
 });
 
 test("a stopped sandbox's Clone, Restart and Update give the same next step", async () => {
@@ -176,13 +184,29 @@ test("a stopped sandbox's Clone, Restart and Update give the same next step", as
   for (const label of ["Clone sandbox", "Restart", "Update"]) {
     const item = entries.find((entry) => text(entry).startsWith(label));
     assert.ok(isOff(item));
-    assert.match(text(item), /Start this sandbox first$/);
+    assert.deepEqual(item.querySelectorAll(".menu-hint").map(text), ["Start this sandbox first"]);
   }
-  assert.ok(!isOff(entries.find((entry) => text(entry) === "Apply")));
+  const sync = entries.find((entry) => text(entry).startsWith("Use Lab and playground settings"));
+  assert.ok(!isOff(sync));
+  assert.equal(text(sync.querySelector(".menu-hint")), "Takes effect on next Start");
   close();
 });
 
-test("Start and Apply show named requirement warnings and help, and wait for confirmation", async () => {
+test("selectable sandbox menu actions describe what they do", async () => {
+  await show([{ ...privateRow, running: 1 }]);
+  store.state.playgrounds[0].runtime.running = true;
+  root.querySelector("[data-runtime-menu]").click();
+  const entries = page.ids.menu.querySelectorAll(".menu-item").filter((entry) => !isOff(entry));
+  assert.ok(entries.length > 0);
+  assert.ok(entries.every((entry) => text(entry.querySelector(".menu-hint"))));
+  for (const [label, hint] of [["Use Lab and playground settings", "May recreate containers"], ["Update", "Refresh images at saved versions"]]) {
+    const item = entries.find((entry) => text(entry).startsWith(label));
+    assert.equal(text(item.querySelector(".menu-hint")), hint);
+  }
+  close();
+});
+
+test("Start and Use Lab and playground settings show warnings and help, and wait for confirmation", async () => {
   const { independentAction } = await import("../../../web/js/dialogs/runtimes.js");
   for (const verb of ["start", "apply"]) {
     await show();
@@ -456,7 +480,7 @@ test("the More popup follows jobs only while open and reopening targets the chos
   assert.ok(page.ids.menu.hidden);
   location.hash = "#/playgrounds/local/b";
   dialog.querySelector("[data-runtime-menu]").click();
-  const source = page.ids.menu.querySelectorAll(".menu-item").find((el) => text(el) === "Source playground");
+  const source = page.ids.menu.querySelectorAll(".menu-item").find((el) => text(el).startsWith("Source playground"));
   page.doc.dispatchEvent(new Ev("click", { target: source }));
   await flush();
   assert.ok(!dialog.open, "the inventory closes even when the source page is already open");
