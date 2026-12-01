@@ -237,6 +237,31 @@ def governance(api):
     return Found("absent" if "approval-rules" in found.measured else "rules", found.measured)
 
 
+@probe(versions.APIM, "approval-rule-create-run-time")
+def approval_rule_run_time(api):
+    """Try the rules-only create without a run time, and remove the disabled rule if it was accepted."""
+    if governance(api).measured != "rules":
+        return Found("omitted")
+    status, users = api.call("GET", "/management/organizations/DEFAULT/users?q=admin&page=1&size=100")
+    if status != 200 or not isinstance(users, dict):
+        return Found(f"cannot read approvers: HTTP {status}")
+    admin = next((user["id"] for user in users.get("data", []) if user.get("sourceId") == "admin"), None)
+    if not admin:
+        return Found("no admin approver")
+    path = f"{AIM}/approval-rules"
+    body = {"name": "Compat run time probe", "toolPattern": "compat_tool", "enabled": False,
+            "argumentConditions": [], "approvers": [{"type": "USER", "id": admin}],
+            "priority": 0, "timeToDecideSeconds": 60}
+    answer = api.call("POST", path, body)
+    status, made = answer
+    if status in (400, 422) and "timeToRunSeconds" in str(made):
+        return Found("required")
+    if status in (200, 201) and isinstance(made, dict) and made.get("id"):
+        deleted = api.call("DELETE", f"{path}/{made['id']}")
+        return Found("omitted" if deleted[0] < 300 else f"cannot remove probe rule: {refusal(deleted)}")
+    return Found(f"cannot measure rule creation: {refusal(answer)}")
+
+
 @probe(versions.APIM, "studio-human-approval")
 def studio_human_approval(api):
     """Whether a studio has the switch, and where its step goes once it is on: a flow of the API, which the seed writes the
