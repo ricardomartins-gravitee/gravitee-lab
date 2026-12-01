@@ -1,0 +1,4 @@
+services:
+  edge-proof-backend:
+    image: traefik/whoami:v1.12.0
+    networks: [internal]

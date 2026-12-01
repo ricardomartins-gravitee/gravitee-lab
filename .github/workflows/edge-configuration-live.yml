@@ -1,0 +1,41 @@
+name: Verify Edge playground on both APIM versions
+on:
+  push:
+    branches: [validation/edge-configuration-102-live]
+permissions:
+  contents: read
+jobs:
+  edge:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    environment: e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        apim: ["4.13.6", "4.14.0-alpha.1"]
+    env:
+      APIM_VERSION: ${{ matrix.apim }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the disposable playground
+        run: |
+          python3 -m venv "$RUNNER_TEMP/seed-venv"
+          "$RUNNER_TEMP/seed-venv/bin/pip" install --quiet -r seeder/requirements.txt
+          make init
+      - name: Start isolated management, gateway and backend
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: docker compose -p edge102live -f docker-compose.yml -f .github/validation/edge-fixture.yml up -d --wait --wait-timeout 360 apim-gateway edge-proof-backend
+      - name: Verify first seed, no-op reseed, URL change and safe removal
+        run: PYTHONPATH=seeder "$RUNNER_TEMP/seed-venv/bin/python" .github/validation/edge_fixture.py
+      - name: Remove all fixture containers, networks and volumes
+        if: always()
+        run: |
+          docker compose -p edge102live -f docker-compose.yml -f .github/validation/edge-fixture.yml down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=edge102live)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=edge102live)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=edge102live)"
+          rm -f .env
