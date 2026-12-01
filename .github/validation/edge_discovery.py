@@ -44,8 +44,8 @@ def main():
                  "apiId": "2861892f-bb0a-47c4-9d6d-ac3780d688fa",
                  "planId": "b234a1c3-abaa-44de-aa2c-cb62208b225a",
                  "subscriptionId": "70ed099b-9f06-45bd-ad1f-e858bfc383cc"}
-        app = {"name": "Edge proof", "domains": [{"name": "llm.example.test"}],
-               "routes": [route], "format": "OPENAI", "vendor": "OPENAI"}
+        app = {"name": "Claude Code", "domains": [{"name": "llm.example.test"}],
+               "routes": [route], "format": "ANTHROPIC", "vendor": "ANTHROPIC"}
         choices = [{"apps": [app]}]
     for proxy in choices:
         status, wrote = api(CONFIG, "PUT", {**desired, "proxy": proxy})

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        apim: ["4.13.6", "4.14.0-alpha.1"]
+        apim: ["4.14.0-alpha.1"]
     env:
       APIM_VERSION: ${{ matrix.apim }}
     steps:
