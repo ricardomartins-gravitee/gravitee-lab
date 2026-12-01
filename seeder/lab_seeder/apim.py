@@ -1,11 +1,17 @@
-"""API Management: environment settings, APIs, applications and subscriptions, from seed/apim/ and, for each extra
-environment, from seed/environments/<id>/.
+"""API Management: users, groups, environment settings, APIs, applications and subscriptions, from seed/apim/ and, for each
+extra environment, from seed/environments/<id>/.
 
     seed/apim/settings.yaml          merged into the environment settings (Portal Next, custom API keys...)
     seed/apim/apis/*.json            API exports (v4 definition, as the Console exports them); the ids of the API and of
                                      its plans are fixed in the file when something else refers to them
     seed/apim/applications/*.yaml    name, description, settings
     seed/apim/subscriptions/*.yaml   subscriptions: [{application, api, plan, apiKey}] by name
+    seed/apim/users.yaml, groups/    written as those of an environment, below, with plain names in the records: a memory
+                                     user gets its row before its first sign-in, so that other seed files can name it. An
+                                     API of seed/apim/ names its groups by name, as an import reads them; an application of
+                                     it names none, and the seed refuses one that does. A memory user is one of this
+                                     machine's Management API configuration, so a playground with these files runs on This
+                                     machine only: the Lab UI does not deploy it to Gravitee Cloud
     seed/apim/shared-policy-groups/*.json
                                      a shared policy group (crossId, name, apiType, phase; optional description,
                                      prerequisiteMessage and steps). An API step names it with sharedPolicyGroupCrossId
@@ -100,6 +106,43 @@ SYNC_PAUSE = 10   # seconds: two sync periods of the gateway, for a replaced API
 QUESTION = "In one short sentence, what is an API?"   # no digit: a cache condition may leave out a question that has one
 CACHED = "resp_llmproxy"   # the id of an answer that comes from the semantic cache
 CACHE_TRIES = 3   # an answer may take a moment to be stored
+
+
+def users_named(api, source_id, path="/users"):
+    """The users of the organization with this id in their source, from every page of the search. An archived one (a
+    user that was deleted) is none."""
+    page = 1
+    while True:
+        body = api.get(path, params={"q": source_id, "page": page, "size": 100}).json()
+        for user in body.get("data", []):
+            if user.get("sourceId") == source_id and user.get("status") != "ARCHIVED":
+                yield user
+        if page >= body.get("page", {}).get("total_pages", 1):
+            return
+        page += 1
+
+
+def user_of(value):
+    """(name, source) of the user a seed file names, `{user: NAME}`, with its `source` where two have that name; None when
+    the value names no user. user_id takes what it gives."""
+    if isinstance(value, dict) and set(value) in ({"user"}, {"user", "source"}) and \
+            all(isinstance(v, str) and v for v in value.values()):
+        return value["user"], value.get("source")
+    return None
+
+
+def user_id(api, name, source=None):
+    """The id of the user of API Management a seed file names (`{user: NAME}`, with its `source` where two have that
+    name). `api` is the organization's Management API."""
+    found = [user for user in users_named(api, name) if source in (None, user.get("source"))]
+    if not found:
+        raise SeedError(f"The user '{name}' is not known to API Management: it signs in once first, or "
+                        "seed/apim/users.yaml makes it")
+    if len(found) > 1:
+        sources = ", ".join(sorted(user["source"] for user in found))
+        raise SeedError(f"The user '{name}' is in more than one source ({sources}): write it "
+                        f"{{user: {name}, source: ...}}")
+    return found[0]["id"]
 
 
 def merge(base, extra):
@@ -269,19 +312,6 @@ def api_owner(definition, where):
     if not isinstance(metadata, dict) or set(metadata) - {"primaryOwner"}:
         raise SeedError(f"{where}: x-gravitee takes only primaryOwner")
     return primary_owner(metadata, where)
-
-
-def users_named(api, source_id, path="/users"):
-    """Live organization users with this exact sourceId, across every search page."""
-    page = 1
-    while True:
-        body = api.get(path, params={"q": source_id, "page": page, "size": 100}).json()
-        for user in body.get("data", []):
-            if user.get("sourceId") == source_id and user.get("status") != "ARCHIVED":
-                yield user
-        if page >= body.get("page", {}).get("total_pages", 1):
-            return
-        page += 1
 
 
 def find_user(api, source, source_id, path="/users"):
@@ -616,8 +646,10 @@ class ApiManagement:
     def settings(self, extra):
         current = self.api.get(f"{self.v1}/settings").json()
         wanted = merge(copy.deepcopy(current), extra)
-        if wanted != current:
-            self.api.post(f"{self.v1}/settings", json=wanted, idempotent=True)   # the whole settings, as they are to be
+        if wanted == current:
+            log(SECTION, f"Environment settings as the file says: {', '.join(extra)}")
+            return
+        self.api.post(f"{self.v1}/settings", json=wanted, idempotent=True)   # the whole settings, as they are to be
         log(SECTION, f"✓ Environment settings: {', '.join(extra)}")
 
     # --- APIs -----------------------------------------------------------------------------
@@ -1246,7 +1278,8 @@ def read_environment(folder):
     return wanted
 
 
-def check_environment(where, wanted):
+def check_people(where, wanted):
+    """The users and the groups of an environment, read: the hrids of its groups."""
     hrids = set()
     for spec in wanted["users"]:
         if not (spec.get("source") and spec.get("sourceId")):
@@ -1264,6 +1297,11 @@ def check_environment(where, wanted):
         unknown = set(spec.get("defaults") or {}) - set(DEFAULTS)
         if unknown:
             raise SeedError(f"{where}/groups/{hrid}: defaults has {', '.join(sorted(unknown))}, which the platform has no field for")
+    return hrids
+
+
+def check_environment(where, wanted):
+    hrids = check_people(where, wanted)
     names = set()
     for definition, file_name in wanted["apis"]:
         api_owner(definition, f"{where}/apis/{file_name}")
@@ -1298,14 +1336,26 @@ def check_environment(where, wanted):
             raise SeedError(f"{where}/subscriptions: the consumerConfiguration of {spec['application']} → {spec['api']} needs an entrypointId")
 
 
-def seed_own(apim, settings, loaded, applications, subscriptions, policy_groups):
-    """The platform's own environment, from seed/apim/ (`loaded`: its API files, read). The APIs and the applications do not
-    depend on one another, so they are made at the same time (SEED_WORKERS), and the subscriptions, which name both, after them."""
+def own_people():
+    """The users and the groups of seed/apim/, read and checked."""
+    users = seed_file("apim", "users.yaml")
+    wanted = {"users": (load(users).get("users") or []) if users else [], "groups": [load(f) for f in files("apim", "groups")]}
+    check_people("seed/apim", wanted)
+    return wanted
+
+
+def seed_own(apim, settings, people, loaded, applications, subscriptions, policy_groups):
+    """The platform's own environment, from seed/apim/ (`loaded`: its API files, read; `people`: its users and groups, and
+    `applications`: its applications, read), in the order of an extra environment: its users, settings, groups and shared policy groups,
+    then the APIs and the applications, which do not depend on one another, so they are made at the same time (SEED_WORKERS), then
+    the subscriptions, which name both."""
+    apim.users(people["users"])
     if settings:
         apim.settings(load(settings))
+    parallel(apim.group, people["groups"])
     apim.ensure_shared_policy_groups(policy_groups)
     together([lambda each=each: apim.import_api(*each) for each in loaded]
-             + [lambda path=path: apim.application(load(path)) for path in applications])
+             + [lambda spec=spec: apim.application(spec) for spec in applications])
     parallel(apim.subscription, [spec for path in subscriptions for spec in load(path).get("subscriptions", [])])
 
 
@@ -1328,10 +1378,15 @@ def seed_environment(apim, wanted):
 def seed():
     settings = seed_file("apim", "settings.yaml")
     apis = files("apim", "apis", suffixes=(".json",))
-    applications, subscriptions = files("apim", "applications"), files("apim", "subscriptions")
+    applications, subscriptions = [load(path) for path in files("apim", "applications")], files("apim", "subscriptions")
     groups = [read_shared_policy_group(path) for path in files("apim", "shared-policy-groups", suffixes=(".json",))]
+    people = own_people()
+    # The groups an application of seed/apim/ would name are refused, not left out: only an environment of its own reads them
+    named = [str(spec.get("name")) for spec in applications if spec.get("groups")]
+    if named:
+        raise SeedError(f"seed/apim/applications: {', '.join(named)} names groups, which an application of the platform's own environment does not take")
     environments = [read_environment(folder) for folder in folders(ENVIRONMENTS)]   # nothing is changed before they are all read
-    if not (settings or apis or applications or subscriptions or environments or groups):
+    if not (settings or apis or applications or subscriptions or people["users"] or people["groups"] or environments or groups):
         return
     loaded = [(load(path), path.name) for path in apis]
     check_policy_groups(groups, loaded)   # before the platform is asked: a missing group creates nothing
@@ -1346,7 +1401,7 @@ def seed():
         {**definition, "api": {**definition.get("api", {}), "name": scope.scoped(definition.get("api", {}).get("name", file_name))}}
         for scope, wanted in zip(scopes, environments) for definition, file_name in wanted["apis"]]
     # The environments do not depend on one another either: each is one step, and the platform's own is another
-    together([lambda: seed_own(apim, settings, loaded, applications, subscriptions, groups)]
+    together([lambda: seed_own(apim, settings, people, loaded, applications, subscriptions, groups)]
              + [lambda each=each: seed_environment(*each) for each in zip(scopes, environments)])
     if common.waits_for_gateway():
         wait_for_gateway(apim, definitions)
