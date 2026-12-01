@@ -40,10 +40,13 @@ def main():
         choices = [{"dnsDomains": [{"name": "llm.example.test"}],
                     "routes": [{"pathPrefix": "/", "apiPath": "/interception/edge-proof"}]}]
     else:
-        choices = [{"apps": []}, {"apps": [{"name": "Edge proof", "domains": [{"name": "llm.example.test"}],
-                    "routes": [], "format": "OPENAI", "vendor": "OPENAI"}]},
-                   {"apps": [{"name": "Edge proof", "domains": ["llm.example.test"],
-                    "routes": [], "format": "OPENAI", "vendor": "OPENAI"}]}]
+        route = {"path": "/", "apiPath": "/interception/edge-proof",
+                 "apiId": "2861892f-bb0a-47c4-9d6d-ac3780d688fa",
+                 "planId": "b234a1c3-abaa-44de-aa2c-cb62208b225a",
+                 "subscriptionId": "70ed099b-9f06-45bd-ad1f-e858bfc383cc"}
+        app = {"name": "Edge proof", "domains": [{"name": "llm.example.test"}],
+               "routes": [route], "format": "OPENAI", "vendor": "OPENAI"}
+        choices = [{"apps": [app]}]
     for proxy in choices:
         status, wrote = api(CONFIG, "PUT", {**desired, "proxy": proxy})
         print("PUT:", describe(status, wrote))
@@ -52,6 +55,9 @@ def main():
             print("Read after write:", describe(status, live))
             if status == 200:
                 print("Synthetic configuration:", json.dumps(live))
+                code, written = api(CONFIG, "PUT", {**live, "reactorUrl": "http://localhost:8100"})
+                print("Changed reactor URL:", describe(code, written))
+                print("Changed reactor URL persisted:", api(CONFIG)[1].get("reactorUrl") == "http://localhost:8100")
     if status not in (200, 201, 204):
         raise SystemExit("Edge did not accept a probe configuration.")
 
