@@ -364,7 +364,7 @@ class Independent(Case):
         worker = Mock()
         steps[0](worker)
         sent = worker.exec.call_args.args[0]
-        self.assertEqual((title, kwargs["verb"]), ("Apply sandbox", "apply"))
+        self.assertEqual((title, kwargs["verb"]), ("Use Lab and playground settings for sandbox", "sync"))
         self.assertIn("--force-recreate", sent)
         self.assertEqual(sent[-1], "db")
         self.assertNotIn("a-app", sent)

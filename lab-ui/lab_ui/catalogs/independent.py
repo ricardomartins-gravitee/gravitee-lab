@@ -2,7 +2,7 @@
 
 Catalog source stays in place. Writable binds, Compose volumes, networks, built image
 names and published ports belong to the sandbox. Its generated configuration is private
-and fixed until an explicit Apply; stop keeps every sandbox's data and seed record.
+and fixed until the sandbox is told to use current Lab and playground settings; stop keeps its data and seed record.
 """
 
 import copy
@@ -572,7 +572,7 @@ def _inputs(config, names):
 
 def change_plan(pid, operation):
     if operation not in ("apply", "update"):
-        raise ValueError("Choose Apply or Update")
+        raise ValueError("Unknown sandbox settings action")
     value = read(pid)
     if not value:
         raise ValueError("Start this sandbox first")
@@ -587,7 +587,8 @@ def change_plan(pid, operation):
         raise ValueError("Start this sandbox first")
     return {"starts": [], "stops": [], "turns_off": [], "keeps": [], "independent": True,
             "restarts": [],
-            "scope": "Recreates changed running containers and starts failed services" if running else "Saved settings apply at the next Start"}
+            "scope": "Recreates changed running containers and starts failed services when their dependencies are available"
+            if running else "Settings take effect on the next Start"}
 
 
 def apply(pid):
@@ -611,8 +612,8 @@ def apply(pid):
         if names:
             _wait(pid, job, names)
         else:
-            job.lines.append("Saved settings apply at the next Start")
-    return JOBS.start("Apply " + _label(pid), [run], key=f"playground:{pid}", verb="apply",
+            job.lines.append("Settings take effect on the next Start")
+    return JOBS.start("Use Lab and playground settings for " + _label(pid), [run], key=f"playground:{pid}", verb="sync",
                       changes={"start": [["playground", pid]]})
 
 

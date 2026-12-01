@@ -35,7 +35,7 @@ To create a separate instance, open a playground and choose
 - *Clone Shared* or *Clone <name>* copies the selected running instance's current data. The copy has separate storage
   and ports and stays stopped when copying finishes. Start resumes the copy without replaying its seed.
 
-Start and Apply show requirement warnings with their names and guidance before confirmation, as for Shared Lab.
+*Start* and *Use Lab and playground settings* show requirement warnings with their names and guidance before confirmation.
 An external prerequisite marked *Not checked* is a warning; a sandbox that cannot be prepared remains blocked.
 
 Every clone copies the selected source's complete volumes and mounted files, along with its resolved configuration
@@ -54,7 +54,7 @@ internal port; Docker host targets follow the clone's published ports. External 
 The helper mounts only copied storage and has no network access. Catalog files, source databases and links stay in place.
 
 A stopped source must be started first. External or ambiguous storage is refused. A failed or canceled clone stays stopped
-and cannot be started or have settings applied; delete the incomplete copy and try again. Cancellation may wait for a storage copy to
+with *Start* and *Use Lab and playground settings* unavailable. Delete the incomplete copy and try again. Cancellation may wait for a storage copy to
 finish so that source containers can always resume.
 
 Process memory is not copied. Datastores that buffer persistent writes declare `io.gravitee.snapshot.flush` as a JSON
@@ -64,7 +64,7 @@ their writers. Older sandbox records inherit a core flush command only when its 
 otherwise apply the source’s settings first. Custom stores need an appropriate flush command for their persistence model.
 
 The core's `x-gravitee.snapshot.<service>.relocate` declares an array of arguments for an offline command on that store's
-copied mounts. This metadata does not change running containers or require Apply on the source. It receives
+copied mounts. The Lab reads this metadata during cloning. The command receives
 `GRAVITEE_LAB_CLONE_PORTS`, a JSON map of original host ports to clone host ports. The core's
 MongoDB hook updates stored URL strings without exporting resources or replaying seeds. Other datastores and opaque or
 encrypted URL values need their own relocation support; arbitrary external hostnames are not guessed or changed.
@@ -83,13 +83,17 @@ networks, storage and loopback ports. Several can run at once. Use the links and
 from the shared platform's. Start, Stop, Restart, Re-seed, logs and the terminal act on that sandbox alone.
 
 Stop keeps its data, including API edits, applications, subscriptions, API keys and the seed's ownership record. Start resumes
-it without replaying its seed. The sandbox’s More menu uses the existing actions:
+it without replaying its seed. The sandbox’s More menu includes:
 
-- *Apply* applies the current saved playground and Lab settings to this sandbox. Changed running containers are recreated and failed services are restarted when their dependencies are available; stopped services stay stopped. With the whole sandbox stopped, the saved settings take effect at its next Start.
+- *Use Lab and playground settings* brings the Lab’s saved settings and the source playground’s settings and configuration files into this sandbox.
+  Use it after changing a Lab setting or editing the source playground. It recreates changed running containers and
+  starts failed services when their dependencies are available. Stopped services use the new settings at their next
+  Start. Versions chosen for the sandbox in Images are kept.
 - *Update* refreshes images using this sandbox’s configured versions, then recreates changed running containers. It does not adopt later Shared settings or select newer version tags. Local builds are rebuilt when the sandbox configuration declares them; a cloned local image refreshes from its recorded local image reference.
 - *Re-seed*, on the running sandbox’s page, reapplies its seed data in Gravitee.
 
-Apply and Update keep writable data and assigned ports and never run the seed. Restart only restarts running containers.
+*Use Lab and playground settings* and *Update* keep writable data and assigned ports. Use *Re-seed* to run the seed again.
+Restart only restarts running containers.
 The normal sandbox creation, cloning and deletion actions remain separate.
 
 ### Choose sandbox image versions
@@ -127,8 +131,8 @@ with the same product groups, service states, versions, ports, uptime, Logs, Sta
 so reload, Back and Forward retain the target. Each action captures its sandbox identity before confirmation.
 Start can recreate a removed container while preserving its data; seeds run through Re-seed.
 
-*Open sandbox* opens the instance's guide and consoles. Its source playground continues to use Shared. Apply and Update
-keep their existing meaning, and cleanup remains on Sandboxes. A sandbox whose source is unavailable can still be
+*Open sandbox* opens the instance's guide and consoles. Its source playground continues to use Shared. Manage cleanup
+on Sandboxes. A sandbox whose source is unavailable can still be
 inspected, stopped and cleaned up. With Docker unavailable, saved sandbox names, versions and assigned ports stay
 visible, live values are unavailable, and operations wait for Docker. Storage reads do not hold the normal state stream.
 

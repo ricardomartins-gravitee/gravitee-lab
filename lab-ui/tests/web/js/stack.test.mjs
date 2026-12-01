@@ -295,6 +295,9 @@ test("one Containers table displays only the selected runtime, with its ports, c
   assert.match(text(section.querySelector('.links')), /Demo console/);
   assert.doesNotMatch(text(section.querySelector('.links')), /Other console/);
   assert.equal(section.querySelector('.page-head > .page-actions').hidden, true);
+  const sync = section.querySelector('[data-container-action="apply"]');
+  assert.equal(sync.getAttribute("aria-label"), "Use Lab and playground settings for Demo");
+  assert.equal(sync.dataset.actVerb, "sync");
   assert.equal(section.querySelector('.groups [data-settings]'), null);
   const seed = section.querySelector('[data-service="runtime-a--seed"]');
   assert.equal(seed.querySelector('[data-act="start"]'), null);

@@ -1,6 +1,6 @@
 // Named independent runtimes are created inside a playground. Normal playgrounds always use the shared platform.
 import { $, esc, api, store, router } from "../core.js";
-import { effectsDialog, planRows, toast } from "../components/ui.js";
+import { effectsDialog, planRows, toast, SANDBOX_SETTINGS_LABEL } from "../components/ui.js";
 import { runJob } from "../activity/jobs.js";
 import { field, formDialog, note } from "./form.js";
 
@@ -45,10 +45,12 @@ export async function createRuntime(item, current = null) {
   } catch (error) { toast(error.message, true); }
 }
 
+export const sandboxActionLabel = (verb) => verb === "apply" ? SANDBOX_SETTINGS_LABEL : verb[0].toUpperCase() + verb.slice(1);
+
 export async function independentAction(item, verb) {
   try {
     if (verb === "update") return runJob(() => api(`/api/runtimes/${item.id}/update`, {}), { key: `playground:${item.id}`, verb });
-    const label = verb[0].toUpperCase() + verb.slice(1);
+    const syncing = verb === "apply", label = sandboxActionLabel(verb);
     let rows;
     if (["start", "apply"].includes(verb)) {
       const path = verb === "start" ? `/api/playgrounds/${item.id}/check` : `/api/runtimes/${item.id}/check?action=${verb}`;
@@ -58,17 +60,22 @@ export async function independentAction(item, verb) {
       rows.push(...checks.checks.filter((row) => row.state === "warn").map((row) => ({
         label: row.name, items: [row.detail], hint: row.help, note: true,
       })));
-      if (checks.dialog?.scope) rows.push({ label: label, items: [checks.dialog.scope], note: true });
-      rows.push({ label: "Keeps", items: ["All its data", "Other playgrounds and the shared platform"], note: true });
+      if (checks.dialog?.scope) rows.push({ label: "Containers", items: [checks.dialog.scope], note: true });
+      rows.push({ label: "Keeps", items: [
+        ...(syncing ? ["Sandbox data and ports", "Versions chosen in Images"] : ["All its data"]),
+        "Other playgrounds and the shared platform",
+      ], note: true });
     } else {
       rows = [{ label: "Stops", items: ["Only this playground's platform and apps"] },
         { label: "Keeps", items: ["All its data", "Other playgrounds and the shared platform"], note: true }];
     }
-    const confirmed = await effectsDialog({ title: `${label} ${item.name}`,
-      options: [{ value: true, rows }], action: () => label });
+    const confirmed = await effectsDialog({ title: syncing ? `${label} for ${item.name}` : `${label} ${item.name}`,
+      options: [{ value: true, rows,
+        sub: syncing ? "This sandbox picks up the Lab’s saved settings and the source playground’s settings and configuration files." : "" }],
+      action: () => label });
     if (!confirmed) return;
-    const route = verb === "apply" || item.source === false ? `/api/runtimes/${item.id}/${verb}` : `/api/playgrounds/${item.id}/${verb}`;
-    runJob(() => api(route, {}), { key: `playground:${item.id}`, verb });
+    const route = syncing || item.source === false ? `/api/runtimes/${item.id}/${verb}` : `/api/playgrounds/${item.id}/${verb}`;
+    runJob(() => api(route, {}), { key: `playground:${item.id}`, verb: syncing ? "sync" : verb });
   } catch (error) { toast(error.message, true); }
 }
 
@@ -77,6 +84,8 @@ export const runtimeActionEntries = (item) => ["apply", "update"].map((verb) => 
   const reason = store.wait(true) || (!runtime?.prepared ? "Start this sandbox first"
     : runtime.initialized === false ? "Start this sandbox successfully first"
       : verb === "update" && !runtime.running ? "Start this sandbox first" : "");
-  return { label: verb === "apply" ? "Apply" : "Update", disabled: !!reason, reason,
+  const hint = verb === "update" ? "Refresh images at saved versions"
+    : runtime?.running ? "May recreate containers" : "Takes effect on next Start";
+  return { label: sandboxActionLabel(verb), hint, disabled: !!reason, reason,
     onSelect: () => independentAction(item, verb) };
 });
