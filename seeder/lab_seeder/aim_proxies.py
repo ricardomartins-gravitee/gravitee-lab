@@ -620,27 +620,36 @@ class McpProxies:
                 record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
         enabled = bool(spec.get("fga"))
-        toggled = self.g.aim.get(f"/mcp-proxies/{found['id']}").json().get("fgaEnabled", False) != enabled
+        state = self.g.aim.get(f"/mcp-proxies/{found['id']}").json()
+        toggled = state.get("fgaEnabled", False) != enabled
         if toggled:
             self.g.aim.put(f"/mcp-studios/{found['id']}/fga", json={"enabled": enabled})
+        approval = spec.get("humanApproval")
+        approval_toggled = self.switch_approval(found["id"], state, approval)
+        window = approval.get("holdWindowMs") if approval is not None and approval.get("enabled", True) else None
         routed = self.route_http_backends(found["id"])
         settings_changed = self.studio_api_fields(found["id"], name, studio_fields(spec, f"MCP studio {name}"))
-        recording = self.studio_analytics(found["id"], analytics)
-        self.deploy(found["id"], toggled or recomposed or routed or settings_changed or recording)
+        recording = self.studio_analytics_and_approval(found["id"], name, analytics, window)
+        self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed or recording)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
         self.subscribe(found["id"], name, subscriptions)
         return found["id"]
 
-    def studio_analytics(self, api_id, analytics):
-        """The file's `analytics` on the API of a studio made in one go, written over it as it was read. Whether it wrote."""
-        if not analytics:
+    def studio_analytics_and_approval(self, api_id, name, analytics, window):
+        """Write analytics and the optional approval window on the studio API in one request."""
+        if not analytics and window is None:
             return False
         api = self.g.v2.get(f"/apis/{api_id}").json()
-        if not with_analytics(api, analytics):
+        recording = with_analytics(api, analytics)
+        approval = window is not None and approval_flow(api, window, name)
+        if not (recording or approval):
             return False
         self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
-        log(SECTION, "  ✓ What the gateway records written")
+        if recording:
+            log(SECTION, "  ✓ What the gateway records written")
+        if approval:
+            log(SECTION, "  ✓ Human approval hold window written")
         return True
 
     def kept(self, name, path, wanted, body):
@@ -865,9 +874,7 @@ class McpProxies:
             self.g.aim.put(f"/mcp-studios/{api_id}/fga", json={"enabled": check})
             log(SECTION, f"  ✓ Authorization check {'on' if check else 'off'}")
             changed = True
-        if approval is not None and self.approval_of(api_id, state) != hold:
-            self.g.aim.put(f"/mcp-proxies/{api_id}/human-approval", json={"enabled": hold})
-            log(SECTION, f"  ✓ Human approval {'on' if hold else 'off'}")
+        if self.switch_approval(api_id, state, approval):
             changed = True
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
@@ -889,6 +896,16 @@ class McpProxies:
             log(SECTION, "  ✓ Flows written")
             changed = True
         return changed
+
+    def switch_approval(self, api_id, state, approval):
+        if approval is None:
+            return False
+        enabled = bool(approval.get("enabled", True))
+        if self.approval_of(api_id, state) == enabled:
+            return False
+        self.g.aim.put(f"/mcp-proxies/{api_id}/human-approval", json={"enabled": enabled})
+        log(SECTION, f"  ✓ Human approval {'on' if enabled else 'off'}")
+        return True
 
     def approval_of(self, api_id, state):
         """Whether human approval is on: the studio says it, or its own route where the step is in a flow of the platform's

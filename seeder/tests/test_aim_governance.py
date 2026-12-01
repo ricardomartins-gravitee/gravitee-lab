@@ -790,6 +790,26 @@ class RulesAlone(Governance):
         aim_governance.seed()
         self.assertEqual(self.changed(), [])
 
+    def test_414_requires_the_default_run_time_only_on_create(self):
+        self.version("4.14.0", versions.APIM)
+
+        def create(call):
+            if "timeToRunSeconds" not in call.json:
+                return 400, {"path": "create.arg1.timeToRunSeconds"}
+            return self.world.create_rule(call)
+
+        self.platform.add({("POST", RULES): create})
+        aim_governance.seed()
+        [sent] = self.platform.sent("POST", RULES)
+        self.assertEqual(sent.json["timeToRunSeconds"], 3600)
+        self.rule().update(timeToRunSeconds=1800, timeToDecideSeconds=300)
+        aim_governance.seed()
+        [sent] = self.platform.sent("PUT", re.compile(RULES + "/[^/]+"))
+        self.assertEqual(sent.json["timeToRunSeconds"], 1800)
+        self.platform.calls.clear()
+        aim_governance.seed()
+        self.assertEqual(self.changed(), [])
+
     def test_a_rule_that_differs_is_replaced_on_the_version_and_with_the_managers_the_platform_holds(self):
         self.made()
         self.rule()["timeToDecideSeconds"] = 300
