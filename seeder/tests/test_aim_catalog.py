@@ -562,11 +562,14 @@ class AgentFromCard(Catalog):
                      "entrypoints": [{"protocol": "A2A", "name": "JSONRPC", "url": "http://gateway/ace/", "transport": "JSONRPC"}]}
 
     def test_the_platform_reads_the_card_and_the_agent_is_registered_from_it(self):
+        self.version("4.14.0", versions.APIM)
         self.assertEqual([c for c in self.run_seed() if c[1] != "/catalog/sources"], [("POST", self.PARSE), ("POST", "/catalog/agents")])
         [sent] = self.sent("POST", "/catalog/agents$")
         self.assertEqual((sent.json["origin"], sent.json["riskClassification"], sent.json["metadata"]),
                          ("AGENT_CARD", "LIMITED", {"team": "desk"}))
-        self.assertEqual(json.loads(sent.json["definition"]["a2aCard"])["name"], "Ace")
+        card = json.loads(sent.json["definition"]["a2aCard"])
+        self.assertEqual(card["name"], "Ace")
+        self.assertIs(card["capabilities"]["streaming"], False)
         self.assertEqual(sent.json["definition"]["entrypoints"][0]["url"], "http://gateway/ace/")
 
     def test_a_second_run_only_reads_the_card_again(self):
@@ -600,8 +603,8 @@ class AgentFromCard(Catalog):
     def test_a_sponsor_on_a_platform_that_keeps_none_stops_the_seed_before_any_call(self):
         self.version("4.13.6", versions.APIM)
         self.seed_files({"aim/agents/acme-bakery-ace.yaml": AGENT_FILE + "sponsor: {user: camille}\n"})
-        with self.assertRaisesRegex(common.SeedError, "The agent 'ace' names a sponsor or is entered by hand: the build "
-                                                      "4.14.0-alpha.1 keeps them"):
+        with self.assertRaisesRegex(common.SeedError, "The agent 'ace' names a sponsor or is entered by hand: API "
+                                                      "Management 4.14.0 and later, the build 4.14.0-alpha.1"):
             aim_catalog.check()
         self.assertEqual(self.platform.calls, [])
 
@@ -647,8 +650,8 @@ class AgentByHand(Catalog):
 
     def test_a_platform_that_registers_from_a_card_only_stops_the_seed_before_any_call(self):
         self.version("4.13.6", versions.APIM)
-        with self.assertRaisesRegex(common.SeedError, "The agent 'triage' names a sponsor or is entered by hand: the build "
-                                                      "4.14.0-alpha.1"):
+        with self.assertRaisesRegex(common.SeedError, "The agent 'triage' names a sponsor or is entered by hand: API "
+                                                      "Management 4.14.0 and later, the build 4.14.0-alpha.1"):
             aim_catalog.check()
         self.assertEqual(self.platform.calls, [])
 
