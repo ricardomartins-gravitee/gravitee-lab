@@ -521,41 +521,9 @@ update or replacement, and when the definition is already up to date; an owner t
 Changing only the owner replaces no API or studio. Removing the key transfers nothing back, and the ownership transfer
 adds nothing to `created.json`.
 
-A shared policy group lives in `shared-policy-groups/*.json` beside the APIs that use it. Keep its `crossId` stable:
-this is the gateway identity, while its management id belongs to one environment. For example:
-
-```json
-{
-  "crossId": "subscriber-controls",
-  "name": "Subscriber controls",
-  "apiType": "PROXY",
-  "phase": "REQUEST",
-  "steps": [{"name": "Rate limit", "policy": "rate-limit", "enabled": true,
-             "configuration": {"rate": {"limit": 60, "periodTime": 1, "periodTimeUnit": "MINUTES"}}}]
-}
-```
-
-`description`, `prerequisiteMessage` and `steps` are optional; omitted descriptions are empty, omitted steps are an empty
-list, and an omitted step `enabled` is true. A step may carry its policy's `configuration`, `condition` and `description`.
-Use `PROXY` with `REQUEST` or `RESPONSE`, or `MESSAGE` with those phases, `PUBLISH` or `SUBSCRIBE`.
-In an API common flow or plan flow of the matching phase, refer to the group with:
-
-```json
-{"name": "Subscriber controls", "policy": "shared-policy-group-policy", "enabled": true,
- "configuration": {"sharedPolicyGroupCrossId": "subscriber-controls"}}
-```
-
-The seed checks every reference before changes, deploys the group before importing its APIs, and sends that crossId as
-`sharedPolicyGroupId`. Each environment needs its own group file; the same crossId may be used in several environments.
-An undeployed or pending group is deployed on Re-seed. Changed steps update and deploy the group in place without
-reimporting unchanged APIs. Platform-added step defaults do not cause repeated writes. A group with that crossId that the
-seed did not create is an error. Changing `crossId`, `apiType` or `phase` requires removing the recorded group first;
-removal checks the remaining v4 API definitions and plan flows in that environment before undeploying an owned group.
-A group still referenced by another API stays deployed and retains its ownership record. If definitions cannot be
-verified, removal stops before touching the group. The seed login needs visibility into the environment's APIs and read
-access to their definitions. Removal also recovers an incomplete group create by its recorded crossId and name.
-If the create cannot yet be confirmed, it keeps the recovery note for a later run. Omitting the folder makes no group
-request when seeding.
+Put one JSON file per shared policy group in the `shared-policy-groups/` folder of the environment that uses it.
+In an API export, set the policy step's `sharedPolicyGroupId` to the group's `crossId` and use the same phase as the group.
+The seed deploys the groups before their APIs. Removal deletes the recorded groups after their APIs.
 
 A model source file (`seed/aim/model-sources/`) is what the console's AI Models > Add models makes: where a provider serves
 its models. A models file whose `source` is the name of a model source goes into it, and any other into the manual source.
@@ -629,8 +597,8 @@ links to the list that shows them, never to one of them.
 
 A studio file (`seed/aim/studios/`) says its tools, its plan or its `access`, and its authorization check. A tool is
 `{server, tool}` for an MCP server's, `{api, tool}` for one made from an API and `{workflow}` for a workflow tool, each with
-an optional `alias`. These keys
-serve the lessons:
+an optional `alias`. The seed checks each `upstreamAuth` entry before any change. Quote its text values.
+These keys serve the lessons:
 
 - `subscriptions` subscribes applications of `seed/apim/applications` to a published plan of the studio, with the
   custom key a client of the playground holds. A key needs a plan of API keys and `customApiKey` allowed in
@@ -648,6 +616,9 @@ serve the lessons:
 - `analytics` says what the gateway records of the calls: `logging` (`mode`, `phase`, `content`), `tracing` and
   `otelLogs`, as the API keeps them. It is written over what the platform made, on every run. An MCP proxy file takes the
   same key.
+- `flows` adds or updates custom studio flows by unique name, using the APIM flow format. Leave platform IDs out of the
+  file. The seed keeps the ID of a flow it updates and keeps the other flows in order. An empty or omitted list leaves
+  existing flows as they are. Use the studio's authorization and human approval settings for their generated checks.
 
 - In a file with `access`, `authorization.agentIdentityResolution: true` makes the authorization check put the agent the
   token names in the context (`context.agent`), which authz-pep 3.0.2 leaves out by default. A file with `plan` switches
@@ -707,17 +678,8 @@ The files of `seed/authz/` give Authorization Management what a person would set
   reads) and `resource in Model::"<slug>"`, which covers the aliases that are its children. The engine takes one entity in
   the resource scope, never a list.
 
-Set optional API fields directly on either studio shape. Use existing category ids, supplied by the seed service's
-variables when they differ between platforms. Leave a field out to preserve it; use an empty list to clear it. Changing
-these fields updates the existing API and does not recreate the studio:
-
-```yaml
-visibility: PUBLIC
-labels: [assistant, tools]
-categories: ['${DEMO_CATEGORY_ID}']
-```
-
-A plain studio (`plan` and `tools`, without `access`) can also carry `upstreamAuth` and `flows`:
+Both studio shapes can carry `upstreamAuth`. Each entry names an API whose tools were imported into the catalog
+and gives the authentication fields that the platform's selected type needs. For example:
 
 ```yaml
 upstreamAuth:
@@ -725,34 +687,10 @@ upstreamAuth:
     type: api-key
     apiKeyHeader: X-Gravitee-Api-Key
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
-flows:
-  - name: Tool calls
-    enabled: true
-    selectors: [{type: MCP, methods: [tools/call]}]
-    request:
-      - policy: authz-pep
-        enabled: true
-        configuration:
-          subjectType: User
-          subjectExpr: "{#context.attributes['user']}"
-          resourceType: MCPTool
-          resourceExpr: "{#context.attributes['mcp_tool_name']}"
-          actionExpr: "{#context.attributes['mcp_tool_name']}"
-          denyStatus: 403
-    response: []
 ```
 
-`upstreamAuth` uses the same shape as a studio with `access`: each entry names an API whose tools were imported into the
-catalog and supplies its `type: api-key`, `apiKeyHeader` and quoted `apiKey`. All four fields are required; unknown fields,
-unknown APIs and incomplete keys stop the seed before its first change. The key is sent when the studio is created and
-when *Edit tools* changes are brought back to the file. Changing a key or plan replaces the studio.
-
-`flows` is the full list of flow objects stored by the v2 API. Changing only flows updates the existing API without
-replacing the studio; `flows: []` clears them. Leave either key out to keep the existing behavior. The seeder corrects a
-loopback tool target to `GATEWAY_INTERNAL_URL`, preserving its API path and query, after saving the specification and
-before writing flows. The gateway address comes from the seed service's environment, never from the studio file. Both
-studio shapes get this target correction, followed by one deployment when needed. A matching key, flow list and target
-make the next run write nothing.
+The seed service's `GATEWAY_INTERNAL_URL` corrects a loopback tool target, preserving its API path and query.
+Both studio shapes get this target correction after saving the specification.
 
 Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,
 or set `tags: []` to clear them:
@@ -761,8 +699,12 @@ or set `tags: []` to clear them:
 tags: [demo, support]
 ```
 
-Configure Edge Management with `seed/edge/configuration.yaml`. Set both URLs on the first save; omit them on later saves
-or keep the same values, because the platform does not allow changing them. Keep every endpoint in a variable:
+Configure Edge Management with `seed/edge/configuration.yaml`, in the same shape the Edge configuration API reads.
+A first save gives `gatewayUrl`, `reactorUrl`, `proxy`, and `shadowAi`. Later seeds merge only the fields the file gives
+onto the live configuration and save only when something differs. Set the addresses with variables and create the
+interception APIs through `seed/apim/apis/`.
+
+**API Management 4.13.6** uses flat proxy domains and ordered routes:
 
 ```yaml
 gatewayUrl: '${EDGE_GATEWAY_URL}'
@@ -772,20 +714,35 @@ proxy:
     - {name: api.example.com}
   routes:
     - {pathPrefix: /v1/messages, apiPath: /interception/claude, provider: anthropic}
-    - {pathPrefix: /, apiPath: /interception/passthrough}
 shadowAi:
   domains:
     - {name: api.example.com}
   reportInterval: PT2M
 ```
 
-Keep routes in first-match order, and create their proxy APIs through `seed/apim/apis/` as usual. Set `reportInterval`
-to an ISO 8601 duration of at least 10 seconds, using hours, minutes, or seconds; oversized values stop the seed before
-it connects. Leave sections or fields out to preserve
-them; use empty lists to clear domains or routes. On creation, omit lists to default them to empty and omit the interval
-to use `PT2M`. Save and deploy only when the configuration differs. Treat this as shared environment configuration:
-removing the playground leaves it in place, as with APIM environment settings, and adds no entry to `created.json`.
-Install and enroll Edge devices through the platform's existing process.
+**API Management 4.14.0-alpha.1** uses per-app interception. Use the app name from the Edge catalog and give it its domains
+and routes. Each route takes a keyless or OAuth2 plan. This example uses a keyless plan:
+
+```yaml
+gatewayUrl: '${EDGE_GATEWAY_URL}'
+reactorUrl: '${EDGE_REACTOR_URL}'
+proxy:
+  apps:
+    - name: Claude Code
+      format: ANTHROPIC
+      vendor: ANTHROPIC
+      domains:
+        - {name: api.example.com}
+      routes:
+        - path: /v1/messages
+          apiPath: /interception/claude
+          apiId: '${EDGE_API_ID}'
+          planId: '${EDGE_PLAN_ID}'
+shadowAi:
+  domains:
+    - {name: api.example.com}
+  reportInterval: PT2M
+```
 
 Seed files use `${VAR}` for everything that depends on the target: service URLs, the Redis password of a vector store
 resource, the gateway and AM addresses shown to clients. Acme Shop's seed files use, among others, `${AM_GATEWAY_URL}`,
@@ -874,19 +831,14 @@ seed/environments/<id>/
   publish-only feed) and its messages, each with its payload schema and its example. Write the document in AsyncAPI 3.0: the
   viewer labels an operation `RECEIVE` or `SEND`, where a 2.x `subscribe` shows as `SUB`. The page is made, written, then
   published, so that the platform's sample document is never shown. A document that is gone from the folder takes its page.
-  An OpenAPI document gets an OpenAPI page in the same place, with Swagger **Try it out** enabled. Calls use the gateway
-  entrypoints as servers and the API context path as the server path; a saved manual server URL is cleared. Anonymous
-  Try it out is off; the caller supplies the credentials its API plan requires. This configures the viewer, without changing
-  API plans, subscriptions or gateway access.
+  An OpenAPI document gets an OpenAPI page in the same place, with Swagger **Try it out** for signed-in users using the API's
+  gateway entrypoints and context path.
 - **The page of an API itself is the other way to it.** `/catalog/api/<id>` is not the menu: its Details tab shows the page of
   the API that is its homepage, and its Documentation tab the others, which the Console keeps in the API's Documentation. The
-  seed makes there a Markdown homepage from `api-details.md` and an AsyncAPI page (a `SWAGGER` page for an OpenAPI document) from the document, each published and found
-  again by its type and name. A catalog card of an API that a listing shows opens the menu's page, not this one, so these two
+  seed makes there a Markdown homepage from `api-details.md` and an AsyncAPI page (a `SWAGGER` page with the same Try it out
+  settings for an OpenAPI document) from the document, each published and found again by its type and name.
+  A catalog card of an API that a listing shows opens the menu's page, not this one, so these two
   matter for the direct address and for a link to it.
-  OpenAPI pages use the same Try it out settings in both locations. The seed puts these switches back on each run, keeps
-  unrelated viewer options (such as expansion and PKCE), and makes no write when the settings already match. Removing an
-  API document removes its generated pages as before. These defaults apply to listed API documents in `portal/api-docs/`;
-  standalone pages in `portal/pages/` keep their own configuration.
 - **The pages are recorded with their listing** (`API pages`, one record that counts the pages of the menu and those of the
   APIs) and removed with it: the pages of the menu go with their API items, and the pages of an API are deleted by id. A page
   of an API that someone else made under the same type and name stops the seed: it never takes it.
@@ -935,7 +887,7 @@ The seed records what it creates, never what existed, in `.state/created.json` o
 replaces or deletes only what that record says it created:
 
 - A shared policy group is recorded by its management id and environment; its crossId identifies it to the gateway.
-  A removal undeploys and deletes it after the APIs that reference it.
+  A removal deletes it after the APIs that reference it.
 - An API at the same path as one of its own, an APIM application, a Gamma object, a policy or a dashboard with the same
   name as one of its own, that it did not create, is an error. So is an authorization engine configured otherwise,
   which is a warning when the engine is marked `optional`.
@@ -947,7 +899,8 @@ replaces or deletes only what that record says it created:
 - A Gamma credential's secret is sent again when the file gives another, a key fixed or rotated in the settings of the
   playground and then Re-seed: the credential keeps its id, so the providers that name it get the new key. The record keeps a
   fingerprint of the secret, never the secret.
-- The approval settings of the environment are the one thing it replaces that it did not create: it records the values they had, and a removal puts them back unless someone changed them since.
+- The seed records the previous approval settings and Edge configuration. Removal restores them if they still match
+  what the seed wrote. If the playground first set up Edge, removal warns that interception still points at its APIs.
 - The entities of an `entities:` list are recorded once for their source, with their ids in the order they were saved.
 - An [environment of its own](#environments-of-its-own) is never created, changed or deleted. A group, a portal, its theme
   or a page with the hrid of one of its own, that it did not create, is an error, and so is a page of an API itself with

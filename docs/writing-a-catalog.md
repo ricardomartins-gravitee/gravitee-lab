@@ -135,23 +135,16 @@ who adds the catalog decides ([Items that use your machine](catalogs.md#items-th
 ## A catalog that needs another
 
 An item can include an item of another catalog, and `catalog.yml` says which catalog it needs (`requires.catalogs`). `check`
-reads such a catalog together with the one it needs, and refuses to read it alone. In CI, `.github/standard.json` names it
-and the commit to read. Set `public` to `true` for a public repository:
+reads such a catalog together with the one it needs, and refuses to read it alone. For CI, `.github/standard.json` names it and the commit to read:
 
 ```json
 "needs": {"gravitee": {"repository": "owner/catalog", "ref": "<a full commit>", "public": true}}
 ```
 
-Each runner that reads catalog units fetches and links its dependencies first with `catalog.py ci needs`: CI, Nightly,
-Publish, E2E and Gravitee versions. Public dependencies use anonymous HTTPS. For a private dependency, leave `public` out
-or set it to `false`: the setup step uses `NEEDS_DEPLOY_KEY`, a read-only deploy key of that repository, stored like
-`LAB_DEPLOY_KEY` in the Actions and the Dependabot stores. `make settings` audits both. Build, test and runtime steps
-receive no dependency key. Move the pinned commit by hand when the other catalog moves.
-
-All generated catalog workflows, including **Newest Lab**, support private dependencies. A private Lab uses `LAB_DEPLOY_KEY`
-only for its checkout; leave that secret empty for a public Lab. After a Lab release ships this change, upgrade the Lab pin
-and managed files together with `catalog.py upgrade --lab-ref latest --write`. The Lab's own verification of proposed engine
-code stays keyless and requires public dependencies ([End-to-end runs](maintaining.md#end-to-end-runs)).
+Every job that runs Compose fetches and links dependencies in the `lab` action (`catalog.py ci needs`). A dependency marked
+`public: true` is fetched over anonymous HTTPS without credentials. Other dependencies use `NEEDS_DEPLOY_KEY`, a read-only
+deploy key stored like `LAB_DEPLOY_KEY` in the Actions and Dependabot stores. `make settings` audits both. The newest-Lab
+job holds no deployment keys and skips catalogs with private dependencies. Move dependency commits by hand when they change.
 
 ## Try it in the Lab
 

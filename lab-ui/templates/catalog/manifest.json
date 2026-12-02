@@ -1,5 +1,5 @@
 {
-  "level": 15,
+  "level": 16,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
@@ -111,6 +111,11 @@
     },
     "15": {
       "summary": "CI, Nightly, Publish, E2E and Gravitee versions fetch and link catalog dependencies on each runner that reads catalog units. Private Labs use LAB_DEPLOY_KEY only for checkout, and private catalog dependencies use NEEDS_DEPLOY_KEY only for setup, including Newest Lab. Public dependencies use anonymous HTTPS.",
+      "manual": [],
+      "settings": []
+    },
+    "16": {
+      "summary": "A dependency marked public: true in .github/standard.json is fetched over HTTPS without credentials. NEEDS_DEPLOY_KEY serves private dependencies in the shared Lab action. Newest Lab uses no deploy keys and skips catalogs with private dependencies.",
       "manual": [],
       "settings": []
     }

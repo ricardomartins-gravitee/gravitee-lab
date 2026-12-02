@@ -83,6 +83,7 @@ V4_PLAN_READ_ONLY = ("id", "apiId", "createdAt", "updatedAt", "publishedAt", "cl
 # The flows the platform writes when the switches of a studio are turned on, and the policies a flow edit looks for
 FGA_FLOW, APPROVAL_FLOW = "FGA Authorization", "Human approval"
 PEP, ASSIGN, APPROVAL = "authz-pep", "policy-assign-attributes", "human-approval"
+FLOW_PHASES = ("request", "response", "publish", "subscribe")
 KINDS = {"mcp-proxy": "MCP proxy", "studio": "MCP studio"}
 KINDS_PLURAL = {"MCP proxy": "MCP proxies", "MCP studio": "MCP studios"}   # of the label of a subscription's record
 # The keys of a studio's file that give its protocol versions, one of the two: which one depends on the build, and a release
@@ -91,9 +92,6 @@ VERSION_KEYS = ("supportedProtocolVersions", "protocolVersion")
 PROXY_VERSION_KEYS = ("supportedProtocolVersions", "endpointProtocolVersions")   # of an MCP proxy file
 # What a subscription of a studio's file may say
 SUBSCRIPTION_KEYS = ("application", "plan", "apiKey")
-
-
-STUDIO_FIELDS = ("visibility", "labels", "categories", "flows")
 
 
 def gateway_target(target, internal):
@@ -107,40 +105,21 @@ def gateway_target(target, internal):
     return internal.rstrip("/") + suffix
 
 
-def read_upstream_auth(spec, where):
-    """Tool API keys are validated before any studio or proxy is changed; values never appear in a refusal."""
-    entries = spec.get("upstreamAuth", [])
-    keys = ("api", "type", "apiKeyHeader", "apiKey")
-    if not isinstance(entries, list):
-        raise SeedError(f"{where}: upstreamAuth is a list of API keys")
-    seen = set()
+def check_upstream_auth(spec, where):
+    entries = spec.get("upstreamAuth")
+    if entries is None:
+        return
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise SeedError(f"{where}: upstreamAuth is a list of mappings")
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) != set(keys):
-            raise SeedError(f"{where}: upstreamAuth entries give only {', '.join(keys)}, all required")
-        if any(not isinstance(entry[key], str) or not entry[key].strip() for key in keys):
-            raise SeedError(f"{where}: upstreamAuth api, type, apiKeyHeader and apiKey are nonempty text")
-        if entry["type"] != "api-key":
-            raise SeedError(f"{where}: upstreamAuth type is api-key")
-        if entry["api"] in seen:
-            raise SeedError(f"{where}: upstreamAuth gives one key per API")
-        seen.add(entry["api"])
-    return entries
-
-
-def studio_fields(spec, where):
-    """Optional writable API fields, kept outside the studio's creation digest."""
-    wanted = {key: spec[key] for key in STUDIO_FIELDS if key in spec}
-    if "visibility" in wanted and wanted["visibility"] not in ("PUBLIC", "PRIVATE"):
-        raise SeedError(f"{where}: visibility is PUBLIC or PRIVATE")
-    for key in ("labels", "categories"):
-        if key in wanted and (not isinstance(wanted[key], list)
-                              or not all(isinstance(value, str) and value.strip() for value in wanted[key])
-                              or len(set(wanted[key])) != len(wanted[key])):
-            raise SeedError(f"{where}: {key} is a list of distinct, nonempty strings")
-    if "flows" in wanted and (not isinstance(wanted["flows"], list)
-                              or not all(isinstance(flow, dict) for flow in wanted["flows"])):
-        raise SeedError(f"{where}: flows is a list of flow objects")
-    return wanted
+        for value in entry.values():
+            if isinstance(value, (int, float)):   # YAML booleans also come through here
+                raise SeedError(f"{where}: upstreamAuth: a value is read as {type(value).__name__}, not as text: "
+                                "quote the variable in the file, '${NAME}'")
+            if not value or isinstance(value, str) and not value.strip():
+                raise SeedError(f"{where}: upstreamAuth: each value is nonempty")
+        if not all(isinstance(entry.get(key), str) for key in ("api", "type")):
+            raise SeedError(f"{where}: upstreamAuth: each entry names its api and type")
 
 
 def fill(value, slug):
@@ -400,6 +379,61 @@ def with_analytics(api, analytics):
     api["analytics"] = merge(api.get("analytics") or {}, copy.deepcopy(analytics))
     return True
 
+def studio_check_flow(flow):
+    """The authorization and approval switches own their flows, even if one was renamed in the console."""
+    return flow.get("name") in (FGA_FLOW, APPROVAL_FLOW) or any(
+        isinstance(step, dict) and step.get("policy") in (PEP, APPROVAL)
+        for phase in FLOW_PHASES if isinstance(flow.get(phase), list) for step in flow[phase]
+    )
+
+
+def check_studio_flows(spec, path):
+    flows = spec.get("flows", [])
+    if not isinstance(flows, list) or not all(isinstance(flow, dict) and isinstance(flow.get("name"), str)
+                                             and flow["name"].strip() and "id" not in flow for flow in flows):
+        raise SeedError(f"{path}: flows is a list of flow objects with a name and without a platform id")
+    if len({flow["name"] for flow in flows}) != len(flows):
+        raise SeedError(f"{path}: studio flow names must be unique")
+    if any(studio_check_flow(flow) for flow in flows):
+        raise SeedError(f"{path}: configure the studio's authorization and human approval through their settings")
+
+
+def studio_flow_conditions(flow):
+    """Compare a supplied step without a condition as unconditional, including APIM's empty values."""
+    return {**flow, **{
+        phase: [{**step, "condition": step.get("condition") or None} if isinstance(step, dict) else step
+                for step in flow[phase]]
+        for phase in FLOW_PHASES if isinstance(flow.get(phase), list)
+    }}
+
+
+def with_studio_flows(api, wanted):
+    """Update named custom flows in place and append new ones, keeping every other flow and its order."""
+    if not wanted:
+        return False
+    flows = list(api.get("flows") or [])
+    changed = False
+    for flow in wanted:
+        name = flow["name"]
+        matches = [i for i, existing in enumerate(flows) if existing.get("name") == name]
+        if not matches:
+            flows.append(copy.deepcopy(flow))
+        else:
+            if len(matches) != 1 or studio_check_flow(flows[matches[0]]):
+                raise SeedError(f"MCP studio {api.get('name')}: cannot update flow {name!r}, which is ambiguous or manages a studio check")
+            index = matches[0]
+            existing = flows[index]
+            # APIM adds ids and defaults and may return an unused phase or selector list as null.
+            comparable = {**existing, **{key: existing.get(key) or [] for key in (*FLOW_PHASES, "selectors")}}
+            if contains(studio_flow_conditions(comparable), studio_flow_conditions(flow)):
+                continue
+            flows[index] = {**existing, **copy.deepcopy(flow)}
+        changed = True
+    if changed:
+        api["flows"] = flows
+    return changed
+
+
 class McpProxies:
     def __init__(self):
         self.g = gamma.Gamma()
@@ -576,23 +610,9 @@ class McpProxies:
 
     def studio(self, spec):
         """A studio made in one go, or in steps (`access` present): its keys tell apart."""
-        studio_fields(spec, f"MCP studio {spec['name']}")
-        read_upstream_auth(spec, f"MCP studio {spec['name']}")
         owner = owner_user(self.g.org_v1, primary_owner(spec, f"MCP studio {spec['name']}"), spec["name"])
         api_id = (self.agents_studio if "access" in spec else self.plain_studio)(spec)
         transfer_ownership(self.g.v2, f"/apis/{api_id}", owner, spec["name"], SECTION)
-
-    def studio_api_fields(self, api_id, name, wanted):
-        if not wanted:
-            return False
-        live = self.g.v2.get(f"/apis/{api_id}").json()
-        if all((set(live.get(key) or []) == set(value) if key in ("labels", "categories") else live.get(key) == value)
-               for key, value in wanted.items()):
-            return False
-        body = {key: value for key, value in live.items() if key not in STUDIO_API_READ_ONLY}
-        self.g.v2.put(f"/apis/{api_id}", json={**body, **wanted}, what=f"MCP studio {name}")
-        log(SECTION, f"✓ API settings of MCP studio {name}")
-        return True
 
     def plain_studio(self, spec):
         """Created from the catalog's tools, and replaced when its file changed: its plan cannot be edited in place. Tools
@@ -610,7 +630,7 @@ class McpProxies:
         body = {"name": name, "description": spec.get("description"), "contextPath": path, **protocol_versions(spec),
                 "plans": [spec["plan"]],
                 "specification": {"tools": self.tools(spec["tools"]), "promptIds": [], "resourceIds": []}}
-        if "upstreamAuth" in spec:
+        if spec.get("upstreamAuth"):
             body["upstreamAuth"] = self.upstream_auth(spec)
         wanted = digest_of(body)
         found, recomposed = self.kept(name, path, wanted, body)
@@ -628,28 +648,30 @@ class McpProxies:
         approval_toggled = self.switch_approval(found["id"], state, approval)
         window = approval.get("holdWindowMs") if approval is not None and approval.get("enabled", True) else None
         routed = self.route_http_backends(found["id"])
-        settings_changed = self.studio_api_fields(found["id"], name, studio_fields(spec, f"MCP studio {name}"))
-        recording = self.studio_analytics_and_approval(found["id"], name, analytics, window)
-        self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed or recording)
+        settings_changed = self.studio_analytics_and_approval(found["id"], name, analytics, window, spec.get("flows") or [])
+        self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
         self.subscribe(found["id"], name, subscriptions)
         return found["id"]
 
-    def studio_analytics_and_approval(self, api_id, name, analytics, window):
-        """Write analytics and the optional approval window on the studio API in one request."""
-        if not analytics and window is None:
+    def studio_analytics_and_approval(self, api_id, name, analytics, window, flows):
+        """Write analytics, the optional approval window and custom flows in one request."""
+        if not (analytics or flows or window is not None):
             return False
         api = self.g.v2.get(f"/apis/{api_id}").json()
         recording = with_analytics(api, analytics)
         approval = window is not None and approval_flow(api, window, name)
-        if not (recording or approval):
-            return False
+        flows_changed = with_studio_flows(api, flows)
+        if not (recording or approval or flows_changed):
+            return bool(flows) and api.get("deploymentState") == "NEED_REDEPLOY"
         self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
         if recording:
             log(SECTION, "  ✓ What the gateway records written")
         if approval:
             log(SECTION, "  ✓ Human approval hold window written")
+        if flows_changed:
+            log(SECTION, "  ✓ Studio API settings written")
         return True
 
     def kept(self, name, path, wanted, body):
@@ -693,7 +715,7 @@ class McpProxies:
         """Resolve the API names to the catalog source ids the studio specification takes."""
         return [{"catalogSourceId": self.api_source(entry["api"]),
                  "upstreamAuth": {key: value for key, value in entry.items() if key != "api"}}
-                for entry in read_upstream_auth(spec, f"MCP studio {spec['name']}")]
+                for entry in spec.get("upstreamAuth") or []]
 
     def route_http_backends(self, api_id):
         """Correct loopback tool targets after the specification save derives them from the portal entrypoint."""
@@ -825,7 +847,6 @@ class McpProxies:
         changed = self.route_http_backends(api_id) or changed
         changed = self.access(api_id, access) or changed
         changed = self.checks(api_id, name, spec) or changed   # after the tools: writing them may rebuild the check's flow
-        changed = self.studio_api_fields(api_id, name, studio_fields(spec, f"MCP studio {name}")) or changed
         self.deploy(api_id, changed)
         self.subscribe(api_id, name, subscriptions)
         self.wait_served(spec)
@@ -878,7 +899,8 @@ class McpProxies:
             changed = True
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
-        if not (check or hold or templates or analytics):
+        flows = spec.get("flows") or []
+        if not (check or hold or templates or analytics or flows):
             return changed
         api = self.g.v2.get(f"/apis/{api_id}").json()
         written = [with_analytics(api, analytics)]
@@ -891,6 +913,7 @@ class McpProxies:
             written.append(approval_flow(api, approval["holdWindowMs"], studio))
         if check and hold:
             written.append(authorize_before_approving(api))
+        written.append(with_studio_flows(api, flows))
         if any(written):
             self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
             log(SECTION, "  ✓ Flows written")
@@ -934,12 +957,15 @@ class McpProxies:
 
 
 def check():
-    """The studio files, against what this version serves: the protocol versions they give, and human approval."""
+    """Check authentication, custom flows and what this platform serves before changing anything."""
     if not has_seed(*FOLDERS):
         return
     for path in files("aim", "studios"):
         spec = load(path)
+        primary_owner(spec, str(path))
+        check_upstream_auth(spec, str(path))
         protocol_versions(spec)
+        check_studio_flows(spec, path)
         if spec.get("humanApproval") is not None and versions.variant("studio-human-approval") == "absent":
             raise SeedError(f"MCP studio {spec.get('name')}: this platform has no human approval on a studio, "
                             f"{versions.where('studio-human-approval', 'served')} has: leave humanApproval out")
@@ -955,12 +981,8 @@ def seed():
     studios = [(path, load(path)) for path in files("aim", "studios")]
     for path, spec in studios:
         primary_owner(spec, str(path))
-        studio_fields(spec, str(path))
-        read_upstream_auth(spec, str(path))
     proxies = McpProxies()
     proxies.connect()
-    for _, spec in studios:
-        proxies.upstream_auth(spec)   # an unknown API stops the seed before even a proxy is changed
     for path in files("aim", "mcp-proxies"):
         proxies.proxy(load(path))
     for _, spec in studios:

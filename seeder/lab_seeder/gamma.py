@@ -115,9 +115,8 @@ class Gamma:
         self.automation = self._client(setting("AIM_AUTOMATION_URL", management), f"/automation{self.scope}")
         self.environment = self._client(self.gamma_url, f"/gamma{self.scope}")
         self.observability = self._client(self.gamma_url, f"/gamma{self.scope}/observability")
-        self.edge = self._client(self.gamma_url, f"/gamma{self.scope}/modules/edge")
-        self.aim, self.authz, self.platform = (self._client(self.gamma_url, f"/gamma{self.scope}/modules/{name}")
-                                               for name in ("aim", "authz", "platform"))
+        self.aim, self.authz, self.platform, self.edge = (self._client(self.gamma_url, f"/gamma{self.scope}/modules/{name}")
+                                                          for name in ("aim", "authz", "platform", "edge"))
 
     def _client(self, root, path):
         api = ManagementApi(root.rstrip("/") + path, SECTION)
