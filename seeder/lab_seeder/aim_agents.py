@@ -102,25 +102,20 @@ def unserved(name):
 # --- What the files ask ---------------------------------------------------------------------
 
 def agent_fields(spec, where):
-    """Validate the existing identity and access keys without connecting to either platform."""
-    if not isinstance(spec, dict):
-        raise SeedError(f"{where}: seed file is an object")
-    if not {"identity", "access"} & set(spec):
+    """The identity and access of an agent, checked without connecting to either platform."""
+    if not {"identity", "access"} & spec.keys():
         return None
-
-    def text(value):
-        return isinstance(value, str) and bool(value.strip())
-
-    if not text(spec.get("entityId")):
+    if not spec.get("entityId"):
         raise SeedError(f"{where}: entityId missing")
     if "identity" in spec:
         identity = spec["identity"]
-        if not isinstance(identity, dict) or set(identity) - {"clientId", "provider"} or not text(identity.get("clientId")):
+        client_id = identity.get("clientId") if isinstance(identity, dict) else None
+        if not isinstance(client_id, str) or not client_id:
             raise SeedError(f"{where}: identity needs a clientId")
         if not isinstance(identity.get("provider", ""), str):
             raise SeedError(f"{where}: the provider of the identity is the name of an Agent Identity Provider")
-    access = [] if spec.get("access") is None else spec["access"]
-    if not isinstance(access, list) or not all(_access(entry) for entry in access):
+    access = spec.get("access") or []
+    if not isinstance(access, list) or not all(_access(entry, where) for entry in access):
         raise SeedError(f"{where}: access is a list of {{studio, plan}}, {{mcpProxy, plan}} or {{api, plan, apiKey}}")
     return {**spec, "access": access}
 
@@ -169,14 +164,21 @@ def taken(asked):
 TARGETS = {"studio": "STUDIO", "mcpProxy": "PROXY", "api": None}
 
 
-def _access(entry):
-    """Whether an entry names one target and plan, with an optional text API key on an API only."""
-    if not isinstance(entry, dict) or set(entry) - (TARGETS.keys() | {"plan", "apiKey"}):
+def _access(entry, where):
+    """Whether an entry of `access` names a plan of a studio, of an MCP proxy, or of an API with an optional key: one of
+    them."""
+    if not isinstance(entry, dict):
         return False
-    target = set(entry) & TARGETS.keys()
-    if len(target) != 1 or not all(isinstance(entry.get(key), str) and entry[key].strip() for key in (*target, "plan")):
+    unknown = set(entry) - {*TARGETS, "plan", "apiKey"}
+    if unknown:
+        names = excerpt(", ".join(sorted(map(str, unknown))), 120)
+        raise SeedError(f"{where}: access: unknown keys {names}")
+    if "apiKey" in entry and not isinstance(entry["apiKey"], str):
+        raise SeedError(f"{where}: access: the apiKey is read as {type(entry['apiKey']).__name__}, not as text: "
+                        "quote the variable in the file, '${NAME}'")
+    if not isinstance(entry.get("plan"), str) or not entry["plan"] or sum(bool(entry.get(key)) for key in TARGETS) != 1:
         return False
-    return "apiKey" not in entry or ("api" in target and isinstance(entry["apiKey"], str) and bool(entry["apiKey"].strip()))
+    return "apiKey" not in entry or bool(entry.get("api"))
 
 
 # --- Access Management ----------------------------------------------------------------------
