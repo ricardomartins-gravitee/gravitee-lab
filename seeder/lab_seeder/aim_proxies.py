@@ -630,7 +630,7 @@ class McpProxies:
         body = {"name": name, "description": spec.get("description"), "contextPath": path, **protocol_versions(spec),
                 "plans": [spec["plan"]],
                 "specification": {"tools": self.tools(spec["tools"]), "promptIds": [], "resourceIds": []}}
-        if "upstreamAuth" in spec:
+        if spec.get("upstreamAuth"):
             body["upstreamAuth"] = self.upstream_auth(spec)
         wanted = digest_of(body)
         found, recomposed = self.kept(name, path, wanted, body)

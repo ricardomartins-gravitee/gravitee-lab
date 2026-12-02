@@ -902,10 +902,13 @@ class PlainStudioToolSetup(Seed):
         self.assertNotIn("upstreamAuth", created.json)
         self.assertEqual(aim_proxies.recorded_digest("studio-1"), aim_proxies.digest_of(created.json))
         self.api()["flows"] = self.FLOWS
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        self.assertEqual(self.api()["flows"], self.FLOWS)
+        for value in (None, []):
+            with self.subTest(upstream_auth=value):
+                self.file(upstreamAuth=value)
+                self.platform.calls.clear()
+                self.seed()
+                self.assertEqual(self.platform.changes(), [])
+                self.assertEqual(self.api()["flows"], self.FLOWS)
 
     def test_a_missing_internal_address_leaves_the_target_alone(self):
         self.env(GATEWAY_INTERNAL_URL="")
