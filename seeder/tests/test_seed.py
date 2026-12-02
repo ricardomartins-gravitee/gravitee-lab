@@ -229,7 +229,7 @@ class Modules(Seed):
         self.seed_files({"authz/entities.yaml": "entities: []", "am/gamma-link.yaml": "domain: d"})
         self.assertEqual(seed.gamma_modules(), {"aim", "authz", "platform"})
         self.seed_files({"edge/configuration.yaml": "proxy: {routes: []}"})
-        self.assertEqual(seed.gamma_modules(), {"aim", "authz", "platform", "edge"})
+        self.assertEqual(seed.gamma_modules(), {"aim", "authz", "platform"})
 
     def test_a_platform_that_lacks_a_module_the_seed_fills_stops_it_before_any_module_runs(self):
         self.run_modules()

@@ -761,8 +761,12 @@ or set `tags: []` to clear them:
 tags: [demo, support]
 ```
 
-Configure Edge Management with `seed/edge/configuration.yaml`. Set both URLs on the first save; omit them on later saves
-or keep the same values, because the platform does not allow changing them. Keep every endpoint in a variable:
+Configure Edge Management with `seed/edge/configuration.yaml`, in the same shape the Edge configuration API reads.
+A first save gives `gatewayUrl`, `reactorUrl`, `proxy`, and `shadowAi`. Later seeds merge only the fields the file gives
+onto the live configuration and save only when something differs. Set the addresses with variables and create the
+interception APIs through `seed/apim/apis/`.
+
+**API Management 4.13.6** uses flat proxy domains and ordered routes:
 
 ```yaml
 gatewayUrl: '${EDGE_GATEWAY_URL}'
@@ -772,20 +776,36 @@ proxy:
     - {name: api.example.com}
   routes:
     - {pathPrefix: /v1/messages, apiPath: /interception/claude, provider: anthropic}
-    - {pathPrefix: /, apiPath: /interception/passthrough}
 shadowAi:
   domains:
     - {name: api.example.com}
   reportInterval: PT2M
 ```
 
-Keep routes in first-match order, and create their proxy APIs through `seed/apim/apis/` as usual. Set `reportInterval`
-to an ISO 8601 duration of at least 10 seconds, using hours, minutes, or seconds; oversized values stop the seed before
-it connects. Leave sections or fields out to preserve
-them; use empty lists to clear domains or routes. On creation, omit lists to default them to empty and omit the interval
-to use `PT2M`. Save and deploy only when the configuration differs. Treat this as shared environment configuration:
-removing the playground leaves it in place, as with APIM environment settings, and adds no entry to `created.json`.
-Install and enroll Edge devices through the platform's existing process.
+**API Management 4.14.0-alpha.1** uses per-app interception. Use the app name from the Edge catalog and give it its domains
+and routes. Each route takes a keyless or OAuth2 plan. This example uses a keyless plan:
+
+```yaml
+gatewayUrl: '${EDGE_GATEWAY_URL}'
+reactorUrl: '${EDGE_REACTOR_URL}'
+proxy:
+  apps:
+    - name: Claude Code
+      format: ANTHROPIC
+      vendor: ANTHROPIC
+      domains:
+        - {name: api.example.com}
+      routes:
+        - path: /v1/messages
+          apiPath: /interception/claude
+          apiId: '${EDGE_API_ID}'
+          planId: '${EDGE_PLAN_ID}'
+shadowAi:
+  domains:
+    - {name: api.example.com}
+  reportInterval: PT2M
+```
+
 
 Seed files use `${VAR}` for everything that depends on the target: service URLs, the Redis password of a vector store
 resource, the gateway and AM addresses shown to clients. Acme Shop's seed files use, among others, `${AM_GATEWAY_URL}`,
@@ -942,7 +962,8 @@ replaces or deletes only what that record says it created:
 - A Gamma credential's secret is sent again when the file gives another, a key fixed or rotated in the settings of the
   playground and then Re-seed: the credential keeps its id, so the providers that name it get the new key. The record keeps a
   fingerprint of the secret, never the secret.
-- The approval settings of the environment are the one thing it replaces that it did not create: it records the values they had, and a removal puts them back unless someone changed them since.
+- The seed records the previous approval settings and Edge configuration. Removal restores them if they still match
+  what the seed wrote. If the playground first set up Edge, removal warns that interception still points at its APIs.
 - The entities of an `entities:` list are recorded once for their source, with their ids in the order they were saved.
 - An [environment of its own](#environments-of-its-own) is never created, changed or deleted. A group, a portal, its theme
   or a page with the hrid of one of its own, that it did not create, is an error, and so is a page of an API itself with
