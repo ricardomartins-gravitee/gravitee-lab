@@ -35,7 +35,7 @@ from lab_seeder.seedlint import Problem, Report
 from lab_seeder.testkit import PLAYGROUNDS
 
 from . import chained, doubling, fanned, flowing
-from .test_apim import GROUP, NOTICES
+from .test_apim import POLICY_GROUP, POLICY_STEP
 
 SEEDER = Path(seedlint.__file__).resolve().parents[1]
 SERVICE = ("services:\n  seed:\n    labels: {io.gravitee.role: seed}\n    environment:\n      APIM_URL: http://apim\n"
@@ -1027,54 +1027,11 @@ class PrimaryOwners(Made):
 
 
 class OptionalFields(Made):
-    def test_shared_policy_group_files_and_references_are_checked_per_environment(self):
-        for index, root in enumerate(("apim", "environments/newt")):
-            for broken in (False, True):
-                files = {f"seed/{root}/shared-policy-groups/controls.json": json.dumps(GROUP),
-                         f"seed/{root}/apis/notices.json": json.dumps(NOTICES)}
-                if root.startswith("environments"):
-                    files["seed/environments/newt/environment.yaml"] = "id: newt\nname: Newt\n"
-                    definition = json.loads(files[f"seed/{root}/apis/notices.json"])
-                    definition["api"].pop("id")
-                    files[f"seed/{root}/apis/notices.json"] = json.dumps(definition)
-                if broken:
-                    files[f"seed/{root}/shared-policy-groups/controls.json"] = json.dumps({**GROUP, "crossId": "other"})
-                problems = seedlint.problems(self.playground(files, name=f"policy-{index}-{broken}"))
-                self.assertEqual(len(problems), int(broken), problems)
-                if broken:
-                    self.assertIn("no shared policy group", problems[0].message)
-
-    def test_malformed_shared_policy_group_documents_are_findings_not_crashes(self):
-        for index, group in enumerate((None, [], 1, {**GROUP, "crossId": []}, {**GROUP, "name": {}},
-                                       {**GROUP, "steps": "bad"}, {**GROUP, "phase": "PUBLISH"})):
-            folder = self.playground({"seed/apim/shared-policy-groups/controls.json": json.dumps(group)}, name=f"bad-policy-{index}")
-            problems = seedlint.problems(folder)
-            self.assertEqual(len(problems), 1, problems)
-            self.assertEqual(problems[0].check, "policy-group")
-            self.assertIn("title=Seed shared policy group", seedlint.render(problems, "github"))
-
-    def test_shared_policy_group_duplicates_and_phase_mismatches_are_reported(self):
-        for index, other in enumerate((GROUP, {**GROUP, "crossId": "other"})):
-            files = {"seed/apim/shared-policy-groups/a.json": json.dumps(GROUP),
-                     "seed/apim/shared-policy-groups/b.json": json.dumps(other)}
-            problems = seedlint.problems(self.playground(files, name=f"duplicate-policy-{index}"))
-            self.assertEqual(len(problems), 1)
-            self.assertIn("two groups", problems[0].message)
-        files = {"seed/apim/shared-policy-groups/a.json": json.dumps({**GROUP, "phase": "RESPONSE"}),
-                 "seed/apim/apis/notices.json": json.dumps(NOTICES)}
-        problems = seedlint.problems(self.playground(files, name="wrong-policy-phase"))
-        self.assertEqual(len(problems), 1)
-        self.assertIn("phase", problems[0].message)
-
     def test_optional_fields_use_the_seeders_validation(self):
         cases = [
             ("aim/agents/desk.yaml", {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": "demo"}]},
              {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": 123}]}, "access"),
             ("aim/workspaces/desk.yaml", {"tags": ["demo"]}, {"tags": ["demo", "demo"]}, "tags"),
-            ("edge/configuration.yaml", {"shadowAi": {"reportInterval": "PT10S"}},
-             {"shadowAi": {"reportInterval": "PT9S"}}, "reportInterval"),
-            ("edge/configuration.yaml", {"shadowAi": {"reportInterval": "PT2M"}},
-             {"shadowAi": {"reportInterval": "PT" + "9" * 5000 + "S"}}, "reportInterval"),
         ]
         for index, (path, valid, invalid, field) in enumerate(cases):
             for good, value in ((True, valid), (False, invalid)):
@@ -1115,3 +1072,26 @@ class OptionalFields(Made):
                     self.assertEqual(len(problems), 0 if good else 1)
                     if not good:
                         self.assertIn("categories", problems[0].message)
+
+
+class SharedPolicyGroupFiles(Made):
+    """The ordinary environment diagnostics report the group reference with the API file's path."""
+
+    def test_native_policy_group_references_are_checked_in_each_environment(self):
+        api = {"api": {"name": "Notices"}, "plans": [{"flows": [{"request": [POLICY_STEP]}]}]}
+        for scope in ("apim", "environments/newt"):
+            for phase in ("REQUEST", "RESPONSE"):
+                with self.subTest(scope=scope, phase=phase):
+                    path = f"seed/{scope}/apis/notices.json"
+                    files = {path: json.dumps(api),
+                             f"seed/{scope}/shared-policy-groups/controls.json": json.dumps({**POLICY_GROUP, "phase": phase})}
+                    if scope.startswith("environments/"):
+                        files[f"seed/{scope}/environment.yaml"] = "id: newt\nname: Newt\n"
+                    problems = seedlint.problems(self.playground(files, name=f"group-{scope.replace('/', '-')}-{phase.lower()}"))
+                    if phase == "REQUEST":
+                        self.assertEqual(problems, [])
+                    else:
+                        self.assertEqual(len(problems), 1, problems)
+                        self.assertTrue(problems[0].path.endswith(path))
+                        self.assertIn("must have phase REQUEST", problems[0].message)
+                        self.assertIn("::error", seedlint.render(problems, "github"))

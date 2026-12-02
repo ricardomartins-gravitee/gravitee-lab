@@ -74,7 +74,7 @@ Problem = namedtuple("Problem", "check path line message")
 Report = namedtuple("Report", "problems playgrounds files")   # the playgrounds that have a seed, the seed files read
 TITLES = {"variable": "Seed variable", "read": "Seed file", "parse": "Seed file",
           "environment": "Seed environment", "playground": "Seed service", "studio": "Seed studio",
-          "owner": "Seed primary owner", "fields": "Seed fields", "policy-group": "Seed shared policy group"}
+          "owner": "Seed primary owner", "fields": "Seed fields"}
 
 
 class Unreadable(common.SeedError):
@@ -459,8 +459,18 @@ def _own_findings(folder, variables, found=None):
     checked as those of a folder of seed/environments are. Its APIs name groups by name, as an import reads them, which may be
     groups the platform holds already, so they are not checked against the folder. `found` is as for _environment_findings."""
     found = [] if found is None else found
-    _people(folder, None, *_reader(folder, variables, found))
+    rendered, says, specs = _reader(folder, variables, found)
+    _people(folder, None, rendered, says, specs)
+    _policy_groups(None, rendered, says, specs)
     return found
+
+
+def _policy_groups(given, rendered, says, specs, definitions=None):
+    groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(".json",))]
+    if definitions is None:
+        definitions = [(rendered(path, given), path) for path in specs("apis", suffixes=(".json",))]
+    for path, text in apim.policy_group_problems(groups, definitions):
+        says(path, text)
 
 
 def _environment_findings(folder, variables, found=None):
@@ -485,8 +495,8 @@ def _environment_findings(folder, variables, found=None):
     given = {"ENV_ID": id, "ENV_NAME": identity.get("name") or ""}
     hrids = _people(folder, given, rendered, says, specs)
     apis, cross_ids = {}, set()
-    for path in specs("apis", suffixes=(".json",)):
-        definition = rendered(path, given)
+    definitions = [(rendered(path, given), path) for path in specs("apis", suffixes=(".json",))]
+    for definition, path in definitions:
         api = definition.get("api") or {}
         apis[api.get("name")] = {plan.get("name"): plan for plan in definition.get("plans") or []}
         if api.get("crossId"):
@@ -496,6 +506,7 @@ def _environment_findings(folder, variables, found=None):
         for hrid in api.get("groups") or []:
             if hrid not in hrids:
                 says(path, f"api.groups names {_brief(hrid)}, which is no group of the folder")
+    _policy_groups(given, rendered, says, specs, definitions)
     applications = {}
     for path in specs("applications"):
         application = rendered(path, given)
@@ -724,39 +735,6 @@ def _lint(folder):
                     validator(spec, str(path.name))
                 except Exception as e:  # noqa: BLE001 - malformed seed fields are findings, never a crash
                     out.append(Problem("fields", str(path), 0, _short(_flat(e))))
-    # Group references cannot cross environment boundaries. Use only files that the bounded reader accepted above.
-    scopes = [(folder / "seed" / "apim", {})]
-    environments = folder / "seed" / "environments"
-    if environments.is_dir() and not environments.is_symlink():
-        for each in _playgrounds(environments)[0]:
-            if any(each in path.parents for path in unread) or not _present(each / "environment.yaml"):
-                continue
-            with _with_environment(environment):
-                identity = _load(each / "environment.yaml", {"ENV_ID": each.name})
-            if isinstance(identity, dict):
-                scopes.append((each, {"ENV_ID": each.name, "ENV_NAME": identity.get("name") or ""}))
-    for root, given in scopes:
-        if any(root in path.parents for path in unread):
-            continue
-        groups, definitions, broken = [], [], False
-        for path in found:
-            if path.suffix != ".json" or path.parent not in (root / "shared-policy-groups", root / "apis"):
-                continue
-            try:
-                with _with_environment(environment):
-                    spec = _load(path, given)
-                if path.parent.name == "shared-policy-groups":
-                    groups.append(apim.shared_policy_group(spec, str(path)))
-                else:
-                    definitions.append((spec, path.name))
-            except Exception as e:  # noqa: BLE001 - a stranger's document is a finding, never a crash
-                out.append(Problem("policy-group", str(path), 0, _short(_flat(e))))
-                broken = True
-        if not broken:
-            try:
-                apim.check_policy_groups(groups, definitions, str(root))
-            except common.SeedError as e:
-                out.append(Problem("policy-group", str(root), 0, _short(str(e))))
     # The files of an environment agree with one another only once each of them can be read: the platform's own, then the others
     checked, environments = [(folder / "seed" / "apim", _own_findings)], folder / "seed" / "environments"
     if environments.is_dir() and not environments.is_symlink():

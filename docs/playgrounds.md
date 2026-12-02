@@ -521,41 +521,9 @@ update or replacement, and when the definition is already up to date; an owner t
 Changing only the owner replaces no API or studio. Removing the key transfers nothing back, and the ownership transfer
 adds nothing to `created.json`.
 
-A shared policy group lives in `shared-policy-groups/*.json` beside the APIs that use it. Keep its `crossId` stable:
-this is the gateway identity, while its management id belongs to one environment. For example:
-
-```json
-{
-  "crossId": "subscriber-controls",
-  "name": "Subscriber controls",
-  "apiType": "PROXY",
-  "phase": "REQUEST",
-  "steps": [{"name": "Rate limit", "policy": "rate-limit", "enabled": true,
-             "configuration": {"rate": {"limit": 60, "periodTime": 1, "periodTimeUnit": "MINUTES"}}}]
-}
-```
-
-`description`, `prerequisiteMessage` and `steps` are optional; omitted descriptions are empty, omitted steps are an empty
-list, and an omitted step `enabled` is true. A step may carry its policy's `configuration`, `condition` and `description`.
-Use `PROXY` with `REQUEST` or `RESPONSE`, or `MESSAGE` with those phases, `PUBLISH` or `SUBSCRIBE`.
-In an API common flow or plan flow of the matching phase, refer to the group with:
-
-```json
-{"name": "Subscriber controls", "policy": "shared-policy-group-policy", "enabled": true,
- "configuration": {"sharedPolicyGroupCrossId": "subscriber-controls"}}
-```
-
-The seed checks every reference before changes, deploys the group before importing its APIs, and sends that crossId as
-`sharedPolicyGroupId`. Each environment needs its own group file; the same crossId may be used in several environments.
-An undeployed or pending group is deployed on Re-seed. Changed steps update and deploy the group in place without
-reimporting unchanged APIs. Platform-added step defaults do not cause repeated writes. A group with that crossId that the
-seed did not create is an error. Changing `crossId`, `apiType` or `phase` requires removing the recorded group first;
-removal checks the remaining v4 API definitions and plan flows in that environment before undeploying an owned group.
-A group still referenced by another API stays deployed and retains its ownership record. If definitions cannot be
-verified, removal stops before touching the group. The seed login needs visibility into the environment's APIs and read
-access to their definitions. Removal also recovers an incomplete group create by its recorded crossId and name.
-If the create cannot yet be confirmed, it keeps the recovery note for a later run. Omitting the folder makes no group
-request when seeding.
+Put one JSON file per shared policy group in the `shared-policy-groups/` folder of the environment that uses it.
+In an API export, set the policy step's `sharedPolicyGroupId` to the group's `crossId` and use the same phase as the group.
+The seed deploys the groups before their APIs. Removal deletes the recorded groups after their APIs.
 
 A model source file (`seed/aim/model-sources/`) is what the console's AI Models > Add models makes: where a provider serves
 its models. A models file whose `source` is the name of a model source goes into it, and any other into the manual source.
@@ -950,7 +918,7 @@ The seed records what it creates, never what existed, in `.state/created.json` o
 replaces or deletes only what that record says it created:
 
 - A shared policy group is recorded by its management id and environment; its crossId identifies it to the gateway.
-  A removal undeploys and deletes it after the APIs that reference it.
+  A removal deletes it after the APIs that reference it.
 - An API at the same path as one of its own, an APIM application, a Gamma object, a policy or a dashboard with the same
   name as one of its own, that it did not create, is an error. So is an authorization engine configured otherwise,
   which is a warning when the engine is marked `optional`.
