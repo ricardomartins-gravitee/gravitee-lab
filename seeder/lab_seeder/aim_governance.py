@@ -57,6 +57,7 @@ ORDER = ["approval-rule", "approval-settings", "compliance-answers", "compliance
 LABELS = {"approval-rule": "approval rules", "approval-settings": "approval settings",
           "compliance-answers": "compliance answers", "compliance-framework": "compliance frameworks"}
 EXPIRIES = ("DENY", "ALLOW")
+DEFAULT_RUN_SECONDS = 3600
 SETTINGS = ("defaultTtlSeconds", "defaultOnExpiry", "approvalCost")
 # The keys of a rule on each variant of governance, besides name, tool, when, enabled, description and priority
 RULE_KEYS = {"served": ("ttlSeconds", "onExpiry", "cost"), "rules": ("timeToDecideSeconds", "approvers")}
@@ -265,8 +266,11 @@ class Governance:
                 raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
                                 "delete it, the seed leaves it alone")
             if found is None:
+                create = body
+                if chosen == "rules" and versions.variant("approval-rule-create-run-time") == "required":
+                    create = {**body, "timeToRunSeconds": DEFAULT_RUN_SECONDS}
                 with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
-                    made = self.aim.post("/approval-rules", json=body).json()
+                    made = self.aim.post("/approval-rules", json=create).json()
                     record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
                 log(SECTION, f"✓ Approval rule created: {name}")
                 controls.touched()
