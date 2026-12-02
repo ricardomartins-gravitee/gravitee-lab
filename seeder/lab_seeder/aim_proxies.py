@@ -962,6 +962,7 @@ def check():
         return
     for path in files("aim", "studios"):
         spec = load(path)
+        primary_owner(spec, str(path))
         check_upstream_auth(spec, str(path))
         protocol_versions(spec)
         check_studio_flows(spec, path)

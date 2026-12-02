@@ -1180,8 +1180,6 @@ def seed():
     applications, subscriptions = [load(path) for path in files("apim", "applications")], files("apim", "subscriptions")
     people = own_people()
     loaded = [(load(path), path.name) for path in apis]
-    for definition, name in loaded:
-        api_owner(definition, f"seed/apim/apis/{name}")
     policy_groups = read_policy_groups(files("apim", "shared-policy-groups", suffixes=(".json",)),
                                       [(spec, f"seed/apim/apis/{name}") for spec, name in loaded])
     # The groups an application of seed/apim/ would name are refused, not left out: only an environment of its own reads them
@@ -1260,3 +1258,10 @@ def remove(records):
                 delete(x)
         else:
             parallel(delete, batch)
+
+
+def check():
+    for path in files("apim", "apis", suffixes=(".json",)):
+        api_owner(load(path), str(path))
+    for folder in folders(ENVIRONMENTS):
+        read_environment(folder)
