@@ -463,6 +463,17 @@ def _own_findings(folder, variables, found=None):
     rendered, says, specs = _reader(folder, variables, found)
     _people(folder, None, rendered, says, specs)
     _policy_groups(None, rendered, says, specs)
+    names = set()
+    for path in specs("categories"):
+        category = rendered(path, None)
+        problem = apim.category_problem(category)
+        if problem:
+            says(path, problem)
+            continue
+        name = category["name"].casefold()
+        if name in names:
+            says(path, f"two categories are named {_brief(category['name'])}")
+        names.add(name)
     return found
 
 
@@ -719,6 +730,11 @@ def _lint(folder):
                 with _with_environment(environment):
                     spec = _load(path)
                 told = studio_problems(spec)
+                if isinstance(spec, dict):
+                    try:
+                        aim_proxies.check_category_keys(spec)
+                    except common.SeedError as error:
+                        told.append(str(error))
             except Exception as e:  # noqa: BLE001 - a stranger's file of any shape is a finding, never a crash
                 spec, told = None, ["cannot be checked: " + f"{type(e).__name__}: {_flat(e)}"]
             out.extend(Problem("studio", str(path), 0, _short(text)) for text in told)

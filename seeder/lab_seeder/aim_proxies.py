@@ -434,6 +434,13 @@ def with_studio_flows(api, wanted):
     return changed
 
 
+def check_category_keys(spec):
+    """Check the shape of a studio's APIM category keys before it is seeded."""
+    keys = spec.get("categories")
+    if keys is not None and (not isinstance(keys, list) or not all(isinstance(key, str) and key.strip() for key in keys)):
+        raise SeedError(f"MCP studio {spec.get('name')}: categories is a list of APIM category keys")
+
+
 class McpProxies:
     def __init__(self):
         self.g = gamma.Gamma()
@@ -627,6 +634,7 @@ class McpProxies:
                             "its check with fga")
         subscriptions = read_subscriptions(spec, name)
         analytics = read_analytics(spec, f"MCP studio {name}")
+        categories = spec.get("categories")
         body = {"name": name, "description": spec.get("description"), "contextPath": path, **protocol_versions(spec),
                 "plans": [spec["plan"]],
                 "specification": {"tools": self.tools(spec["tools"]), "promptIds": [], "resourceIds": []}}
@@ -648,29 +656,41 @@ class McpProxies:
         approval_toggled = self.switch_approval(found["id"], state, approval)
         window = approval.get("holdWindowMs") if approval is not None and approval.get("enabled", True) else None
         routed = self.route_http_backends(found["id"])
-        settings_changed = self.studio_analytics_and_approval(found["id"], name, analytics, window, spec.get("flows") or [])
+        settings_changed = self.studio_settings(found["id"], name, analytics, window, spec.get("flows") or [], categories)
         self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
         self.subscribe(found["id"], name, subscriptions)
         return found["id"]
 
-    def studio_analytics_and_approval(self, api_id, name, analytics, window, flows):
-        """Write analytics, the optional approval window and custom flows in one request."""
-        if not (analytics or flows or window is not None):
+    def with_categories(self, api, categories):
+        """Set the file's categories using APIM's keys, the form returned by the API."""
+        if categories is None or set(categories) == set(api.get("categories") or []):
+            return False
+        rows = self.g.v1.get("/configuration/categories").json() if categories else []
+        unknown = set(categories) - {row["key"] for row in rows}
+        if unknown:
+            raise SeedError(f"MCP studio {api['name']}: unknown APIM category keys: {', '.join(sorted(unknown))}")
+        api["categories"] = list(dict.fromkeys(categories))
+        return True
+
+    def studio_settings(self, api_id, name, analytics, window, flows, categories):
+        """Write analytics, the optional approval window, custom flows and categories in one request."""
+        if not (analytics or flows or window is not None or categories is not None):
             return False
         api = self.g.v2.get(f"/apis/{api_id}").json()
         recording = with_analytics(api, analytics)
         approval = window is not None and approval_flow(api, window, name)
         flows_changed = with_studio_flows(api, flows)
-        if not (recording or approval or flows_changed):
-            return bool(flows) and api.get("deploymentState") == "NEED_REDEPLOY"
+        categorized = self.with_categories(api, categories)
+        if not (recording or approval or flows_changed or categorized):
+            return bool(flows or categories is not None) and api.get("deploymentState") == "NEED_REDEPLOY"
         self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
         if recording:
             log(SECTION, "  ✓ What the gateway records written")
         if approval:
             log(SECTION, "  ✓ Human approval hold window written")
-        if flows_changed:
+        if flows_changed or categorized:
             log(SECTION, "  ✓ Studio API settings written")
         return True
 
@@ -900,10 +920,11 @@ class McpProxies:
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
         flows = spec.get("flows") or []
-        if not (check or hold or templates or analytics or flows):
+        categories = spec.get("categories")
+        if not (check or hold or templates or analytics or flows or categories is not None):
             return changed
         api = self.g.v2.get(f"/apis/{api_id}").json()
-        written = [with_analytics(api, analytics)]
+        written = [with_analytics(api, analytics), self.with_categories(api, categories)]
         if not contains(api.get("responseTemplates") or {}, templates):
             api["responseTemplates"] = with_templates(api.get("responseTemplates"), templates)
             written.append(True)
@@ -918,7 +939,7 @@ class McpProxies:
             self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
             log(SECTION, "  ✓ Flows written")
             changed = True
-        return changed
+        return changed or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
 
     def switch_approval(self, api_id, state, approval):
         if approval is None:
@@ -965,6 +986,7 @@ def check():
         primary_owner(spec, str(path))
         check_upstream_auth(spec, str(path))
         protocol_versions(spec)
+        check_category_keys(spec)
         check_studio_flows(spec, path)
         if spec.get("humanApproval") is not None and versions.variant("studio-human-approval") == "absent":
             raise SeedError(f"MCP studio {spec.get('name')}: this platform has no human approval on a studio, "
