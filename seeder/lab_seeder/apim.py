@@ -1175,6 +1175,7 @@ def seed_environment(apim, wanted):
 
 
 def seed():
+    check()
     settings = seed_file("apim", "settings.yaml")
     apis = files("apim", "apis", suffixes=(".json",))
     applications, subscriptions = [load(path) for path in files("apim", "applications")], files("apim", "subscriptions")
