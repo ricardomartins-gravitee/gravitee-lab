@@ -597,8 +597,8 @@ links to the list that shows them, never to one of them.
 
 A studio file (`seed/aim/studios/`) says its tools, its plan or its `access`, and its authorization check. A tool is
 `{server, tool}` for an MCP server's, `{api, tool}` for one made from an API and `{workflow}` for a workflow tool, each with
-an optional `alias`. These keys
-serve the lessons:
+an optional `alias`. The seed checks each `upstreamAuth` entry before any change. Quote its text values.
+These keys serve the lessons:
 
 - `subscriptions` subscribes applications of `seed/apim/applications` to a published plan of the studio, with the
   custom key a client of the playground holds. A key needs a plan of API keys and `customApiKey` allowed in
@@ -616,6 +616,9 @@ serve the lessons:
 - `analytics` says what the gateway records of the calls: `logging` (`mode`, `phase`, `content`), `tracing` and
   `otelLogs`, as the API keeps them. It is written over what the platform made, on every run. An MCP proxy file takes the
   same key.
+- `flows` adds or updates custom studio flows by unique name, using the APIM flow format. Leave platform IDs out of the
+  file. The seed keeps the ID of a flow it updates and keeps the other flows in order. An empty or omitted list leaves
+  existing flows as they are. Use the studio's authorization and human approval settings for their generated checks.
 
 - In a file with `access`, `authorization.agentIdentityResolution: true` makes the authorization check put the agent the
   token names in the context (`context.agent`), which authz-pep 3.0.2 leaves out by default. A file with `plan` switches
@@ -675,17 +678,8 @@ The files of `seed/authz/` give Authorization Management what a person would set
   reads) and `resource in Model::"<slug>"`, which covers the aliases that are its children. The engine takes one entity in
   the resource scope, never a list.
 
-Set optional API fields directly on either studio shape. Use existing category ids, supplied by the seed service's
-variables when they differ between platforms. Leave a field out to preserve it; use an empty list to clear it. Changing
-these fields updates the existing API and does not recreate the studio:
-
-```yaml
-visibility: PUBLIC
-labels: [assistant, tools]
-categories: ['${DEMO_CATEGORY_ID}']
-```
-
-A plain studio (`plan` and `tools`, without `access`) can also carry `upstreamAuth` and `flows`:
+Both studio shapes can carry `upstreamAuth`. Each entry names an API whose tools were imported into the catalog
+and gives the authentication fields that the platform's selected type needs. For example:
 
 ```yaml
 upstreamAuth:
@@ -693,34 +687,10 @@ upstreamAuth:
     type: api-key
     apiKeyHeader: X-Gravitee-Api-Key
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
-flows:
-  - name: Tool calls
-    enabled: true
-    selectors: [{type: MCP, methods: [tools/call]}]
-    request:
-      - policy: authz-pep
-        enabled: true
-        configuration:
-          subjectType: User
-          subjectExpr: "{#context.attributes['user']}"
-          resourceType: MCPTool
-          resourceExpr: "{#context.attributes['mcp_tool_name']}"
-          actionExpr: "{#context.attributes['mcp_tool_name']}"
-          denyStatus: 403
-    response: []
 ```
 
-`upstreamAuth` uses the same shape as a studio with `access`: each entry names an API whose tools were imported into the
-catalog and supplies its `type: api-key`, `apiKeyHeader` and quoted `apiKey`. All four fields are required; unknown fields,
-unknown APIs and incomplete keys stop the seed before its first change. The key is sent when the studio is created and
-when *Edit tools* changes are brought back to the file. Changing a key or plan replaces the studio.
-
-`flows` is the full list of flow objects stored by the v2 API. Changing only flows updates the existing API without
-replacing the studio; `flows: []` clears them. Leave either key out to keep the existing behavior. The seeder corrects a
-loopback tool target to `GATEWAY_INTERNAL_URL`, preserving its API path and query, after saving the specification and
-before writing flows. The gateway address comes from the seed service's environment, never from the studio file. Both
-studio shapes get this target correction, followed by one deployment when needed. A matching key, flow list and target
-make the next run write nothing.
+The seed service's `GATEWAY_INTERNAL_URL` corrects a loopback tool target, preserving its API path and query.
+Both studio shapes get this target correction after saving the specification.
 
 Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,
 or set `tags: []` to clear them:
@@ -773,7 +743,6 @@ shadowAi:
     - {name: api.example.com}
   reportInterval: PT2M
 ```
-
 
 Seed files use `${VAR}` for everything that depends on the target: service URLs, the Redis password of a vector store
 resource, the gateway and AM addresses shown to clients. Acme Shop's seed files use, among others, `${AM_GATEWAY_URL}`,

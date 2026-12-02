@@ -286,20 +286,6 @@ class Studios(Made):
         folder = self.playground({**GOOD, "seed/aim/mcp-proxies/desk.yaml": STUDIO + "subscriptions: [{plan: 3}]\n"})
         self.assertEqual(seedlint.problems(folder), [])
 
-    def test_tool_keys_and_flows_use_the_same_validation_as_the_seed(self):
-        auth = "upstreamAuth: [{api: Clients API, type: api-key, apiKeyHeader: X-Tool-Key, apiKey: demo}]\n"
-        self.assertEqual(self.studio(auth + "flows: [{name: Tools, request: []}]\n"), [])
-        self.assertEqual(self.studio("upstreamAuth: []\nflows: []\n"), [])
-        for text in (auth.replace("apiKeyHeader: X-Tool-Key, ", ""), auth.replace("type: api-key", "type: unknown"),
-                     auth.replace("apiKey: demo", "apiKey: ''"), auth.replace("apiKey: demo", "apiKey: 123"),
-                     auth.replace("apiKey: demo", "apiKey: demo, unknown: value"), "upstreamAuth: {}\n",
-                     "flows: {}\n", "flows: [not-a-flow]\n"):
-            with self.subTest(text=text):
-                found = self.studio(text)
-                self.assertEqual(len(found), 1, found)
-                self.assertEqual(found[0][:2], ("studio", "desk.yaml"))
-
-
 class Documents(Made):
 
     def test_a_number_is_not_read_for_its_digits(self):
@@ -993,6 +979,18 @@ class StudioShapes(Made):
         self.assertEqual(self.studio(STUDIO + "subscriptions:\n"), [])
 
 
+    def test_upstream_auth_that_yaml_reads_as_a_number_asks_for_text(self):
+        problems = self.studio(STUDIO + "upstreamAuth: [{api: Test, type: api-key, apiKey: 123}]\n")
+        [problem] = problems
+        self.assertIn("upstreamAuth: a value is read as int, not as text: quote the variable", problem.message)
+        self.assertIn("::error", seedlint.render(problems, "github"))
+
+    def test_upstream_auth_accepts_null_and_platform_specific_values(self):
+        for auth in ("null", "[{api: Test, type: bearer, token: tool-token}, {api: Test, type: elicitation-oauth, scopes: [read]}]"):
+            with self.subTest(auth=auth):
+                self.assertEqual(self.studio(STUDIO + f"upstreamAuth: {auth}\n"), [])
+
+
 class PrimaryOwners(Made):
     def test_owner_references_are_checked_in_both_studio_shapes_and_api_locations(self):
         owner = {"source": "memory", "sourceId": "api1"}
@@ -1060,19 +1058,6 @@ class OptionalFields(Made):
         problems = seedlint.problems(folder)
         self.assertEqual(len(problems), 1)
         self.assertEqual(problems[0].check, "studio")
-
-    def test_studio_fields_are_checked_for_both_shapes(self):
-        for index, text in enumerate((STUDIO, AGENTS_STUDIO)):
-            for good, fields in ((True, {"visibility": "PUBLIC", "labels": ["tools"], "categories": []}),
-                                 (False, {"categories": [False]})):
-                with self.subTest(shape=index, good=good):
-                    suffix = "\n".join(key + ": " + json.dumps(value) for key, value in fields.items())
-                    folder = self.playground({"seed/aim/studios/desk.yaml": text + "\n" + suffix}, name=f"studio-{index}-{good}")
-                    problems = seedlint.problems(folder)
-                    self.assertEqual(len(problems), 0 if good else 1)
-                    if not good:
-                        self.assertIn("categories", problems[0].message)
-
 
 class SharedPolicyGroupFiles(Made):
     """The ordinary environment diagnostics report the group reference with the API file's path."""

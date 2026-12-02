@@ -589,8 +589,6 @@ def studio_problems(spec):
     owner_errors = []
     try:
         apim.primary_owner(spec, "MCP studio")
-        aim_proxies.studio_fields(spec, "MCP studio")
-        aim_proxies.read_upstream_auth(spec, "MCP studio")
     except common.SeedError as e:
         owner_errors.append(str(e))
     given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
@@ -598,6 +596,10 @@ def studio_problems(spec):
     if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
         found.append("a protocol version is text: quote it")
     found.extend(owner_errors)
+    try:
+        aim_proxies.check_upstream_auth(spec, "MCP studio")
+    except common.SeedError as e:
+        found.append(str(e))
     listed = spec.get("subscriptions")
     if listed is None:   # no `subscriptions`, or `subscriptions:` with nothing under it, which the seed reads as none
         return found
