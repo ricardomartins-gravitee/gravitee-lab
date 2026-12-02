@@ -2686,6 +2686,13 @@ class SharedPolicyGroups(Playground):
                     self.run_seed()
                 self.assertEqual(self.platform.calls, [])
 
+    def test_legacy_fork_reference_needs_a_catalog_migration(self):
+        step = {**POLICY_STEP, "configuration": {"sharedPolicyGroupCrossId": POLICY_GROUP["crossId"]}}
+        self.seed_files({"apim/apis/rest.json": self.export(step)})
+        with self.assertRaisesRegex(common.SeedError, "sharedPolicyGroupId None names no shared policy group"):
+            self.run_seed()
+        self.assertEqual(self.platform.calls, [])
+
     def test_group_list_is_paginated(self):
         self.run_seed()
         self.platform.add({("GET", POLICY_PATH + "?page=1"): (200, {"data": [], "pagination": {"pageCount": 2}}),
