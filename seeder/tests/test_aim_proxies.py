@@ -586,7 +586,7 @@ class WithStudio(Proxies):
 class Studios(WithStudio):
 
     def test_a_plain_studio_switches_approval_and_reseeds_without_writes(self):
-        self.version("4.14.0")
+        self.version("4.14.0-alpha.1", versions.APIM)
         path = "aim/studios/acme-bakery-toolkit.yaml"
         switch = AIM + "/mcp-proxies/studio-1/human-approval"
 
