@@ -857,6 +857,8 @@ class Logs(Case):
 
     def test_what_is_followed_is_ended_with_the_stream(self):
         self.patch(api.project, "load", return_value=PROJECT)
+        self.patch(api.runtimes.runtime_settings, "read", return_value={"schema": 1, "default": "shared", "playgrounds": {}})
+        self.patch(api.runtimes.independent, "read", return_value=None)
         self.patch(api, "_started", return_value=(False, None))
         popen = self.patch(subprocess, "Popen")
         popen.return_value.stdout = iter([])
