@@ -488,8 +488,24 @@ class ForkReleaseTest(unittest.TestCase):
         self.assertIn("EXPECTED_COMMIT: ${{ inputs.expected_commit }}", self.jobs["preview"])
         self.assertIn("inputs.publish && needs.preview.result == 'success'", self.jobs["publish"])
         self.assertIn("environment: publish", self.jobs["publish"])
-        self.assertEqual(re.findall(r"^\s+([\w-]+): write$", self.text, re.M), ["contents"])
-        self.assertNotIn("secrets.", self.text, "the fork workflow needs no additional credentials")
+        self.assertEqual(re.findall(r"^ +((?!permission-)[\w-]+): write$", self.text, re.M), ["contents"])
+        self.assertNotIn("secrets.", self.jobs["preview"] + self.jobs["publish"])
+
+    def test_catalog_rollout_runs_only_after_publish_with_a_token_for_one_catalog(self):
+        rollout = self.jobs["catalog-pins"]
+        self.assertIn("needs: [preview, publish]", rollout)
+        self.assertIn("needs.publish.result == 'success'", rollout)
+        self.assertIn("github.repository == 'ricardomartins-gravitee/gravitee-lab'", rollout)
+        self.assertIn("environment: catalog-pins", rollout)
+        self.assertIn("fail-fast: false", rollout)
+        self.assertIn("catalog: [ricardo-public-demos, ricardo-private-demos, ricardo-experiments]", rollout)
+        self.assertIn("repositories: ${{ matrix.catalog }}", rollout)
+        self.assertEqual(re.findall(r"^ +permission-([\w-]+): (read|write)$", rollout, re.M),
+                         [("actions", "read"), ("contents", "write"), ("pull-requests", "write"),
+                          ("workflows", "write")])
+        self.assertIn("ref: ${{ fromJSON(needs.preview.outputs.plan).commit }}", rollout)
+        self.assertIn("GH_TOKEN: ${{ steps.catalog-token.outputs.token }}", rollout)
+        self.assertIn("run: python3 -I .github/scripts/fork_catalog_pins.py", rollout)
 
 
 class ComposeTest(unittest.TestCase):

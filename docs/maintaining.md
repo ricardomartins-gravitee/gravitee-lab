@@ -181,6 +181,22 @@ An older Lab UI recognizes only bare upstream tags. After this change reaches th
 clone with Git and restart its Lab UI once; it then discovers revision tags through the usual update check. This changes no
 running containers or data. A fresh clone of a fork release already has that support.
 
+#### Updating the Ricardo catalog pins
+
+After a successful publish on `ricardomartins-gravitee/gravitee-lab`, the release workflow updates the Lab pin and managed
+files of Public Demos, Private Demos, and Experiments. Each catalog has its own job. An open `lab/pin-v…` PR from the
+catalog's own repository gets the new commit, retaining edits already on its branch. A catalog that needs a PR gets a new
+one for the release. Each catalog's normal PR event starts its CI. The release summary links the PR and its CI run.
+Review and merge the PR in the catalog after CI passes.
+
+To enable this once, install a private GitHub App on the three catalog repositories. Grant it **Actions** read access
+and **Contents**, **Pull requests**, and **Workflows** write access. In the fork's `catalog-pins` Actions environment,
+save the app's client ID as the variable `CATALOG_PIN_APP_CLIENT_ID` and its private key as the secret
+`CATALOG_PIN_APP_PRIVATE_KEY`. The workflow creates a separate token for each catalog.
+
+If a catalog job fails after publishing, rerun the failed job from Actions. If a branch conflict or catalog-specific
+compatibility check needs attention, resolve it in that catalog's PR. Publishing the release has already succeeded.
+
 ## Pins to review by hand
 
 Dependabot updates the actions, the Python requirements and the Dockerfiles. A few pins sit in text it does not read:

@@ -4,6 +4,7 @@ the three steps of the proxy, a second run that writes nothing, what is put back
 import itertools
 import json
 import re
+
 import yaml
 
 from lab_seeder import aim_proxies
@@ -595,26 +596,53 @@ class Studios(WithStudio):
             self.seed()
             self.assertEqual(self.platform.changes(), [])
 
-    def test_a_plain_studio_applies_the_hold_window_where_the_platform_exposes_its_flow(self):
+    def amp_demo_studio(self, **more):
+        """The studio's file on amp-demo, where the switches add their flows to the studio's API."""
         self.version("4.13.0-amp-demo-SNAPSHOT", versions.APIM)
-        path = "aim/studios/acme-bakery-toolkit.yaml"
         spec = yaml.safe_load(STUDIO_UNCHECKED)
         spec["protocolVersion"] = spec.pop("supportedProtocolVersions")[0]
-        spec["humanApproval"] = {"holdWindowMs": 8000}
-        self.seed_files({path: yaml.safe_dump(spec)})
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": yaml.safe_dump({**spec, **more})})
         switch = AIM + "/mcp-proxies/studio-1/human-approval"
 
         def set_approval(call):
             self.the_studio()["humanApprovalEnabled"] = call.json["enabled"]
-            self.world.apis["studio-1"]["flows"] = [{"name": aim_proxies.APPROVAL_FLOW,
-                                                   "request": [{"policy": aim_proxies.APPROVAL, "configuration": {}}]}]
+            self.world.apis["studio-1"].setdefault("flows", []).append(
+                {"name": aim_proxies.APPROVAL_FLOW, "request": [{"policy": aim_proxies.APPROVAL, "configuration": {}}]})
             return 204
 
-        self.platform.add({("PUT", switch): set_approval})
+        def set_fga(call):
+            self.world.set_fga(call)
+            self.world.apis["studio-1"].setdefault("flows", []).append({"name": aim_proxies.FGA_FLOW, "request": []})
+            return 200, {}
+
+        self.platform.add({("PUT", switch): set_approval, ("PUT", AIM + "/mcp-studios/studio-1/fga"): set_fga})
+
+    def test_a_plain_studio_applies_the_hold_window_where_the_platform_exposes_its_flow(self):
+        self.amp_demo_studio(humanApproval={"holdWindowMs": 8000})
         aim_proxies.check()
         self.seed()
+        flow = self.world.apis["studio-1"]["flows"][0]
+        self.assertEqual(flow["request"][0]["configuration"]["holdWindowMs"], 8000)
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
+    def test_a_plain_studio_writes_its_analytics_and_its_hold_window_in_one_update(self):
+        self.amp_demo_studio(humanApproval={"holdWindowMs": 8000}, analytics={"tracing": {"enabled": True}})
+        self.seed()
+        self.assertEqual(len(self.platform.sent("PUT", V2 + "/apis/studio-1")), 1)
         api = self.world.apis["studio-1"]
-        self.assertEqual(api["flows"][0]["request"][0]["configuration"]["holdWindowMs"], 8000)
+        self.assertEqual((api["analytics"]["tracing"]["enabled"], api["flows"][0]["request"][0]["configuration"]["holdWindowMs"]),
+                         (True, 8000))
+
+    def test_a_plain_studio_that_turns_its_authorization_check_on_judges_a_call_before_it_waits_for_a_person(self):
+        self.amp_demo_studio(humanApproval={"holdWindowMs": 8000})
+        self.seed()
+        spec = yaml.safe_load(STUDIO)
+        spec["protocolVersion"] = spec.pop("supportedProtocolVersions")[0]
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": yaml.safe_dump({**spec, "humanApproval": {"holdWindowMs": 8000}})})
+        self.seed()
+        self.assertEqual([f["name"] for f in self.world.apis["studio-1"]["flows"]], [aim_proxies.FGA_FLOW, aim_proxies.APPROVAL_FLOW])
         self.platform.calls.clear()
         self.seed()
         self.assertEqual(self.platform.changes(), [])
@@ -704,7 +732,6 @@ class Studios(WithStudio):
             {"catalogSourceId": "source-open", "upstreamAuth": {"type": "elicitation-oauth", "scopes": ["read"]}},
         ])
 
-
     def test_malformed_upstream_auth_stops_before_a_studio_can_be_replaced(self):
         self.seed()
         before = list(self.world.studios)
@@ -718,7 +745,6 @@ class Studios(WithStudio):
                 self.assertIn("upstreamAuth", self.output().splitlines()[-1])
                 self.assertNotIn("private-demo-key", self.output())
         self.assertEqual((list(self.world.studios), self.platform.changes()), (before, []))
-
 
     def test_a_tool_is_found_by_the_id_the_catalog_gives_it_accents_dropped(self):
         self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED.replace(

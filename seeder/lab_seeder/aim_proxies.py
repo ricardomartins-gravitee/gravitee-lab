@@ -17,7 +17,8 @@ An MCP proxy is set up in three steps, each writing only what differs from its f
 
 A studio is only seeded when a file of seed/aim/studios says so: it needs the tools of the catalog (MCP servers and APIs
 imported before it) and a gateway whose MCP libraries can serve a studio. Its file has one of two shapes, told apart by
-its keys. A file with `plan` and `fga` is created with its plan and has its authorization check switched. Either shape sends
+its keys. A file with `plan` and `fga` is created with its plan and has its authorization check and its `humanApproval`
+switched, the authorization flow first when both are on. Either shape sends
 each API of its tools the key its `upstreamAuth` lists, and gives its protocol versions as the platform takes them
 (versions.RELEASES, mcp-protocol-versions): the list `supportedProtocolVersions`, from either key, or the one value of
 `protocolVersion`. Either shape writes the file's `analytics` (what the gateway records: logs, their payloads, traces) on
@@ -113,7 +114,7 @@ def check_upstream_auth(spec, where):
         raise SeedError(f"{where}: upstreamAuth is a list of mappings")
     for entry in entries:
         for value in entry.values():
-            if isinstance(value, (int, float)):   # YAML booleans also come through here
+            if value is not None and not isinstance(value, (str, list, dict)):   # a number, a boolean or a date, as YAML reads it
                 raise SeedError(f"{where}: upstreamAuth: a value is read as {type(value).__name__}, not as text: "
                                 "quote the variable in the file, '${NAME}'")
             if not value or isinstance(value, str) and not value.strip():
@@ -225,6 +226,10 @@ def authorization_flow(api, authorization, studio):
         configuration["agentIdentityResolution"] = resolution
         changed = True
     return changed
+
+
+def approval_enabled(approval):
+    return None if approval is None else bool(approval.get("enabled", True))
 
 
 def approval_flow(api, window, studio):
@@ -623,8 +628,8 @@ class McpProxies:
 
     def plain_studio(self, spec):
         """Created from the catalog's tools, and replaced when its file changed: its plan cannot be edited in place. Tools
-        someone changed are brought back to the file. Its authorization check is switched as its file says, then deployed,
-        then its applications are subscribed."""
+        someone changed are brought back to the file. Its checks are switched as its file says, then deployed, then its
+        applications are subscribed."""
         name, path = spec["name"], spec["contextPath"]
         if "responseTemplates" in spec:
             raise SeedError(f"MCP studio {name}: responseTemplates is written for a studio built in steps (access), with the "
@@ -647,21 +652,24 @@ class McpProxies:
                 found = self.g.aim.post("/mcp-studios", json=body).json()
                 record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
+        api_id = found["id"]
         enabled = bool(spec.get("fga"))
-        state = self.g.aim.get(f"/mcp-proxies/{found['id']}").json()
+        state = self.g.aim.get(f"/mcp-proxies/{api_id}").json()
         toggled = state.get("fgaEnabled", False) != enabled
         if toggled:
-            self.g.aim.put(f"/mcp-studios/{found['id']}/fga", json={"enabled": enabled})
+            self.g.aim.put(f"/mcp-studios/{api_id}/fga", json={"enabled": enabled})
         approval = spec.get("humanApproval")
-        approval_toggled = self.switch_approval(found["id"], state, approval)
-        window = approval.get("holdWindowMs") if approval is not None and approval.get("enabled", True) else None
-        routed = self.route_http_backends(found["id"])
-        settings_changed = self.studio_settings(found["id"], name, analytics, window, spec.get("flows") or [], categories)
-        self.deploy(found["id"], toggled or approval_toggled or recomposed or routed or settings_changed)
+        hold = approval_enabled(approval)
+        approval_toggled = self.switch_approval(api_id, state, hold)
+        window = approval.get("holdWindowMs") if hold else None
+        routed = self.route_http_backends(api_id)
+        settings_changed = self.plain_studio_settings(
+            api_id, name, analytics, window, enabled and bool(hold), spec.get("flows") or [], categories)
+        self.deploy(api_id, toggled or approval_toggled or recomposed or routed or settings_changed)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
-        self.subscribe(found["id"], name, subscriptions)
-        return found["id"]
+        self.subscribe(api_id, name, subscriptions)
+        return api_id
 
     def with_categories(self, api, categories):
         """Set the file's categories using APIM's keys, the form returned by the API."""
@@ -674,24 +682,26 @@ class McpProxies:
         api["categories"] = list(dict.fromkeys(categories))
         return True
 
-    def studio_settings(self, api_id, name, analytics, window, flows, categories):
-        """Write analytics, the optional approval window, custom flows and categories in one request."""
-        if not (analytics or flows or window is not None or categories is not None):
+    def plain_studio_settings(self, api_id, studio, analytics, window, both, flows, categories):
+        """Save analytics, categories, custom flows, and the approval window after the switches update the API.
+        When both checks are enabled, put authorization before approval in the same update."""
+        if not (analytics or window is not None or both or flows or categories is not None):
             return False
         api = self.g.v2.get(f"/apis/{api_id}").json()
         recording = with_analytics(api, analytics)
-        approval = window is not None and approval_flow(api, window, name)
-        flows_changed = with_studio_flows(api, flows)
+        approval = window is not None and approval_flow(api, window, studio)
+        custom = with_studio_flows(api, flows)
+        ordered = both and authorize_before_approving(api)
         categorized = self.with_categories(api, categories)
-        if not (recording or approval or flows_changed or categorized):
-            return bool(flows or categories is not None) and api.get("deploymentState") == "NEED_REDEPLOY"
+        if not (recording or approval or custom or ordered or categorized):
+            return categories is not None and api.get("deploymentState") == "NEED_REDEPLOY"
         self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
         if recording:
             log(SECTION, "  ✓ What the gateway records written")
-        if approval:
-            log(SECTION, "  ✓ Human approval hold window written")
-        if flows_changed or categorized:
-            log(SECTION, "  ✓ Studio API settings written")
+        if approval or custom or ordered:
+            log(SECTION, "  ✓ Flows written")
+        if categorized:
+            log(SECTION, "  ✓ Categories written")
         return True
 
     def kept(self, name, path, wanted, body):
@@ -910,12 +920,12 @@ class McpProxies:
         authorization, approval, changed = spec.get("authorization"), spec.get("humanApproval"), False
         state = self.g.aim.get(f"/mcp-proxies/{api_id}").json()
         check = authorization is not None and bool(authorization.get("enabled", True))
-        hold = approval is not None and bool(approval.get("enabled", True))
+        hold = approval_enabled(approval)
         if authorization is not None and state.get("fgaEnabled", False) != check:
             self.g.aim.put(f"/mcp-studios/{api_id}/fga", json={"enabled": check})
             log(SECTION, f"  ✓ Authorization check {'on' if check else 'off'}")
             changed = True
-        if self.switch_approval(api_id, state, approval):
+        if self.switch_approval(api_id, state, hold):
             changed = True
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
@@ -941,11 +951,8 @@ class McpProxies:
             changed = True
         return changed or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
 
-    def switch_approval(self, api_id, state, approval):
-        if approval is None:
-            return False
-        enabled = bool(approval.get("enabled", True))
-        if self.approval_of(api_id, state) == enabled:
+    def switch_approval(self, api_id, state, enabled):
+        if enabled is None or self.approval_of(api_id, state) == enabled:
             return False
         self.g.aim.put(f"/mcp-proxies/{api_id}/human-approval", json={"enabled": enabled})
         log(SECTION, f"  ✓ Human approval {'on' if enabled else 'off'}")

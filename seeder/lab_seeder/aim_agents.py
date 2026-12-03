@@ -60,6 +60,8 @@ seed/controls.yaml names (`subscription: {application: <agent>, api: <studio, pr
 while the control is on and resumed while it is off, on every run: the kill switch a lesson teaches.
 """
 
+from urllib.parse import urlsplit
+
 from . import am, controls, versions
 from .common import (SeedError, adopted, created, excerpt, files, forget, has_seed, items, load, log, making, owned, record, recorded,
                      seed_file, unmade)
@@ -110,8 +112,11 @@ def agent_fields(spec, where):
     if "identity" in spec:
         identity = spec["identity"]
         client_id = identity.get("clientId") if isinstance(identity, dict) else None
-        if not isinstance(client_id, str) or not client_id:
+        if client_id in (None, ""):
             raise SeedError(f"{where}: identity needs a clientId")
+        if not isinstance(client_id, str):
+            raise SeedError(f"{where}: identity: the clientId is read as {type(client_id).__name__}, not as text: quote the "
+                            "variable in the file, '${NAME}'")
         if not isinstance(identity.get("provider", ""), str):
             raise SeedError(f"{where}: the provider of the identity is the name of an Agent Identity Provider")
     access = spec.get("access") or []
@@ -147,6 +152,15 @@ def providers():
             raise SeedError(f"seed/aim/agent-identity-providers: two providers are named {spec['name']}")
         found.append(spec)
     return found
+
+
+def same_issuer(one, other):
+    """Whether the platform holds two issuer URLs as one: it tells them apart but for a trailing / and the case of the
+    scheme and the host."""
+    def key(url):
+        parts = urlsplit(url.rstrip("/"))
+        return parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query
+    return key(one) == key(other)
 
 
 def taken(asked):
@@ -364,10 +378,20 @@ class Agents:
         return found[0] if found else None
 
     def provider(self, spec):
-        """Registers the provider, or brings the issuer of the one it registered to the file's."""
+        """Registers the provider, or brings the issuer of the one it registered to the file's. The platform holds one
+        provider per issuer: a file that renames the one it registered renames it."""
         name, issuer = spec["name"], spec["issuerUrl"]
         found = self.registered(name)
-        if found is None:
+        renamed = found is None and next((p for p in self.aim.rows(PROVIDERS, CATALOG) if recorded(
+            SECTION, "identity-provider", p["id"]) and same_issuer(p.get("issuerUrl") or "", issuer)), None)
+        if renamed:
+            old = [x for x in created() if x["kind"] == "identity-provider" and x["id"] == renamed["id"]]
+            was = renamed.get("name")
+            found = self.aim.put(f"{PROVIDERS}/{renamed['id']}", json={"name": name, "issuerUrl": issuer}).json()
+            record(SECTION, "identity-provider", LABELS["identity-provider"], name, found["id"])
+            forget(*[x for x in old if x["name"] != name])
+            log(SECTION, f"✓ Agent Identity Provider renamed: {was} → {name}")
+        elif found is None:
             with making(SECTION, "identity-provider", LABELS["identity-provider"], name, missing=True):
                 found = self.aim.post(PROVIDERS, json={"name": name, "issuerUrl": issuer}).json()
                 record(SECTION, "identity-provider", LABELS["identity-provider"], name, found["id"])

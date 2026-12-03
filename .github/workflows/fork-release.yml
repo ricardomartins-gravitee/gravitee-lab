@@ -73,3 +73,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PLAN: ${{ needs.preview.outputs.plan }}
         run: python3 -I .github/scripts/fork_release.py publish
+
+  catalog-pins:
+    name: Update the Lab pin in ${{ matrix.catalog }}
+    needs: [preview, publish]
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: catalog-pins
+    strategy:
+      fail-fast: false
+      matrix:
+        catalog: [ricardo-public-demos, ricardo-private-demos, ricardo-experiments]
+    steps:
+      - name: Check out the exact release and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.preview.outputs.plan).commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get a token for this catalog
+        id: catalog-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CATALOG_PIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CATALOG_PIN_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.catalog }}
+          permission-actions: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Open or update the pin PR and find its CI run
+        env:
+          GH_TOKEN: ${{ steps.catalog-token.outputs.token }}
+          CATALOG_APP_BOT: ${{ steps.catalog-token.outputs.app-slug }}[bot]
+          CATALOG_REPOSITORY: ${{ github.repository_owner }}/${{ matrix.catalog }}
+          LAB_RELEASE_TAG: ${{ fromJSON(needs.preview.outputs.plan).tag }}
+          LAB_RELEASE_COMMIT: ${{ fromJSON(needs.preview.outputs.plan).commit }}
+        run: python3 -I .github/scripts/fork_catalog_pins.py
