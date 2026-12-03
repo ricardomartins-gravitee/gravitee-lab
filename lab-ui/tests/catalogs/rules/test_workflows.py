@@ -582,14 +582,16 @@ class Passing(unittest.TestCase):
                     checkout, = [i for i, step in enumerate(steps) if step.get("uses") == "./catalog/.github/actions/lab"]
                     self.assertLess(checkout, next(i for i, step in enumerate(steps) if step.get("name") == consumer))
                     self.assertNotIn("catalog.py ci needs", repr(steps))
+                    inputs = steps[checkout]["with"]
+                    other_steps = steps[:checkout] + steps[checkout + 1:]
                     if job == "verify-latest":
-                        self.assertEqual(steps[checkout].get("with"), {"latest": "true"})
-                        self.assertNotIn("secrets.", repr(reader))
+                        self.assertEqual(inputs, {"key": "${{ secrets.LAB_DEPLOY_KEY }}", "latest": "true",
+                                                  "compose": "${{ steps.compatible.outputs.public }}"})
+                        self.assertNotIn("secrets.", repr({**reader, "steps": other_steps}))
                     else:
-                        inputs = steps[checkout]["with"]
                         self.assertEqual(inputs["key"], "${{ secrets.LAB_DEPLOY_KEY }}")
                         self.assertEqual(inputs["needs-key"], "${{ secrets.NEEDS_DEPLOY_KEY }}")
-                    for step in steps[:checkout] + steps[checkout + 1:]:
+                    for step in other_steps:
                         self.assertNotIn("NEEDS_DEPLOY_KEY", repr(step))
 
     def test_a_name_that_is_not_one_of_the_standards_has_the_rights_of_none(self):
