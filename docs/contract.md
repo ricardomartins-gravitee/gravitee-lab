@@ -221,6 +221,7 @@ returns before it reads a setting or connects.
 | `apim/apis` | API exports, `.json` |
 | `apim/shared-policy-groups` | Shared policy group exports, `.json`, deployed before their APIs |
 | `apim/applications` | Applications |
+| `apim/categories` | API Management categories of the platform's own environment |
 | `apim/subscriptions` | Subscriptions |
 | `apim/users.yaml` | Users of the platform's own environment |
 | `apim/groups` | Groups of the platform's own environment, with their members |
