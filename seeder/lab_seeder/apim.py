@@ -1,10 +1,11 @@
-"""API Management: users, groups, environment settings, APIs, applications and subscriptions, from seed/apim/ and, for each
-extra environment, from seed/environments/<id>/.
+"""API Management: users, groups, environment settings, categories, shared policy groups, APIs, applications and
+subscriptions, from seed/apim/ and, for each extra environment, from seed/environments/<id>/.
 
     seed/apim/settings.yaml          merged into the environment settings (Portal Next, custom API keys...)
     seed/apim/apis/*.json            API exports (v4 definition, as the Console exports them); the ids of the API and of
                                      its plans are fixed in the file when something else refers to them
-    seed/apim/shared-policy-groups/  one JSON file per shared policy group, deployed before its APIs
+    seed/apim/shared-policy-groups/  one shared policy group per .json file, the body of the v2 create (crossId, name,
+                                     apiType, phase, steps...): deployed before the APIs whose steps name its crossId
     seed/apim/applications/*.yaml    name, description, settings
     seed/apim/subscriptions/*.yaml   subscriptions: [{application, api, plan, apiKey}] by name
     seed/apim/users.yaml, groups/    written as those of an environment, below, with plain names in the records: a memory
@@ -79,7 +80,10 @@ from .common import (OK, REFUSED, Api, HttpError, SeedError, adopted, contains, 
 SECTION = "apim"
 POLICY_GROUP = "shared-policy-group"
 POLICY_GROUPS = "shared-policy-groups"
-POLICY_GROUP_UPDATE = ("crossId", "name", "description", "prerequisiteMessage", "steps")
+# What UpdateSharedPolicyGroup takes, with what a file that leaves one out sends: the update keeps a field it is not sent
+# (SharedPolicyGroup.update), so a description, a prerequisite message or steps a file no longer has are sent empty
+POLICY_GROUP_UPDATE = {"crossId": "", "name": "", "description": "", "prerequisiteMessage": "", "steps": []}
+POLICY_GROUP_FIXED = ("apiType", "phase")   # what the create takes and the update cannot change
 FLOW_PHASES = {"request": "REQUEST", "response": "RESPONSE", "publish": "PUBLISH", "subscribe": "SUBSCRIBE",
                "entrypointConnect": "ENTRYPOINT_CONNECT", "interact": "INTERACT"}
 ORDER = ["subscription", "application", "api", POLICY_GROUP, "category", "group", "user", "membership"]   # dependents first
@@ -88,6 +92,7 @@ ENVIRONMENT = re.compile(r"[a-z0-9-]+")
 # What the platform answers when it is asked to register a user of a source it holds no provider for: a memory user is no such
 # user, the platform knows it from its configuration
 NO_PROVIDER = "identityProvider.notFound"
+GRAVITEE = "gravitee"   # the source of the platform's own users, which it registers without an identity provider
 # What a group file may say under `defaults`, and the field of the group entity of the Console API each is written to
 DEFAULTS = {"roles": "roles", "lockApiRole": "lock_api_role", "lockApplicationRole": "lock_application_role",
             "maxInvitation": "max_invitation", "systemInvitation": "system_invitation", "emailInvitation": "email_invitation",
@@ -132,18 +137,69 @@ def user_of(value):
     return None
 
 
-def user_id(api, name, source=None):
+def user_id(api, name, source=None, path="/users", folder="the seed", made=()):
     """The id of the user of API Management a seed file names (`{user: NAME}`, with its `source` where two have that
-    name). `api` is the organization's Management API."""
-    found = [user for user in users_named(api, name) if source in (None, user.get("source"))]
-    if not found:
-        raise SeedError(f"The user '{name}' is not known to API Management: it signs in once first, or "
-                        "seed/apim/users.yaml makes it")
-    if len(found) > 1:
-        sources = ", ".join(sorted(user["source"] for user in found))
-        raise SeedError(f"The user '{name}' is in more than one source ({sources}): write it "
+    name). `api` is the organization's Management API, or the Management API with the `path` of the organization's users.
+    `folder` is where a group would make a user the platform does not have, as the message says it. `made` holds the sources
+    in which the seed makes a user of that name later in this run: one the platform does not have yet is None, and these
+    sources count with those the platform has, so that a name the run would make ambiguous stops it now."""
+    found = [user for user in users_named(api, name, path) if source in (None, user.get("source"))]
+    sources = sorted({user["source"] for user in found} | set(made))
+    if len(sources) > 1:
+        raise SeedError(f"The user '{name}' is in more than one source ({', '.join(sources)}): write it "
                         f"{{user: {name}, source: ...}}")
+    if not found and made:
+        return None
+    if not found:
+        raise SeedError(f"The user '{name}' is not known to API Management: it signs in once first, or a group of {folder} "
+                        "makes it")
     return found[0]["id"]
+
+
+def owner_named(value, where):
+    """(name, source) of the primary owner a seed file names, `{user: NAME}` with its `source` where two have that name, as
+    an agent's sponsor is named."""
+    found = user_of(value)
+    if found is None:
+        raise SeedError(f"{where}: its primaryOwner is {{user: NAME}} or {{user: NAME, source: SOURCE}}")
+    return found
+
+
+def export_owner(definition, where):
+    """(name, source) of the primary owner an API export names for the seed, `api.primaryOwner: {user: NAME}`, as
+    `api.groups` holds the hrids of an environment's groups; None for none. The primaryOwner that an export of the platform
+    carries, an `id` of a user of the platform it came from and no `user`, is left to the import, which makes that user the
+    owner, or the seed's login where no user has that id (ImportDefinitionCreateDomainService.create)."""
+    api = definition.get("api") if isinstance(definition, dict) else None
+    owner = api.get("primaryOwner") if isinstance(api, dict) else None
+    if owner is None or isinstance(owner, dict) and "id" in owner and "user" not in owner:
+        return None
+    return owner_named(owner, where)
+
+
+def require_organization_admin(api, path, what):
+    """Stops the seed, before its first write, when a file names a primary owner and the seed's login is no administrator of
+    the organization (`path`: the current user of the organization's Management API, whose roles say it). A transfer gives
+    the previous owner, the login, the API's default role, which reads the API only (MembershipServiceImpl.transferOwnership),
+    and only an administrator of the organization keeps every permission on every API (PermissionServiceImpl.hasPermission):
+    another login could no longer update or delete what it gave away."""
+    roles = api.get(path).json().get("roles") or []
+    if not any(role.get("scope") == "ORGANIZATION" and role.get("name") == "ADMIN" for role in roles):
+        raise SeedError(f"{what} names a primary owner, and the seed's login is no administrator of the organization: after the "
+                        "transfer it could no longer update or delete the API. Fix: seed as an administrator of the organization, "
+                        "or leave primaryOwner out")
+
+
+def transfer_ownership(api, path, owner, what, section):
+    """Makes `owner` (a user id; None for none) the primary owner of the API at `path` (a v2 path), when it is not. The
+    import that updates an API leaves its owner as it is (UpdateApiDefinitionFromImportUseCase), and a studio's API is
+    made by Gamma, so the owner is looked at after every write, and on a run that writes nothing. The platform ends a
+    transfer to the owner it has (MembershipServiceImpl.transferOwnership), so one sent again after a lost answer changes
+    nothing."""
+    if owner is None or (api.get(path, what=what).json().get("primaryOwner") or {}).get("id") == owner:
+        return
+    api.post(f"{path}/_transfer-ownership", json={"userId": owner, "userType": "USER"}, what=what, idempotent=True)
+    log(section, f"✓ Primary owner of {what} written")
 
 
 def merge(base, extra):
@@ -161,17 +217,31 @@ def digest_of(definition):
     return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
 
+def object_configuration(step):
+    """A step whose configuration is a JSON string, as the object the platform keeps and gives back
+    (ConfigurationSerializationMapper); any other step as it is."""
+    if isinstance(step, dict) and isinstance(step.get("configuration"), str):
+        try:
+            return {**step, "configuration": json.loads(step["configuration"])}
+        except ValueError:
+            pass
+    return step
+
+
 def policy_group_problems(groups, definitions):
-    """File names and problems with shared policy group identities or references in one environment."""
+    """(file, problem) of the shared policy groups of one environment ([(spec, file)]) and of the steps of its API exports
+    ([(definition, file)]) that use one of them. A step that names a crossId no file of the folder has is left to the
+    platform: it makes groups of its own in its environments (InitializeSharedPolicyGroupUseCase)."""
     phases = {}
     for spec, path in groups:
-        cross = spec.get("crossId") if isinstance(spec, dict) else None
-        if not isinstance(cross, str) or not cross.strip():
-            yield path, "a shared policy group needs a crossId"
-        elif cross in phases:
-            yield path, f"two shared policy groups have crossId {cross}"
+        spec = spec if isinstance(spec, dict) else {}
+        lacking = [key for key in ("crossId", "name", *POLICY_GROUP_FIXED) if not isinstance(spec.get(key), str) or not spec[key].strip()]
+        if lacking:
+            yield path, f"a shared policy group needs {', '.join(lacking)}"
+        elif spec["crossId"] in phases:
+            yield path, f"two shared policy groups have crossId {spec['crossId']}"
         else:
-            phases[cross] = spec.get("phase")
+            phases[spec["crossId"]] = spec["phase"]
     for definition, path in definitions:
         for owner in [definition.get("api") or {}, *(definition.get("plans") or [])]:
             for flow in owner.get("flows") or []:
@@ -179,75 +249,19 @@ def policy_group_problems(groups, definitions):
                     for step in flow.get(key) or []:
                         if step.get("policy") != "shared-policy-group-policy":
                             continue
-                        config = step.get("configuration")
-                        if isinstance(config, str):
-                            try:
-                                config = json.loads(config)
-                            except ValueError:
-                                config = None
+                        config = object_configuration(step).get("configuration")
                         cross = config.get("sharedPolicyGroupId") if isinstance(config, dict) else None
-                        if not isinstance(cross, str) or cross not in phases:
-                            yield path, f"sharedPolicyGroupId {cross!r} names no shared policy group of this environment"
-                        elif phases[cross] and phases[cross] != phase:
+                        if cross in phases and phases[cross] != phase:
                             yield path, f"shared policy group {cross} must have phase {phase}"
 
 
-def read_policy_groups(paths, definitions, provided=None):
-    groups = [(load(path, provided), path) for path in paths]
-    for path, problem in policy_group_problems(groups, definitions):
+def read_policy_groups(where, paths, apis, provided=None):
+    """The shared policy group files of one environment (`where`, as messages name its folder), checked against one another
+    and against its API exports (`apis`: [(definition, file name)]) before anything is changed."""
+    groups = [(load(path, provided), f"{where}/{POLICY_GROUPS}/{path.name}") for path in paths]
+    for path, problem in policy_group_problems(groups, [(definition, f"{where}/apis/{name}") for definition, name in apis]):
         raise SeedError(f"{path}: {problem}")
     return [spec for spec, _ in groups]
-
-
-def primary_owner(spec, where):
-    """The seed's user reference, never the primaryOwner object of a product export."""
-    if not isinstance(spec, dict):
-        raise SeedError(f"{where}: seed file is an object")
-    if "primaryOwner" not in spec:
-        return None
-    owner = spec["primaryOwner"]
-    if (not isinstance(owner, dict) or set(owner) != {"source", "sourceId"}
-            or not all(isinstance(owner[key], str) and owner[key].strip() for key in ("source", "sourceId"))):
-        raise SeedError(f"{where}: primaryOwner needs only source and sourceId, both nonempty text")
-    return owner
-
-
-def api_owner(definition, where):
-    """Seeder metadata beside the product export: stripped before importing or computing its digest."""
-    if not isinstance(definition, dict):
-        raise SeedError(f"{where}: API export is an object")
-    metadata = definition.get("x-gravitee", {})
-    if not isinstance(metadata, dict) or set(metadata) - {"primaryOwner"}:
-        raise SeedError(f"{where}: x-gravitee takes only primaryOwner")
-    return primary_owner(metadata, where)
-
-
-def find_user(api, source, source_id, path="/users"):
-    """The live organization user with this source and sourceId, or None."""
-    return next((user for user in users_named(api, source_id, path) if user.get("source") == source), None)
-
-
-def owner_user(api, wanted, name, path="/users"):
-    """Resolve the owner without creating a user: a memory user may have no platform row yet."""
-    if wanted is None:
-        return None
-    user = find_user(api, wanted["source"], wanted["sourceId"], path)
-    if user is None:
-        raise SeedError(excerpt(f"API {name}: no live primary owner for source {wanted['source']} and sourceId {wanted['sourceId']}; "
-                                "a memory user needs a first sign-in or group membership"))
-    return user
-
-
-def transfer_ownership(api, path, user, name, section):
-    """Use the environment's existing v2 client, including when the definition needs no write."""
-    if user is None:
-        return
-    live = api.get(path, what=f"API {name}").json()
-    if (live.get("primaryOwner") or {}).get("id") == user["id"]:
-        return
-    api.post(f"{path}/_transfer-ownership", json={"userId": user["id"], "userType": "USER"},
-             what=f"API {name}: transfer primary owner", idempotent=True)
-    log(section, f"✓ Primary owner of {name}: {user['source']}/{user['sourceId']}")
 
 
 def made_by_seed(api_id):
@@ -360,6 +374,7 @@ class ApiManagement:
         self.automation.session = self.api.session   # one login for every address
         self.groups_by_hrid = {}   # hrid -> {"id", "name"} of the groups of this environment, as groups() finds or makes them
         self.waiting = {}   # (source, sourceId) -> the entry of users.yaml of a user the platform has no row for yet
+        self.owners = {}   # (name, source) of a primary owner an API export names -> its id, as find_owners() finds it
 
     def at(self, env):
         """The same platform seen from another environment: it shares the login, the gateway and the deadline, so that
@@ -394,18 +409,25 @@ class ApiManagement:
             self.gateway, self.deadline = Api(url), time.time() + int(setting("GATEWAY_READY_TIMEOUT", "300"))
 
     def categories(self, specs):
-        """Make the categories of this seed before imports refer to their APIM keys."""
+        """Make the categories of this seed before imports refer to their APIM keys, and write over one of the seed's what
+        its file says when it differs. An update replaces the whole category, so it sends the row as it was read with the
+        file's keys over it, through the update of a list (CategoryServiceImpl.update of a list): it keeps the picture and
+        the background that the list gives as URLs only, where the update of one category drops the background."""
         if not specs:
             return
         path = f"{self.v1}/configuration/categories"
-        existing = {row["name"].casefold(): row["id"] for row in self.api.get(path).json()}
+        existing = {row["name"].casefold(): row for row in self.api.get(path).json()}
         for spec in specs:
             name = spec["name"]
-            category_id = existing.get(name.casefold())
-            if category_id is not None:
-                if not recorded(SECTION, "category", category_id) and not adopted(SECTION, "category", name, category_id):
+            row = existing.get(name.casefold())
+            if row is not None:
+                if not recorded(SECTION, "category", row["id"]) and not adopted(SECTION, "category", name, row["id"]):
                     raise SeedError(f"Category {name}: the name is taken by a category the seed did not create")
-                log(SECTION, f"Category exists: {name}")
+                if contains(row, spec):
+                    log(SECTION, f"Category exists: {name}")
+                else:
+                    self.api.put(path, json=[{**row, **spec}], what=f"Category {name}")
+                    log(SECTION, f"✓ Category updated: {name}")
                 continue
             with making(SECTION, "category", "categories", name, missing=True):
                 added = self.api.post(path, json=spec, what=f"Category {name}").json()
@@ -446,8 +468,9 @@ class ApiManagement:
         log(SECTION, f"✓ The seed's login is an administrator of {self.env}")
 
     def find_user(self, source, source_id):
-        """The user of the platform with this source and id, None for none. An archived one (a user that was deleted) is none."""
-        return find_user(self.api, source, source_id, f"{self.org_v1}/users")
+        """The user of the platform with this source and id, None for none."""
+        found = users_named(self.api, source_id, f"{self.org_v1}/users")
+        return next((user for user in found if user.get("source") == source), None)
 
     def appears(self, source, source_id):
         """The user the platform has just made from a group, which its search may list a moment later; None when it never does."""
@@ -577,32 +600,41 @@ class ApiManagement:
         self.api.post(f"{self.v1}/settings", json=wanted, idempotent=True)   # the whole settings, as they are to be
         log(SECTION, f"✓ Environment settings: {', '.join(extra)}")
 
-    def shared_policy_groups(self, groups):
-        """Create or deploy the seed's groups in this environment before importing APIs that use them."""
-        if not groups:
+    def shared_policy_groups(self, specs):
+        """The shared policy groups of this environment, before the imports of the APIs whose steps name them: made and
+        deployed, or, for one the seed made that says something else than its file (an edit of the file, or one made in the
+        console), updated from its file and deployed again; deployed too when it holds its file but is not deployed. All are
+        looked up and checked before the first write of a group: a crossId taken by a group the seed did not make stops the
+        seed, and so does a file that changes the API type or the phase of a group, which the update cannot carry
+        (UpdateSharedPolicyGroup has neither)."""
+        if not specs:
             return
-        path, by_cross, page = f"{self.v2}/{POLICY_GROUPS}", {}, 1
+        path, live, page = f"{self.v2}/{POLICY_GROUPS}", {}, 1
         while True:
             body = self.api.get(path, params={"page": page, "perPage": 100}).json()
-            by_cross.update((row["crossId"], row) for row in body.get("data", []))
+            live.update((row["crossId"], row) for row in body.get("data", []))
             if page >= body.get("pagination", {}).get("pageCount", 1):
                 break
             page += 1
-        for spec in groups:
-            cross = spec["crossId"]
-            update = {key: spec[key] for key in POLICY_GROUP_UPDATE if key in spec}
-            wanted = {**update, **{key: spec[key] for key in ("apiType", "phase") if key in spec}}
-            name, digest = self.scoped(cross), digest_of(wanted)
-            what = f"Shared policy group {self.scoped(spec.get('name') or cross)}"
-            state = by_cross.get(cross)
+        for spec in specs:
+            state = live.get(spec["crossId"])
+            if not state:
+                continue
+            name, what = self.scoped(spec["crossId"]), f"Shared policy group {self.scoped(spec['name'])}"
+            if not recorded(SECTION, POLICY_GROUP, state["id"]) and not adopted(SECTION, POLICY_GROUP, name, state["id"], **self.scope()):
+                raise SeedError(f"{what}: the crossId {spec['crossId']} is taken by a group the seed did not create")
+            for key in POLICY_GROUP_FIXED:
+                if state.get(key) != spec[key]:
+                    raise SeedError(f"{what}: its file says {key} {spec[key]} and the group has {state.get(key)}, which "
+                                    "the platform cannot change: give the group a new crossId")
+        for spec in specs:
+            name, state = self.scoped(spec["crossId"]), live.get(spec["crossId"])
+            what = f"Shared policy group {self.scoped(spec['name'])}"
+            update = {key: empty if spec.get(key) is None else spec[key] for key, empty in POLICY_GROUP_UPDATE.items()}
+            update["steps"] = [object_configuration(step) for step in update["steps"]]   # compared as the platform gives them
+            wanted = {**update, **{key: spec[key] for key in POLICY_GROUP_FIXED}}
             if state:
-                group_id = state["id"]
-                previous = next((x for x in created() if (x["product"], x["kind"], x["id"]) == (SECTION, POLICY_GROUP, group_id)), None)
-                if previous is None and not adopted(SECTION, POLICY_GROUP, name, group_id, **self.scope()):
-                    raise SeedError(f"{what}: the crossId is taken by a group the seed did not create")
-                if previous:
-                    name = previous["name"]
-                changed = previous is None or previous.get("digest") != digest
+                group_id, changed = state["id"], not contains(state, update)   # the list holds the steps for whoever may update them
                 if changed:
                     self.api.put(f"{path}/{group_id}", json=update, what=what)
             else:
@@ -612,8 +644,6 @@ class ApiManagement:
                 changed = True
             if changed or state.get("lifecycleState") != "DEPLOYED":
                 self.api.post(f"{path}/{group_id}/_deploy", what=what, idempotent=True)
-                if changed:
-                    record(SECTION, POLICY_GROUP, "shared policy groups", name, group_id, digest=digest, **self.scope())
                 log(SECTION, f"✓ {what} deployed")
             else:
                 log(SECTION, f"{what} exists")
@@ -656,12 +686,45 @@ class ApiManagement:
         address = self.address(api)
         return next((a for a in self.all_apis() if address and self.address(a) == address), None)
 
+    def find_owners(self, apis, people):
+        """The id of the primary owner each API export of this environment names (`apis`: [(definition, file name)]), by
+        (name, source), looked up before the seed changes anything, so that a user the platform does not know stops it before
+        its first write. One that the files of this environment make (`people`: its users and groups) and that the platform
+        does not have yet is None: it is looked up again at its import, after the users and the groups of the environment are
+        written. A group gets a user of any source its row (`enroll`); users.yaml registers one of the source `gravitee`, for
+        which the platform asks no identity provider, and a memory user has none (UserServiceImpl). A user that another
+        environment makes is not waited for, because the environments are written at the same time. Whether any export names
+        an owner is what it returns."""
+        made = {(member.get("sourceId"), member.get("source")) for spec in people["groups"] for member in spec.get("members") or []}
+        made |= {(spec.get("sourceId"), GRAVITEE) for spec in people["users"] if spec.get("source") == GRAVITEE}
+        for definition, file_name in apis:
+            wanted = export_owner(definition, file_name)
+            if wanted is not None and wanted not in self.owners:
+                name, source = wanted
+                sources = {each for user, each in made if user == name and source in (None, each)}
+                self.owners[wanted] = user_id(self.api, name, source, f"{self.org_v1}/users", self.folder(), sources)
+        return bool(self.owners)
+
+    def folder(self):
+        """The folder of seed/ that holds the files of this environment."""
+        return "seed/apim" if self.own else f"seed/{ENVIRONMENTS}/{self.env}"
+
+    def without_owner(self, definition, file_name):
+        """(the export as it is imported and digested, the id of the primary owner it names, or None). The owner the seed
+        reads is left out of both: a file that changes its owner alone imports nothing again, and the owner is transferred
+        instead. Its id is the one find_owners() found, or for one the environment makes, the one it has once the users and
+        the groups of the environment are written."""
+        wanted = export_owner(definition, file_name)
+        if wanted is None:
+            return definition, None
+        api = {key: value for key, value in definition["api"].items() if key != "primaryOwner"}
+        return {**definition, "api": api}, self.owners.get(wanted) or user_id(
+            self.api, *wanted, path=f"{self.org_v1}/users", folder=self.folder())
+
     def import_api(self, definition, file_name):
-        wanted_owner = api_owner(definition, file_name)
-        definition = {key: value for key, value in definition.items() if key != "x-gravitee"}
+        definition, owner = self.without_owner(definition, file_name)
         api = definition.get("api", {})
         plain = api.get("name", file_name)
-        owner = owner_user(self.api, wanted_owner, self.scoped(plain), f"{self.org_v1}/users")
         name, digest = self.scoped(plain), digest_of(definition)   # the file's: the mode is not part of it
         found = controls.of("api", plain) if self.own else None   # the controls name an API of seed/apim/
         wanted = self.as_mode_says(definition, found)
@@ -686,14 +749,14 @@ class ApiManagement:
                 log(SECTION, f"✓ API up to date: {name}")
             else:
                 self.start(live["id"])   # the definition has not changed, but the API does not run: no new import
-            transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, name, SECTION)
+            transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
             return
         else:
             api_id = self.update(live, imported, name, digest)   # someone edited it beyond what a control puts back
             self.said(name, found)
         self.restrict(api_id, groups, name)
         self.start(api_id)
-        transfer_ownership(self.api, f"{self.v2}/apis/{api_id}", owner, name, SECTION)
+        transfer_ownership(self.api, f"{self.v2}/apis/{api_id}", owner, f"API {name}", SECTION)
 
     def groups_of(self, hrids):
         """The live ids of the groups an API or an application of an environment names by hrid, in the order it names them.
@@ -1091,8 +1154,7 @@ def read_environment(folder):
               "apis": [(load(f, provided), f.name) for f in files(*parts, "apis", suffixes=(".json",))],
               "applications": [load(f, provided) for f in files(*parts, "applications")],
               "subscriptions": [spec for f in files(*parts, "subscriptions") for spec in load(f, provided).get("subscriptions") or []]}
-    wanted[POLICY_GROUPS] = read_policy_groups(files(*parts, "shared-policy-groups", suffixes=(".json",)),
-                                               [(spec, f"{where}/apis/{name}") for spec, name in wanted["apis"]], provided)
+    wanted[POLICY_GROUPS] = read_policy_groups(where, files(*parts, "shared-policy-groups", suffixes=(".json",)), wanted["apis"], provided)
     check_environment(where, wanted)
     return wanted
 
@@ -1123,7 +1185,7 @@ def check_environment(where, wanted):
     hrids = check_people(where, wanted)
     names = set()
     for definition, file_name in wanted["apis"]:
-        api_owner(definition, f"{where}/apis/{file_name}")
+        export_owner(definition, f"{where}/apis/{file_name}")
         api = definition.get("api") or {}
         name = api.get("name", file_name)
         if name in names:
@@ -1194,14 +1256,15 @@ def own_categories():
 
 def seed_own(apim, settings, people, policy_groups, loaded, applications, subscriptions, categories):
     """The platform's own environment, from seed/apim/ (`loaded`: its API files, read; `people`: its users and groups, and
-    `applications`: its applications, read), in this order: users, settings, groups, shared policy groups and categories, then
-    the APIs and applications in parallel (SEED_WORKERS), then the subscriptions, which name both."""
+    `applications`: its applications, read), in this order: users, settings, groups, categories and shared policy groups,
+    then the APIs and the applications, which do not depend on one another, so they are made at the same time
+    (SEED_WORKERS), then the subscriptions, which name both."""
     apim.users(people["users"])
     if settings:
         apim.settings(load(settings))
     parallel(apim.group, people["groups"])
-    apim.shared_policy_groups(policy_groups)
     apim.categories(categories)
+    apim.shared_policy_groups(policy_groups)
     together([lambda each=each: apim.import_api(*each) for each in loaded]
              + [lambda spec=spec: apim.application(spec) for spec in applications])
     parallel(apim.subscription, [spec for path in subscriptions for spec in load(path).get("subscriptions", [])])
@@ -1224,22 +1287,19 @@ def seed_environment(apim, wanted):
 
 
 def seed():
-    check()
     settings = seed_file("apim", "settings.yaml")
     apis = files("apim", "apis", suffixes=(".json",))
     applications, subscriptions = [load(path) for path in files("apim", "applications")], files("apim", "subscriptions")
     people = own_people()
-    categories = own_categories()
     loaded = [(load(path), path.name) for path in apis]
-    policy_groups = read_policy_groups(files("apim", "shared-policy-groups", suffixes=(".json",)),
-                                      [(spec, f"seed/apim/apis/{name}") for spec, name in loaded])
+    policy_groups = read_policy_groups("seed/apim", files("apim", "shared-policy-groups", suffixes=(".json",)), loaded)
+    categories = own_categories()
     # The groups an application of seed/apim/ would name are refused, not left out: only an environment of its own reads them
     named = [str(spec.get("name")) for spec in applications if spec.get("groups")]
     if named:
         raise SeedError(f"seed/apim/applications: {', '.join(named)} names groups, which an application of the platform's own environment does not take")
     environments = [read_environment(folder) for folder in folders(ENVIRONMENTS)]   # nothing is changed before they are all read
-    if not (settings or apis or applications or subscriptions or people["users"] or people["groups"]
-            or policy_groups or categories or environments):
+    if not (settings or apis or applications or subscriptions or people["users"] or people["groups"] or policy_groups or categories or environments):
         return
     apim = ApiManagement()
     apim.connect()
@@ -1247,6 +1307,9 @@ def seed():
     scopes = [apim.at(wanted["id"]) for wanted in environments]
     for scope in scopes:
         scope.require_environment()   # all of them, before anything is changed in any
+    owners = [apim.find_owners(loaded, people)] + [scope.find_owners(wanted["apis"], wanted) for scope, wanted in zip(scopes, environments)]
+    if any(owners):
+        require_organization_admin(apim.api, f"{apim.org_v1}/user", "API Management: an API export")
     # What the gateway is waited for, in this order: the platform's own APIs, then those of each environment, whose names say it
     definitions = [definition for definition, _ in loaded] + [
         {**definition, "api": {**definition.get("api", {}), "name": scope.scoped(definition.get("api", {}).get("name", file_name))}}
@@ -1285,10 +1348,10 @@ def remove(records):
             apim.api.delete(f"{apim.v1}/applications/{x['id']}")
         elif x["kind"] == "group":
             apim.api.delete(f"{apim.v1}/configuration/groups/{x['id']}")
-        elif x["kind"] == "category":
-            apim.api.delete(f"{apim.v1}/configuration/categories/{x['id']}")
         elif x["kind"] == POLICY_GROUP:
             apim.api.delete(f"{apim.v2}/{POLICY_GROUPS}/{x['id']}")
+        elif x["kind"] == "category":
+            apim.api.delete(f"{apim.v1}/configuration/categories/{x['id']}")
         elif x["kind"] == "user":
             try:
                 apim.api.delete(f"{apim.org_v1}/users/{x['id']}")
@@ -1315,7 +1378,9 @@ def remove(records):
 
 
 def check():
+    """The files of seed/apim/apis and of each environment, before any module changes anything: a primary owner the seed
+    cannot read stops it there."""
     for path in files("apim", "apis", suffixes=(".json",)):
-        api_owner(load(path), str(path))
+        export_owner(load(path), f"seed/apim/apis/{path.name}")
     for folder in folders(ENVIRONMENTS):
         read_environment(folder)

@@ -75,7 +75,7 @@ Problem = namedtuple("Problem", "check path line message")
 Report = namedtuple("Report", "problems playgrounds files")   # the playgrounds that have a seed, the seed files read
 TITLES = {"variable": "Seed variable", "read": "Seed file", "parse": "Seed file",
           "environment": "Seed environment", "playground": "Seed service", "studio": "Seed studio",
-          "owner": "Seed primary owner", "fields": "Seed fields", "agent": "Seed agent"}
+          "fields": "Seed fields", "agent": "Seed agent"}
 
 
 class Unreadable(common.SeedError):
@@ -457,12 +457,12 @@ def _people(folder, given, rendered, says, specs):
 
 def _own_findings(folder, variables, found=None):
     """[(path under the folder, what is wrong)] in seed/apim, the platform's own environment: its users.yaml and groups/,
-    checked as those of a folder of seed/environments are. Its APIs name groups by name, as an import reads them, which may be
-    groups the platform holds already, so they are not checked against the folder. `found` is as for _environment_findings."""
+    checked as those of a folder of seed/environments are, its categories/ (apim.category_problem, two of one name) and
+    its shared-policy-groups/ (_policy_groups). Its APIs name groups by name, as an import reads them, which may be groups the platform holds already, so they are not
+    checked against the folder. `found` is as for _environment_findings."""
     found = [] if found is None else found
     rendered, says, specs = _reader(folder, variables, found)
     _people(folder, None, rendered, says, specs)
-    _policy_groups(None, rendered, says, specs)
     names = set()
     for path in specs("categories"):
         category = rendered(path, None)
@@ -474,15 +474,27 @@ def _own_findings(folder, variables, found=None):
         if name in names:
             says(path, f"two categories are named {_brief(category['name'])}")
         names.add(name)
+    definitions = [(rendered(path, None), path) for path in specs("apis", suffixes=(".json",))]
+    for definition, path in definitions:
+        _owner(definition, path, says)
+    _policy_groups(None, rendered, says, specs, definitions)
     return found
 
 
-def _policy_groups(given, rendered, says, specs, definitions=None):
+def _policy_groups(given, rendered, says, specs, definitions):
+    """The shared-policy-groups/ of a folder, checked as the seed checks them (apim.policy_group_problems) against its API
+    exports (`definitions`, [(definition, path)])."""
     groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(".json",))]
-    if definitions is None:
-        definitions = [(rendered(path, given), path) for path in specs("apis", suffixes=(".json",))]
     for path, text in apim.policy_group_problems(groups, definitions):
         says(path, text)
+
+
+def _owner(definition, path, says):
+    """The primary owner an API export names, read as the seed reads it (apim.export_owner)."""
+    try:
+        apim.export_owner(definition, "API export")
+    except common.SeedError as e:
+        says(path, str(e))
 
 
 def _environment_findings(folder, variables, found=None):
@@ -506,9 +518,11 @@ def _environment_findings(folder, variables, found=None):
         says(path, "an environment is named with lowercase letters, digits and dashes, and is not `local` or the platform's own")
     given = {"ENV_ID": id, "ENV_NAME": identity.get("name") or ""}
     hrids = _people(folder, given, rendered, says, specs)
-    apis, cross_ids = {}, set()
-    definitions = [(rendered(path, given), path) for path in specs("apis", suffixes=(".json",))]
-    for definition, path in definitions:
+    apis, cross_ids, definitions = {}, set(), []
+    for path in specs("apis", suffixes=(".json",)):
+        definition = rendered(path, given)
+        definitions.append((definition, path))
+        _owner(definition, path, says)
         api = definition.get("api") or {}
         apis[api.get("name")] = {plan.get("name"): plan for plan in definition.get("plans") or []}
         if api.get("crossId"):
@@ -593,23 +607,27 @@ def _mapping(value):
 
 def studio_problems(spec):
     """What the seed or the platform refuses of a studio's file (seed/aim/studios), read as the seed reads it: its protocol
-    versions (aim_proxies.protocol_versions) and its `subscriptions`: what aim_proxies.read_subscriptions refuses, then the
-    plan each names, which its file holds: the `plan` of a studio made in one go, or the plan of the agents (JWT) of one built
-    in steps (`access`), whose registration plan is closed."""
+    versions (aim_proxies.protocol_versions), its primary owner, its upstream authentication, the shape of its `categories`
+    and its `subscriptions`: what aim_proxies.read_subscriptions refuses, then the plan each names, which its file holds: the
+    `plan` of a studio made in one go, or the plan of the agents (JWT) of one built in steps (`access`), whose registration
+    plan is closed."""
     if not isinstance(spec, dict):
         return ["MCP studio: seed file is an object"]
-    owner_errors = []
-    try:
-        apim.primary_owner(spec, "MCP studio")
-    except common.SeedError as e:
-        owner_errors.append(str(e))
     given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
     found = [] if len(given) == 1 else [f"it gives {' or '.join(aim_proxies.VERSION_KEYS)}, one of the two"]
     if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
         found.append("a protocol version is text: quote it")
-    found.extend(owner_errors)
+    if "primaryOwner" in spec:
+        try:
+            apim.owner_named(spec["primaryOwner"], "MCP studio")
+        except common.SeedError as e:
+            found.append(str(e))
     try:
         aim_proxies.check_upstream_auth(spec, "MCP studio")
+    except common.SeedError as e:
+        found.append(str(e))
+    try:
+        aim_proxies.check_category_keys(spec)
     except common.SeedError as e:
         found.append(str(e))
     listed = spec.get("subscriptions")
@@ -716,25 +734,11 @@ def _lint(folder):
                 blocked = True
         if blocked:
             unread.add(path)
-        elif path.suffix == ".json" and (path.parent == folder / "seed" / "apim" / "apis"
-                                        or (path.parent.name == "apis" and path.parent.parent.parent == folder / "seed" / "environments")):
-            try:
-                with _with_environment(environment):
-                    definition = _load(path, dict.fromkeys(provided, "x"))
-                    apim.api_owner(definition, "API export")
-            except common.SeedError as e:
-                out.append(Problem("owner", str(path), 0, _short(str(e))))
-                unread.add(path)
         elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "studios":
             try:
                 with _with_environment(environment):
                     spec = _load(path)
                 told = studio_problems(spec)
-                if isinstance(spec, dict):
-                    try:
-                        aim_proxies.check_category_keys(spec)
-                    except common.SeedError as error:
-                        told.append(str(error))
             except Exception as e:  # noqa: BLE001 - a stranger's file of any shape is a finding, never a crash
                 spec, told = None, ["cannot be checked: " + f"{type(e).__name__}: {_flat(e)}"]
             out.extend(Problem("studio", str(path), 0, _short(text)) for text in told)
