@@ -116,14 +116,15 @@ RELEASES = {
         {"4.13.0": "absent", "4.14.0": "rules"},
         {"absent": "A playground that seeds them stops before any change, with where they are served",
          "served": "The seed writes the approval settings and rules, and the compliance answers",
-         "rules": "The seed writes the approval rules, each with its approvers and the time they have to decide; a "
+         "rules": "The seed writes the approval rules, each with its approvers, the time they have to decide and the "
+                  "time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a "
                   "playground that gives approval settings or compliance stops before any change, and so does a rule "
                   "that gives `ttlSeconds`, `onExpiry` or `cost`"}),
     "approval-rule-create-run-time": Behavior(
         APIM, "Run time on approval rule creation",
         {"4.13.0": "omitted", "4.14.0": "required"},
-        {"omitted": "The seed omits the run time on creation",
-         "required": "A new rule gives an approved call 3,600 seconds to run. Updates keep the rule's existing run time"}),
+        {"omitted": "The platform allows a rule to be created without a run time",
+         "required": "The platform requires a run time when creating a rule"}),
     "studio-human-approval": Behavior(
         APIM, "Human approval on a studio (`humanApproval` of a studio file)",
         {"4.13.0": "absent", "4.14.0": "switch"},

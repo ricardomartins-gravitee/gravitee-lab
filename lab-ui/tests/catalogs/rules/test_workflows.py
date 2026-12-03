@@ -23,7 +23,7 @@ from lab_ui.catalogs.rules import workflows as wf
 HERE = Path(__file__).resolve().parents[2]
 MANAGED = HERE.parent / "templates" / "catalog" / "managed"
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
-PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"
+PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SCRIPT = "actions/github-script@" + "a" * 40
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 
@@ -582,14 +582,16 @@ class Passing(unittest.TestCase):
                     checkout, = [i for i, step in enumerate(steps) if step.get("uses") == "./catalog/.github/actions/lab"]
                     self.assertLess(checkout, next(i for i, step in enumerate(steps) if step.get("name") == consumer))
                     self.assertNotIn("catalog.py ci needs", repr(steps))
+                    inputs = steps[checkout]["with"]
+                    other_steps = steps[:checkout] + steps[checkout + 1:]
                     if job == "verify-latest":
-                        self.assertEqual(steps[checkout].get("with"), {"latest": "true"})
-                        self.assertNotIn("secrets.", repr(reader))
+                        self.assertEqual(inputs, {"key": "${{ secrets.LAB_DEPLOY_KEY }}", "latest": "true",
+                                                  "compose": "${{ steps.compatible.outputs.public }}"})
+                        self.assertNotIn("secrets.", repr({**reader, "steps": other_steps}))
                     else:
-                        inputs = steps[checkout]["with"]
                         self.assertEqual(inputs["key"], "${{ secrets.LAB_DEPLOY_KEY }}")
                         self.assertEqual(inputs["needs-key"], "${{ secrets.NEEDS_DEPLOY_KEY }}")
-                    for step in steps[:checkout] + steps[checkout + 1:]:
+                    for step in other_steps:
                         self.assertNotIn("NEEDS_DEPLOY_KEY", repr(step))
 
     def test_a_name_that_is_not_one_of_the_standards_has_the_rights_of_none(self):

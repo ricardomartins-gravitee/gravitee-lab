@@ -144,7 +144,8 @@ reads such a catalog together with the one it needs, and refuses to read it alon
 Every job that runs Compose fetches and links dependencies in the `lab` action (`catalog.py ci needs`). A dependency marked
 `public: true` is fetched over anonymous HTTPS without credentials. Other dependencies use `NEEDS_DEPLOY_KEY`, a read-only
 deploy key stored like `LAB_DEPLOY_KEY` in the Actions and Dependabot stores. `make settings` audits both. The newest-Lab
-job holds no deployment keys and skips catalogs with private dependencies. Move dependency commits by hand when they change.
+job uses a private Lab's key only for checkout. It still checks links when a catalog has private dependencies and skips the
+catalog checks that require those dependencies. Move dependency commits by hand when they change.
 
 ## Try it in the Lab
 

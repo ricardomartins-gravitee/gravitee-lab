@@ -1,5 +1,5 @@
 {
-  "level": 16,
+  "level": 17,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
@@ -116,6 +116,11 @@
     },
     "16": {
       "summary": "A dependency marked public: true in .github/standard.json is fetched over HTTPS without credentials. NEEDS_DEPLOY_KEY serves private dependencies in the shared Lab action. Newest Lab uses no deploy keys and skips catalogs with private dependencies.",
+      "manual": [],
+      "settings": []
+    },
+    "17": {
+      "summary": "Nightly checks guide links when a catalog has a private dependency. The private Lab key is limited to checkout. Public dependencies are still fetched anonymously.",
       "manual": [],
       "settings": []
     }
