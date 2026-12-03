@@ -4,14 +4,18 @@ The registry is machine-local. Legacy private projects keep their Docker identit
 and folders when exposed as named children; creating another instance never reassigns data.
 """
 
+import hashlib
 import json
+import re
 import threading
 import uuid
+from pathlib import Path
 
 from .. import paths
 
 FILE = ".lab/playground-runtimes.json"
 LOCK = threading.RLock()
+PROJECT = re.compile(r"gravitee-pg-[0-9a-f]{20}")
 
 
 def read():
@@ -27,13 +31,18 @@ def read():
             or any(not paths.is_id(pid) or mode not in ("shared", "independent") for pid, mode in value["playgrounds"].items())
             or not isinstance(value.get("instances", {}), dict)):
         raise ValueError("Playground sandbox registry is damaged")
-    identities, names = set(), set()
+    identities, names, projects = set(), set(), set()
     for rid, row in value.get("instances", {}).items():
         if (not paths.is_id(rid) or not isinstance(row, dict) or not paths.is_id(row.get("playground"))
                 or not isinstance(row.get("name"), str) or not row["name"].strip() or len(row["name"]) > 60
                 or not paths.is_id(row.get("storage", rid))):
             raise ValueError("A named sandbox identity is damaged")
         identity, named = row.get("storage", rid), (row["playground"], row["name"].casefold())
+        project = row.get("project")
+        if project is not None:
+            if not isinstance(project, str) or not PROJECT.fullmatch(project) or project in projects:
+                raise ValueError("Named sandbox Docker projects are ambiguous")
+            projects.add(project)
         if identity in identities or named in names or identity == row["playground"] and "storage" not in row:
             raise ValueError("Named sandbox identities are ambiguous")
         identities.add(identity)
@@ -67,15 +76,35 @@ def mode(pid):
     return "independent" if pid in instances() else "shared"
 
 
+def legacy_project(identity, root):
+    digest = hashlib.sha256((str(root) + "\0" + identity).encode()).hexdigest()[:20]
+    return "gravitee-pg-" + digest
+
+
+def _legacy_root(root):
+    """Recognize the sandbox namespace preserved by an earlier manual move."""
+    marker = root / ".lab/sandbox-location.json"
+    if not marker.is_file():
+        return root
+    value = json.loads(marker.read_text(encoding="utf-8"))
+    origin = Path(value["origin"])
+    if value.get("current") != str(root) or not origin.is_absolute() or (origin.exists() and origin.resolve() != root):
+        raise ValueError("The sandbox relocation does not match this Lab")
+    return origin
+
+
 def initialize(ids):
     """Expose legacy private data as a child without moving files, volumes, containers or ports."""
     with LOCK:
         value = read()
         before = json.dumps(value, sort_keys=True)
         rows = value.setdefault("instances", {})
-        stored = {row.get("storage", rid) for rid, row in rows.items()}
+        stored = {row.get("storage", rid): rid for rid, row in rows.items()}
+        root = paths.ROOT.resolve()
         for old in _runtimes():
             identity = old.get("id")
+            if not paths.is_id(identity):
+                continue
             if paths.is_id(identity) and identity not in stored:
                 rid = "runtime-" + uuid.uuid4().hex
                 pid = old.get("playground", identity)
@@ -85,7 +114,12 @@ def initialize(ids):
                     index += 1
                     label = "Independent " + str(index)
                 rows[rid] = {"playground": pid, "name": label, "storage": identity}
-                stored.add(identity)
+                stored[identity] = rid
+            row = rows[stored[identity]]
+            project = old.get("project")
+            if "project" not in row and project:
+                if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
+                    row["project"] = project
         value["default"] = "shared"
         value["playgrounds"] = {pid: "shared" for pid in ids}
         if json.dumps(value, sort_keys=True) != before or not (paths.ROOT / FILE).exists():
@@ -105,8 +139,9 @@ def create(pid, name):
         rows = value.setdefault("instances", {})
         if any(row["playground"] == pid and row["name"].casefold() == name.casefold() for row in rows.values()):
             raise ValueError("This playground already has a sandbox with that name")
-        rid = "runtime-" + uuid.uuid4().hex
-        rows[rid] = {"playground": pid, "name": name}
+        token = uuid.uuid4().hex
+        rid = "runtime-" + token
+        rows[rid] = {"playground": pid, "name": name, "project": "gravitee-pg-" + token[:20]}
         _write(value)
         return {"id": rid, **rows[rid]}
 

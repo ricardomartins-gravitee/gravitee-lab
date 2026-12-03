@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import paths, products
-from ..docker import compose, images, seed_image
+from ..docker import compose, images, seed_image, storage
 from ..docker.jobs import JOBS, JobFailed
 from ..library import layers, model, plugins, runtime_settings, tested
 from . import service as catalog_service, standalone
@@ -37,8 +37,8 @@ def folder(pid):
 
 
 def name(pid):
-    digest = hashlib.sha256((str(paths.ROOT.resolve()) + "\0" + runtime_settings.key(pid)).encode()).hexdigest()[:20]
-    return "gravitee-pg-" + digest
+    row = runtime_settings.instances().get(pid, {})
+    return row.get("project") or runtime_settings.legacy_project(row.get("storage", pid), paths.ROOT.resolve())
 
 
 def read(pid):
@@ -72,8 +72,119 @@ def _write(file, value):
     file.chmod(0o600)
 
 
+def _location(value, previous=None):
+    sources = dict((previous or {}).get("sources", {}))
+    for kind, uid in value.get("units", []):
+        file = Path(paths.unit_file(kind, uid))
+        for relative in (Path(*file.parts[:3]), file.parent):
+            path = paths.ROOT / relative
+            if path.is_dir():
+                sources[str(relative)] = str(path.resolve())
+    return {"root": str(paths.ROOT.resolve()), "sources": sources}
+
+
+def remember_locations():
+    """Record the current path anchors for sandboxes prepared before relocation support."""
+    with LOCK:
+        for pid in runtime_settings.instances():
+            file = folder(pid) / "runtime.json"
+            if not file.is_file() or file.is_symlink():
+                continue
+            value = json.loads(file.read_text(encoding="utf-8"))
+            if value.get("project") == name(pid) and "location" not in value:
+                value["location"] = _location(value)
+                _write(file, value)
+
+
+def _relocation(value):
+    before = value.get("location")
+    if not before:
+        return None
+    current = _location(value, before)
+    if current == before:
+        return None
+    paths_to_move = {before["root"]: current["root"], **{
+        path: current["sources"][key] for key, path in before["sources"].items()}}
+    return current, sorted(paths_to_move.items(), key=lambda pair: len(pair[0]), reverse=True)
+
+
+def _move_paths(value, mapping):
+    if isinstance(value, dict):
+        return {_move_paths(key, mapping): _move_paths(item, mapping) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_move_paths(item, mapping) for item in value]
+    if isinstance(value, str):
+        for old, new in mapping:
+            if value == old or value.startswith(old + "/"):
+                return new + value[len(old):]
+    return value
+
+
+def _previous_directory(pid, value):
+    if value.get("previous_directory"):
+        return Path(value["previous_directory"])
+    root = value.get("location", {}).get("root")
+    if root and root != str(paths.ROOT.resolve()):
+        return Path(root) / folder(pid).relative_to(paths.ROOT)
+    return None
+
+
+def _moved_containers(pid, value, previous):
+    current = folder(pid)
+    if previous.exists() and previous.resolve() != current.resolve():
+        raise ValueError("The original sandbox folder still exists. Move the sandbox instead of copying it.")
+    project = name(pid)
+    resources = storage.resources(project)
+    moved = []
+    for row in resources["containers"]:
+        directory = row["directory"]
+        if row["project"] != project or directory not in (str(previous), str(current)) or row["service"] not in value["services"]:
+            raise ValueError("A container does not belong to this sandbox")
+        if directory == str(previous):
+            if row["state"] not in ("exited", "created"):
+                raise ValueError("Stop the sandbox before moving the Lab")
+            moved.append(row)
+    for kind in ("volumes", "networks"):
+        for row in resources[kind]:
+            if row["project"] != project or not row["key"] or row["name"] != project + "_" + row["key"]:
+                raise ValueError("A Docker resource has ambiguous sandbox ownership")
+            if kind == "volumes" and (row["driver"] != "local" or row["options"]):
+                raise ValueError("A sandbox volume is not private local storage")
+    containers = {row["id"] for row in resources["containers"]}
+    users = storage.network_users(resources["networks"])
+    if any((set(row["containers"]) | users[row["id"]]) - containers for row in resources["networks"]):
+        raise ValueError("A sandbox network is used by another project")
+    for row in resources["volumes"]:
+        users = storage.ask("container", "ls", "-aq", "--no-trunc", "--filter", "volume=" + row["name"]).split()
+        if set(users) - containers:
+            raise ValueError("A sandbox volume is used by another project")
+    return moved
+
+
+def _relocate(pid, value):
+    found = _relocation(value)
+    if not found:
+        return value
+    location, mapping = found
+    previous = _previous_directory(pid, value)
+    if previous:
+        _moved_containers(pid, value, previous)
+        value["previous_directory"] = str(previous)
+    config = _configuration(pid)
+    value["binds"] = _move_paths(value["binds"], mapping)
+    value["location"] = location
+    # The path transform is idempotent if interrupted after the Compose file is written.
+    root = folder(pid)
+    _write(root / "compose.json", _move_paths(config, mapping))
+    _write(root / "runtime.json", value)
+    return value
+
+
 def command(pid, *args):
     # Both -f and -p are explicit: no command can fall back to the shared Lab project.
+    value = read(pid)
+    if value and value.get("location", {}).get("root", str(paths.ROOT.resolve())) != str(paths.ROOT.resolve()):
+        raise ValueError("Start the moved sandbox to reconnect its containers")
     return [*compose.COMPOSE, "--project-directory", str(folder(pid)), "-f", str(folder(pid) / "compose.json"),
             "-p", name(pid), *args]
 
@@ -373,7 +484,8 @@ def _record(pid, gathered, config, ports, binds, previous=None):
                 if service_name in value["services"]:
                     judged[variable] = service_name
     value["tested"] = {"versions": versions, "services": judged}
-    for key in ("clone_pending", "cloned_from"):
+    value["location"] = _location(value)
+    for key in ("clone_pending", "cloned_from", "previous_directory"):
         if key in (previous or {}):
             value[key] = previous[key]
     return value
@@ -382,8 +494,10 @@ def _record(pid, gathered, config, ports, binds, previous=None):
 def prepare(pid, refresh=False):
     with LOCK:
         previous = read(pid)
-        if previous and not refresh:
-            return previous
+        if previous:
+            previous = _relocate(pid, previous)
+            if not refresh:
+                return previous
         gathered = standalone._gather(runtime_settings.source(pid))
         catalog_service.preflight(gathered["found"], gathered["nodes"])
         if gathered["unit"].get("blocked") or gathered["unit"].get("needs_catalogs"):
@@ -490,10 +604,20 @@ def start(pid, *, published_seeder=None):
         else:
             lasting = [key for key in value["services"] if key not in value["oneshots"]]
             job.step("Resume sandbox platform and apps")
+            previous = _previous_directory(pid, value)
+            if previous:
+                moved = _moved_containers(pid, value, previous)
+                completed = [row["id"] for row in moved if row["service"] in value["oneshots"]]
+                recreate = [row["service"] for row in moved if row["service"] in lasting]
+                if completed:
+                    job.exec(["docker", "container", "rm", *completed])
+                if recreate:
+                    job.exec(command(pid, "up", "--no-start", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", *recreate))
             job.exec(command(pid, "up", "-d", "--no-deps", *lasting))
         _wait(pid, job)
         _tested(pid, value)
         value["initialized"] = True
+        value.pop("previous_directory", None)
         _write(folder(pid) / "runtime.json", value)
     return JOBS.start("Start " + _label(pid), [run], key=f"playground:{pid}", verb="start",
                       changes={"start": [["playground", pid]]})
@@ -580,6 +704,8 @@ def change_plan(pid, operation):
         raise ValueError("This clone is incomplete; delete it and create a new sandbox")
     if not value.get("initialized"):
         raise ValueError("Start this sandbox successfully first")
+    if _previous_directory(pid, value):
+        raise ValueError("Start the moved sandbox to reconnect its containers")
     running = _running(pid, value)
     if operation == "apply":
         plan(pid, refresh=True)

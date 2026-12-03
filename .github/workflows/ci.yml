@@ -184,6 +184,7 @@ jobs:
         run: |
           PYTHONPATH=lab-ui python -m tests.runtime_urls_docker
           PYTHONPATH=lab-ui python -m tests.runtime_clone_docker
+          PYTHONPATH=lab-ui python -m tests.sandbox_workspace_move_docker
         env:
           INDEPENDENT_E2E_ARTIFACTS: ${{ runner.temp }}/runtime-clones
 

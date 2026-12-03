@@ -96,6 +96,13 @@ it without replaying its seed. The sandbox’s More menu includes:
 Restart only restarts running containers.
 The normal sandbox creation, cloning and deletion actions remain separate.
 
+### Move a Lab with sandboxes
+
+Open the Lab once before moving so it records the Docker project names and mount locations of existing sandboxes.
+Stop the Lab UI and affected containers before moving the Lab folder with its `.lab` directory. Relink any catalog folders that moved.
+The sandbox's next Start reconnects its containers to the new paths and reuses its Docker project, volumes, and ports.
+Move the original folder when continuing with the same data. A copy is a different Lab and must not run against the original sandbox's volumes.
+
 ### Choose sandbox image versions
 
 In *Images*, use *Show images for* to select a sandbox that has started successfully. The version pickers work as they

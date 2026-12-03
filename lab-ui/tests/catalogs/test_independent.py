@@ -91,6 +91,44 @@ class Independent(Case):
         self.assertEqual(result["services"]["a-app"]["volumes"][0]["source"], str(legacy))
         self.assertEqual((legacy / "value").read_text(), "existing private data")
 
+    def test_resume_after_move_recreates_services_without_recreating_or_running_the_seed(self):
+        pid = "local/a"
+        value = self.prepare()
+        value.update(initialized=True, previous_directory="/previous/.lab/runtimes/private")
+        independent._write(independent.folder(pid) / "runtime.json", value)
+        self.patch(independent, "_moved_containers", return_value=[
+            {"service": "db", "id": "old-db"}, {"service": "a-seed", "id": "old-seed"}])
+        self.patch(independent, "_wait")
+        self.patch(independent, "_tested")
+        jobs = self.patch(independent, "JOBS")
+        independent.start(pid)
+        _, steps, _ = self.started(jobs)
+        job = Mock()
+        steps[0](job)
+        commands = [call.args[0] for call in job.exec.call_args_list]
+        self.assertEqual(commands[0], ["docker", "container", "rm", "old-seed"])
+        self.assertIn("--no-start", commands[1])
+        self.assertEqual(commands[1][-1], "db")
+        self.assertEqual(commands[2][-2:], ["db", "a-app"])
+        self.assertNotIn("previous_directory", independent.read(pid))
+
+    def test_relinking_the_source_moves_build_paths_but_keeps_private_data_and_ports(self):
+        pid = "local/a"
+        source = self.inputs[pid][1]["folder"]
+        saved = self.prepare(pid)
+        data = Path(saved["binds"][str(source / "data")])
+        (data / "value.txt").write_text("private edit")
+        moved = self.root / "relinked-playground"
+        source.rename(moved)
+        source.symlink_to(moved, target_is_directory=True)
+        current = independent.prepare(pid)
+        self.assertEqual(current["ports"], saved["ports"])
+        self.assertEqual(current["project"], saved["project"])
+        self.assertEqual(Path(current["binds"][str(moved / "data")]), data)
+        self.assertEqual((data / "value.txt").read_text(), "private edit")
+        self.assertEqual(Path(independent._configuration(pid)["services"]["a-app"]["build"]["context"]), moved)
+        self.assertNotIn("previous_directory", current)
+
     def test_container_commands_keep_internal_ports_while_browser_urls_change(self):
         config = {"healthcheck": {"test": ["CMD", "curl", "http://localhost:6379/health"]},
                   "labels": {"io.gravitee.snapshot.flush": '["curl", "http://localhost:6379/flush"]',
