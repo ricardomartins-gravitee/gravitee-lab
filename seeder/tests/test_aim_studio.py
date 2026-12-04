@@ -490,6 +490,29 @@ class Flows(Studios):
         self.assertEqual([f["name"] for f in self.the_api()["flows"]], ["FGA Authorization", "Human approval"])
         self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
 
+    def test_a_custom_flow_renamed_in_the_file_replaces_the_old_one_after_the_checks(self):
+        self.file(STUDIO + "\nflows: [{name: Guardrails, request: [{policy: request-content-limit}]}]\n")
+        self.seed()
+        self.the_api()["flows"].reverse()
+        self.file(STUDIO + "\nflows: [{name: Limits, request: [{policy: request-content-limit}]}]\n")
+        self.again()
+        self.assertEqual([f["name"] for f in self.the_api()["flows"]], ["FGA Authorization", "Human approval", "Limits"])
+        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+
+    def test_a_custom_flow_the_file_drops_is_removed_from_a_studio_without_checks(self):
+        unchecked = STUDIO.split("authorization:\n")[0]
+        self.file(unchecked + "flows: [{name: Guardrails, request: [{policy: request-content-limit}]}]\n")
+        self.seed()
+        self.assertEqual([f["name"] for f in self.the_api()["flows"]], ["Guardrails"])
+        for flows in ("flows: []\n", ""):
+            with self.subTest(flows=flows):
+                self.file(unchecked + "flows: [{name: Guardrails, request: [{policy: request-content-limit}]}]\n")
+                self.seed()
+                self.file(unchecked + flows)
+                self.again()
+                self.assertEqual(self.the_api()["flows"], [])
+                self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+
     def test_the_visibility_and_the_lifecycle_of_the_api_are_kept(self):
         self.seed()
         [call] = self.platform.sent("PUT", V2 + "/apis/studio-1")
@@ -776,6 +799,13 @@ class WhatItNeeds(Studios):
         self.file(STUDIO.split("humanApproval:")[0])
         aim_proxies.check()
 
+    def test_categories_that_are_no_list_of_keys_are_refused_before_any_change(self):
+        self.version("4.13.5", versions.APIM)
+        self.file(STUDIO.split("humanApproval:")[0] + "categories: orchid\n")
+        with self.assertRaisesRegex(common.SeedError, "^MCP studio Customer desk: categories is a list of APIM category keys$"):
+            aim_proxies.check()
+        self.assertEqual(self.platform.calls, [])
+
     def test_the_amp_demo_build_refuses_a_list_of_versions_before_any_change(self):
         self.version("4.13.0-amp-demo-SNAPSHOT", versions.APIM)
         self.file(STUDIO.replace('protocolVersion: "2025-11-25"', 'supportedProtocolVersions: ["2025-11-25", "2025-06-18"]'))
@@ -791,7 +821,9 @@ class WhatItNeeds(Studios):
         for flows, message in (("[{name: FGA Authorization}]", "authorization and human approval"),
                                ("[{name: Renamed, request: [{policy: human-approval}]}]", "authorization and human approval"),
                                ("[{name: Guardrails, id: server-id}]", "without a platform id"),
-                               ("[{name: Guardrails}, {name: Guardrails}]", "names must be unique")):
+                               ("[{name: Guardrails}, {name: Guardrails}]", "names must be unique"),
+                               ("[{name: Guardrails, request: {policy: x}}]", "a list of mappings"),
+                               ("[{name: Guardrails, request: [x]}]", "a list of mappings")):
             with self.subTest(flows=flows):
                 self.file(STUDIO + f"\nflows: {flows}\n")
                 with self.assertRaisesRegex(common.SeedError, message):
@@ -896,6 +928,14 @@ class OldShape(Studios):
         [call] = self.platform.sent("POST", AIM + "/mcp-studios")
         self.assertEqual(call.json["protocolVersion"], "2025-11-25")
         self.assertNotIn("supportedProtocolVersions", call.json)
+
+    def test_one_deployment_when_the_api_says_it_waits_for_one(self):
+        self.seed()
+        self.the_api()["deploymentState"] = "NEED_REDEPLOY"
+        self.again()
+        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/deployments")])
+        self.again()
+        self.assertEqual(self.changes(), [])
 
     def test_one_replaced_whose_answer_was_lost_is_the_seeds_at_the_next_run(self):
         self.seed()
