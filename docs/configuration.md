@@ -13,10 +13,10 @@ Run `make help` to list them. A target that needs a tool the machine lacks stops
 | `make all` | Creates and starts the core and what is on | Docker running |
 | `make init` | Creates what a fresh clone lacks: `.env`, the demo certificates, the plugin folders and `.lab/on.yml` | `openssl` |
 | `make start` | Starts stopped containers | Docker running |
-| `make stop` | Stops all containers, keeps data | Docker running |
+| `make stop` | Stops Shared Lab's containers, keeps data | Docker running |
 | `make restart` | Restarts containers (`SVC=name` for one service) | Docker running |
 | `make down` | Removes all containers with their anonymous volumes, and the networks; keeps the data volumes | Docker running |
-| `make reset` | Removes containers and data volumes, and empties what the seeds recorded (`.lab/catalogs/<catalog>/playgrounds/<id>/.state/created.json`). Asks you to type `yes` first | Docker running |
+| `make reset` | Removes Shared Lab's containers and data volumes, and empties what its seeds recorded (`.lab/catalogs/<catalog>/playgrounds/<id>/.state/created.json`). Asks you to type `yes` first | Docker running |
 | `make ps` | Shows container status and health | Docker running |
 | `make logs` | Follows the logs (`SVC=name` for one service) | Docker running |
 | `make config` | Validates the core and what is on. `SVC=name` prints that service's final configuration | Compose 5.0 or later |
@@ -272,6 +272,8 @@ them one after another.
 
 ## Data and volumes
 
+### Shared Lab
+
 | What | Where | Back up or clear |
 |---|---|---|
 | Core data: MongoDB, Elasticsearch, Redis | Docker volumes `gravitee_data-mongo`, `gravitee_data-elasticsearch`, `gravitee_data-redis` | `make reset` deletes all |
@@ -287,7 +289,7 @@ them one after another.
 
 All of these are git-ignored. Never commit them.
 
-To back up a volume, stop the lab first, then copy the volume to a file. This one writes `mongo.tgz` in your home
+To back up a Shared volume, stop Shared Lab first, then copy the volume to a file. This one writes `mongo.tgz` in your home
 folder, outside the clone, so that a database never ends up in a commit. Use another folder by changing `"$HOME"`. On
 Linux the file belongs to root.
 
@@ -317,6 +319,21 @@ docker volume rm gravitee_data-mongo
 
 The database hosts come from `gravitee_ds_mongodb_host` and `gravitee_ds_elastic_host` in the core file. Every
 repository URI is derived from them.
+
+### Sandbox data
+
+A sandbox's named Docker volumes live in its own Compose project. Its captured configuration, private writable files
+and copied seed record live under `.lab/runtimes/`. The names and source playgrounds are registered in
+`.lab/playground-runtimes.json`. Use **Monitor > Sandboxes** and choose a storage value to see the resources for that
+instance. Keep the registry, private files and volumes together if you
+[move the Lab on the same Docker engine](lab-ui.md#move-a-lab-with-sandboxes).
+
+Copying `.lab/` does not copy the Docker volumes. Keeping the catalog symlinks when you copy also leaves their target
+repositories in place. **Clone sandbox** is a local working copy, not an export or a portable backup. The Shared
+MongoDB commands above do not back up a sandbox.
+Use the [sandbox cleanup actions](lab-ui.md#manage-sandboxes-and-storage) to remove the selected instance's resources.
+These do not remove machine-wide images or build caches. Avoid pruning images while you still need local images
+captured by a stopped clone.
 
 ## What needs the internet
 

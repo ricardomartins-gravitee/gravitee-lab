@@ -731,10 +731,11 @@ Configuration and copied inputs are retained until Apply; Update refreshes the c
 tags, persona cookies and management API relays are private. Read-only text inputs and console URLs use the assigned
 loopback ports. Existing catalog and worktree links are read, never replaced.
 
-Start initializes once, then resumes without replaying one-shots. Stop retains storage. Sandbox menus reuse Apply and Update.
-Apply refreshes saved source configuration and read-only inputs, retaining writable storage and ports; only running services
-are recreated, with changed read-only input consumers forced to recreate. Failed services restart only when their dependencies
-are available, using the existing service-state rules. Stopped services retain their state and use the
+Start initializes once, then resumes without replaying one-shots. Stop retains storage. Sandbox menus offer
+Use Lab and playground settings (the sandbox's Apply action) and Update.
+Use Lab and playground settings refreshes saved source configuration and read-only inputs, retaining writable storage
+and ports. Only running services are recreated, with changed read-only input consumers forced to recreate. Failed services
+restart only when their dependencies are available, using the existing service-state rules. Stopped services retain their state and use the
 saved configuration at the next Start. Update uses the captured configuration and selected image references, pulling registry
 images and refreshing clone-owned aliases without retagging a source sandbox’s aliases. Neither action runs seeds or starts
 stopped containers. Restart targets running services only. Re-seed remains the explicit seed replay on the sandbox page.
@@ -747,7 +748,8 @@ Sandboxes is a Monitor page below Containers for instance creation, cloning and 
 source playground and shows state and storage, with Containers and Open sandbox links. It shares its component with
 More > Sandboxes. Shared has no duplicate management row. Storage details retain assigned ports, captured versions and
 image references. Machine-wide image and build-cache usage is shown once. The inventory loads before Docker disk usage,
-private folder sizes and container statistics. Visible progress distinguishes an inventory refresh from a storage scan.
+private folder sizes and container statistics. The toolbar shows progress for inventory refresh and storage scans without
+moving the table. Refresh storage keeps the last measured values visible until the new figures are ready.
 
 Containers opens on Shared Lab, with one Show containers for picker. `#/containers/<sandbox id>` identifies an explicit private view;
 Back, Forward and reload restore that target. Opening the ordinary menu link returns to Shared. Selection changes no
@@ -760,8 +762,8 @@ The state carries saved inspection scopes, including instances whose catalog sou
 no volume scan, settings or secret values. When Docker is unavailable, saved identities and port assignments remain
 visible with unavailable live state; metadata damage remains a separate error. Docker unavailability adds no repeated
 per-sandbox errors and never leaves an inventory showing Reading sandboxes after its request ends. Unknown or deleted
-sandbox addresses never fall back to Shared controls. Start, Stop, Restart, Apply and Update retain their meaning;
-Re-seed stays on the sandbox's playground page, and cleanup stays in sandbox management.
+sandbox addresses never fall back to Shared controls. Start, Stop, Restart, Use Lab and playground settings and Update
+stay scoped to the named instance. Re-seed stays on the sandbox's playground page, and cleanup stays in sandbox management.
 
 `catalogs/runtime_storage.py` binds cleanup previews to explicit Docker identities and a fingerprint of the private
 filesystem tree. Both confirmation and execution recheck ownership and stopped state. Container removal keeps volumes

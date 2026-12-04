@@ -66,6 +66,8 @@ The first start downloads about 15 GB of images: allow 10 to 15 minutes.
 Open a console from the **Dashboard**, or pick a playground: a use case with its apps, sample data and a guide that walks
 you through it.
 
+Playgrounds use Shared Lab for local runs. To run a separate copy with its own ports and data, [create a playground sandbox](docs/lab-ui.md#create-and-run-a-sandbox).
+
 | Console | Sign in |
 |---|---|
 | API Management and Gamma | `admin` / `admin` |
@@ -80,7 +82,7 @@ No license is needed to start: [what needs one](docs/installation.md#what-needs-
 |---|---|
 | Open the Lab UI | Run `gravitee-lab`, or on Windows open **Gravitee Lab** from the Start menu |
 | Update the Lab | Click **Update** in the Lab UI |
-| Stop the containers | Click **Stop** on the Containers page, or run `gravitee-lab stop`. The data stays |
+| Stop Shared Lab | Click **Stop** in the Shared Lab view of Containers, or run `gravitee-lab stop`. The data stays |
 | See every command | Run `gravitee-lab help` |
 | Remove it | Run `gravitee-lab uninstall`, then [delete the data and the folder](docs/installation.md#stop-update-remove) |
 

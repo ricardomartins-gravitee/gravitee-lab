@@ -27,16 +27,30 @@ Keep port 9000. The platform's consoles and the playground apps let only that ad
 
 ## Playground sandboxes
 
-A sandbox is a named, isolated instance of a playground. Normal playgrounds always use Shared Lab.
-To create a separate instance, open a playground and choose
-*Sandboxes* in its More menu, then *Create sandbox* in the popup. Give it a name such as Demo or Experiment and choose *Start from*:
+A sandbox is a named instance of a playground that runs on this machine. The source playground uses Shared Lab for its
+normal local run. Each sandbox has its own platform, apps, Compose project, networks, storage and published ports.
+Several sandboxes can run at once, alongside Shared Lab. They use more memory and disk than a single Shared instance.
 
-- *Fresh from playground* registers a stopped child. First Start prepares its platform and runs its initial seed.
-- *Clone Shared* or *Clone <name>* copies the selected running instance's current data. The copy has separate storage
-  and ports and stays stopped when copying finishes. Start resumes the copy without replaying its seed.
+### Create and run a sandbox
 
-*Start* and *Use Lab and playground settings* show requirement warnings with their names and guidance before confirmation.
-An external prerequisite marked *Not checked* is a warning; a sandbox that cannot be prepared remains blocked.
+1. Open a playground and choose **More > Sandboxes > Create sandbox**. You can also choose **Create sandbox** beside
+   that playground under **Monitor > Sandboxes** if it is already listed there.
+2. Enter a name, leave **Start from** set to **Fresh from playground**, and choose **Create sandbox**. It is created
+   stopped. Fresh uses the source playground's configuration and seed, not the data in Shared or another sandbox.
+3. Choose **Start** on the new sandbox and review the preview. The first Start prepares its configuration and runs
+   its initial seed. An external prerequisite marked **Not checked** is a warning. A preparation error blocks Start
+   and names what to fix.
+4. Wait for the Start job to succeed. **Open sandbox** leads to its guide and consoles. Use its links or choose
+   **Containers** beside the sandbox to find its assigned ports. Do not use Shared's console URLs to check sandbox data.
+5. Choose **Stop** for that sandbox when you finish. It keeps the data. After a successful first Start, the next
+   **Start** resumes the sandbox without re-seeding. Use [sandbox cleanup](#manage-sandboxes-and-storage) to free space.
+
+### Clone a running instance
+
+In the same creation form, choose **Clone Shared** or a named sandbox under **Start from**. For a private source, you can
+also use **Clone sandbox** in its More menu. Start the source playground in Shared, or start the named source sandbox
+successfully, and wait until its containers are stable. The picker says why a source is unavailable. Wait for the copy
+job to finish, then choose **Start** on the clone. It starts from the copied data without re-seeding.
 
 Every clone copies the selected source's complete volumes and mounted files, along with its resolved configuration
 and exact container images. **Cloning Shared includes all data in the Shared Lab, including other playgrounds.**
@@ -53,9 +67,10 @@ names still resolve within the clone's network. Gravitee endpoint `target` URLs 
 internal port; Docker host targets follow the clone's published ports. External addresses, record identities and binary credentials stay intact.
 The helper mounts only copied storage and has no network access. Catalog files, source databases and links stay in place.
 
-A stopped source must be started first. External or ambiguous storage is refused. A failed or canceled clone stays stopped
-with *Start* and *Use Lab and playground settings* unavailable. Delete the incomplete copy and try again. Cancellation may wait for a storage copy to
-finish so that source containers can always resume.
+External or ambiguous storage is refused. A failed or canceled clone stays stopped with **Start** and
+**Use Lab and playground settings** unavailable. Delete only the incomplete copy and try again. Cancellation may wait
+for a storage copy to finish so that source containers can always resume. A clone is a local working copy, not a
+portable backup or an export that you can restore on another machine.
 
 Process memory is not copied. Datastores that buffer persistent writes declare `io.gravitee.snapshot.flush` as a JSON
 array of command arguments in their Compose labels; the command runs inside their own container after application writers
@@ -69,43 +84,35 @@ copied mounts. The Lab reads this metadata during cloning. The command receives
 MongoDB hook updates stored URL strings without exporting resources or replaying seeds. Other datastores and opaque or
 encrypted URL values need their own relocation support; arbitrary external hostnames are not guessed or changed.
 
-Shared Lab remains the default; sandboxes are created explicitly inside a playground.
-
-Create several named sandboxes from the same playground and run them concurrently. Open a named sandbox to work in it;
-open its source playground to use Shared. Its links, consoles, Start and Stop target only that named instance. The sandbox inventory is opened on demand from
-More rather than displayed on the playground page.
+### Operate a sandbox
 
 A sandbox's breadcrumb reads *Playgrounds / source playground / sandbox name*. Choose the source playground to return
 to its Shared page; the Sandbox badge stays beside the sandbox name.
 
-A sandbox starts its own platform services and dependencies, in a separate Compose project with its own
-networks, storage and loopback ports. Several can run at once. Use the links and consoles on its page: their ports differ
-from the shared platform's. Start, Stop, Restart, Re-seed, logs and the terminal act on that sandbox alone.
+Start, Stop, Restart, Re-seed, logs and the terminal act on that sandbox alone. Stop keeps API edits, applications,
+subscriptions, API keys and the seed's ownership record.
 
-Stop keeps its data, including API edits, applications, subscriptions, API keys and the seed's ownership record. Start resumes
-it without replaying its seed. The sandbox’s More menu includes:
+| To | Choose | Effect |
+|---|---|---|
+| Pick up saved Lab settings or changed playground files | **Use Lab and playground settings** in the sandbox's More menu | Brings those settings and files into the sandbox. It recreates changed running containers and can restart failed services whose dependencies are available. Intentionally stopped services use the settings at their next Start. Versions chosen in Images, data and ports are kept. |
+| Refresh images at the versions already selected | **Update** in the running sandbox's More menu | Pulls configured images and refreshes local builds or the recorded image behind a clone's local tag. It recreates changed running containers and keeps data and ports. It does not choose newer version tags or adopt changed source settings. |
+| Bounce services that already run | **Restart** | Restarts only running services; it does not re-run the seed. |
+| Reapply the playground's seed | **Re-seed** on the running sandbox's page | Runs the seed against this sandbox. It can replace manual changes to resources the seed manages. It is not a data reset. |
 
-- *Use Lab and playground settings* brings the Lab’s saved settings and the source playground’s settings and configuration files into this sandbox.
-  Use it after changing a Lab setting or editing the source playground. It recreates changed running containers and
-  starts failed services when their dependencies are available. Stopped services use the new settings at their next
-  Start. Versions chosen for the sandbox in Images are kept.
-- *Update* refreshes images using this sandbox’s configured versions, then recreates changed running containers. It does not adopt later Shared settings or select newer version tags. Local builds are rebuilt when the sandbox configuration declares them; a cloned local image refreshes from its recorded local image reference.
-- *Re-seed*, on the running sandbox’s page, reapplies its seed data in Gravitee.
-
-*Use Lab and playground settings* and *Update* keep writable data and assigned ports. Use *Re-seed* to run the seed again.
-Restart only restarts running containers.
-The normal sandbox creation, cloning and deletion actions remain separate.
+**Use Lab and playground settings** and **Update** do not run the seed and are unavailable until the sandbox initializes.
+If a first Start fails, use [the sandbox startup troubleshooting steps](troubleshooting.md#a-sandbox-start-does-not-finish).
 
 ### Move a Lab with sandboxes
 
 Open the Lab once before moving so it records the Docker project names and mount locations of existing sandboxes.
-Stop the Lab UI and affected containers before moving the Lab folder with its `.lab` directory. Relink any catalog folders that moved.
+Stop the Lab UI and affected containers before moving the Lab folder with its `.lab` directory on the same machine and
+Docker engine. Relink any catalog folders that moved.
 The sandbox's next Start reconnects its containers to the new paths and reuses its Docker project, volumes, and ports.
 Move the original folder when continuing with the same data. A copy is a different Lab and must not run against the original sandbox's volumes.
 
 ### Choose sandbox image versions
 
-In *Images*, use *Show images for* to select a sandbox that has started successfully. The version pickers work as they
+In *Images*, use *Show images for* to select an initialized sandbox. The version pickers work as they
 do in Shared Lab. *Save* records versions for that sandbox. *Save & apply* previews and recreates only its running
 containers whose image versions change. Stopped containers pick up the saved versions at their next Start. The
 sandbox keeps its data and ports. Check that your chosen versions support any migrations required by that data.
@@ -128,9 +135,9 @@ Open *Sandboxes* below *Containers* under Monitor to manage independent instance
 kept data whose catalog source is unavailable remain listed. *Create sandbox* belongs to its playground; the same
 controls are available from a playground's More > Sandboxes dialog. *Clone sandbox* selects that instance as the source
 of the creation form. Choose a storage value to inspect volumes, sandbox files, assigned ports, captured versions and
-image identities. The sandbox list loads first, then shows progress while storage figures are measured. *Refresh storage*
-reads disk usage again. Images and build caches are shown once as machine-wide
-storage, because sandboxes can share their image layers.
+image identities. The sandbox list loads before disk usage is measured. When **Refresh storage** runs, the toolbar shows
+**Reading storage** while the last figures stay visible. Images and build caches are shown once as machine-wide storage
+on the Sandboxes page, because sandboxes can share their image layers.
 
 Choose *Containers* beside an instance to inspect it. Containers uses one table for Shared and sandboxes,
 with the same product groups, service states, versions, ports, uptime, Logs, Start, Stop and Restart controls. Its
@@ -147,7 +154,7 @@ Stop a sandbox before cleanup, then choose:
 
 | Action | What it deletes | What it keeps |
 |---|---|---|
-| *Delete containers, keep data* | That sandbox's containers and networks | Its volumes, private files and initialized data; Start recreates containers without replaying the seed |
+| *Delete containers, keep data* | That sandbox's containers and networks | Its volumes, private files and initialization state. Start recreates containers and skips the seed if initialization already succeeded |
 | *Delete data, keep sandbox* | That sandbox's containers, networks, volumes and generated sandbox folder | Its named definition, catalog source and links, all other sandboxes, images and build caches; Start initializes fresh data |
 | *Delete sandbox and data* | That sandbox and its private containers, networks, volumes and generated folder | Its source playground, catalog links, shared data and all other sandboxes |
 
@@ -156,12 +163,16 @@ while cleanup runs, and the Lab confirms when it starts. A resource or file chan
 since the preview requires a new preview. Cleanup refuses ambiguous ownership, resources used outside the sandbox and
 linked sandbox roots. It never follows links inside the private files. This cleanup does not prune machine-wide storage.
 
-Independence uses more memory and disk space. Normal Compose volumes and dedicated writable folders are isolated;
+Normal Compose volumes and dedicated writable folders are isolated;
 external management endpoints, host networking, privileged services, devices, Docker socket mounts, external secrets and
 non-local volume drivers cannot be made independent. Start reports the incompatible setting before running containers.
 External SaaS and other remote dependencies remain external. Browser URLs in settings, guides and read-only text inputs
 that use `localhost` or `127.0.0.1` with an explicit published port are rewritten. Configure endpoints through settings;
 addresses embedded in a compiled application need to be configured by that application.
+
+Use the sandbox's published ports from your browser or other programs on the host. Between containers, use the Compose
+service name and its internal port. For example, another container reaches the gateway at `http://apim-gateway:8082`.
+Inside a container, `localhost` points to that container, not to the Docker host or to the rest of the sandbox.
 
 ## Where API Management runs
 
@@ -302,7 +313,8 @@ shows how far the job is.
 - **Setups**: a setup is a shortcut. It is on when all its add-ons are, whoever turned them on, and it runs when they
   run. With only some of them on it is off and says *Partly on*. Its Stop turns its add-ons off, except those
   something else that is on uses: it says *Keeps*.
-- **Playgrounds**: one is on at a time. Starting another one stops the first, or turns it off.
+- **Playgrounds**: in Shared Lab, one is on at a time. Starting another one in Shared stops the first, or turns it off.
+  [Sandboxes](#playground-sandboxes) run independently.
 - **Jobs**: one job runs at a time. The other buttons wait and say *Wait for* the job. The Activity chip, in the menu
   while the job runs, opens its output and a *Cancel* button. An image that is not there yet is downloaded first, and each
   one shows a bar, a percentage and the bytes downloaded of its total; the title of the list adds what all of them come to
@@ -675,7 +687,7 @@ and *Stop*. Once a [Gravitee Cloud account](#gravitee-cloud) is connected it als
 needs and names the service that does not run, such as *Management API is not running*. It needs the playground to be
 on.
 
-**Stop** offers two ways, in a dialog that first lists what else it stops:
+In Shared Lab, **Stop** offers two ways, in a dialog that first lists what else it stops:
 
 - **Keep what it created**: the apps stop, and so do the add-ons only it uses. What it created in Gravitee stays.
 - **Delete what it created**: the seed first deletes what it recorded, through Gravitee's APIs, which must run. If that
@@ -683,14 +695,15 @@ on.
 
 **Turn off** replaces Stop while nothing of the playground runs.
 
-The **Start** of another playground stops the one that runs, and its dialog says so first, with the same two ways for what
+In Shared Lab, the **Start** of another playground stops the one that runs, and its dialog says so first, with the same two ways for what
 that one created: *Keep what it created* (the first) or *Delete what it created*, which runs its seed's delete before
 anything stops, as its own Stop would, and refuses in the same cases. A row of a list never says what its Start would
 stop: the dialog does, once.
 
-**Reset**, on the Containers page, deletes every container and volume, so what the seed created goes with them. It
+**Reset**, in the Shared Lab view of Containers, deletes the Shared containers and volumes, so what the seed created goes with them. It
 turns the playground off and empties what the seed recorded, so the next Start sets it up again, seed included. A
-Reset that fails or is canceled once a volume is deleted does that too.
+Reset that fails or is canceled once a volume is deleted does that too. It does not clean up sandboxes. For those,
+use [sandbox cleanup](#manage-sandboxes-and-storage).
 
 ### Deploy to
 
