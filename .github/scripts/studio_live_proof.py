@@ -77,37 +77,67 @@ def token():
     return json.loads(raw)["access_token"]
 
 
-def mcp(path, method, params):
+def mcp(path, method, params, session=None, protocol=None):
     headers = {"Authorization": "Bearer " + JWT, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
-    data = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    status, _, raw = request(GATEWAY + path, data, headers)
+    if session:
+        headers["Mcp-Session-Id"] = session
+    if protocol:
+        headers["MCP-Protocol-Version"] = protocol
+    message = {"jsonrpc": "2.0", "method": method, "params": params}
+    if not method.startswith("notifications/"):
+        message["id"] = 1
+    status, headers, raw = request(GATEWAY + path, json.dumps(message).encode(), headers)
     mime = raw.decode(errors="replace")
     line = next((row[5:].lstrip() for row in mime.splitlines() if row.startswith("data:")), mime)
     try:
         body = json.loads(line)
     except ValueError:
         body = None
-    return status, mime, body
+    return status, headers, mime, body
+
+
+def diagnostic(status, raw, body):
+    problem = body.get("error") if isinstance(body, dict) else None
+    msg = (problem or {}).get("message") if isinstance(problem, dict) else None
+    if not msg and isinstance(body, dict):
+        msg = body.get("message")
+    if not isinstance(msg, str):
+        msg = raw
+    for value in (JWT, PUBLIC_PASSWORD, TRAFFIC_SECRET, RESOURCE_SECRET):
+        if value:
+            msg = msg.replace(value, "[redacted]")
+    return f"HTTP {status}: {msg[:180]!r}"
 
 
 def probe(path, expect_marker=None):
-    end = time.monotonic() + 180
+    end = time.monotonic() + 85
+    details = "no response"
     while time.monotonic() < end:
-        status, _, parsed = mcp(path, "tools/list", {})
-        tools = (parsed or {}).get("result", {}).get("tools", []) if isinstance(parsed, dict) else []
-        if status == 200 and {row["name"] for row in tools} >= {"get_exchange_rate", "find_branches"}:
-            break
+        status, headers, body, parsed = mcp(path, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                           "clientInfo": {"name": "studio-authorization-proof", "version": "1.0"}})
+        session = headers.get("Mcp-Session-Id")
+        protocol = (parsed or {}).get("result", {}).get("protocolVersion") if isinstance(parsed, dict) else None
+        if status == 200 and protocol:
+            notice, _, _, _ = mcp(path, "notifications/initialized", {}, session, protocol)
+            if notice not in (200, 202, 204):
+                raise RuntimeError(f"Gateway did not accept notifications/initialized (HTTP {notice})")
+            status, _, body, parsed = mcp(path, "tools/list", {}, session, protocol)
+            tools = (parsed or {}).get("result", {}).get("tools", []) if isinstance(parsed, dict) else []
+            if status == 200 and {row["name"] for row in tools} >= {"get_exchange_rate", "find_branches"}:
+                break
+        details = diagnostic(status, body, parsed)
         time.sleep(3)
     else:
-        raise RuntimeError(f"Gateway did not list both fixture tools (HTTP {status})")
-    status, _, parsed = mcp(path, "tools/call", {"name": "get_exchange_rate",
-                                                "arguments": {"base": "EUR", "quote": "USD", "amount": 1}})
+        raise RuntimeError(f"Gateway did not initialize and list both fixture tools ({details})")
+    status, _, body, parsed = mcp(path, "tools/call", {"name": "get_exchange_rate",
+                              "arguments": {"base": "EUR", "quote": "USD", "amount": 1}}, session, protocol)
     if status != 200 or not isinstance(parsed, dict) or parsed.get("error") or parsed.get("result", {}).get("isError") or not parsed.get("result", {}).get("content"):
-        raise RuntimeError(f"Allowed test tool did not return a result (HTTP {status})")
-    status, body, _ = mcp(path, "tools/call", {"name": "find_branches", "arguments": {"city": "London"}})
+        raise RuntimeError("Allowed tool did not return a result: " + diagnostic(status, body, parsed))
+    status, _, body, parsed = mcp(path, "tools/call", {"name": "find_branches", "arguments": {"city": "London"}},
+                                 session, protocol)
     if status != 403 or expect_marker and expect_marker not in body:
-        raise RuntimeError(f"Denied test tool did not return the custom policy refusal (HTTP {status})")
+        raise RuntimeError("Denied tool did not return the custom policy refusal: " + diagnostic(status, body, parsed))
     print(f"Gateway {path}: allowed authenticated tool returns 200; denied tool returns 403", flush=True)
 
 
