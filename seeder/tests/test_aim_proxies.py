@@ -847,6 +847,58 @@ class Studios(WithStudio):
         self.seed()
         self.assertEqual(self.platform.changes(), [])
 
+    def test_custom_authorization_keeps_its_identity_and_runs_before_approval(self):
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED})
+        self.seed()
+        api_id = "studio-1"
+        api = self.world.apis[api_id]
+        approval = {"id": "approval", "name": aim_proxies.APPROVAL_FLOW, "request": [{"policy": aim_proxies.APPROVAL}]}
+        api["flows"] = [approval]
+        custom = ("  - name: Tool authorization\n"
+                  "    selectors: [{type: MCP, methods: [tools/call]}]\n"
+                  "    request: [{policy: authz-pep, configuration: {denyStatus: 403}}]\n")
+        self.custom_flows(custom, base=STUDIO_UNCHECKED)
+        self.seed()
+        flow, held = api["flows"]
+        self.assertEqual((flow["name"], flow["request"][0]["policy"]), ("Tool authorization", aim_proxies.PEP))
+        self.assertEqual(flow["selectors"], [{"type": "MCP", "methods": ["tools/call"]}])
+        self.assertEqual((held["id"], held["request"]), (approval["id"], approval["request"]))
+        self.assertEqual(aim_proxies.studio_record(api_id)["authorizationFlowIds"], {"Tool authorization": flow["id"]})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+        self.custom_flows(custom.replace("403", "404"), base=STUDIO_UNCHECKED)
+        self.seed()
+        self.assertEqual((api["flows"][0]["id"], api["flows"][0]["request"][0]["configuration"]), (flow["id"], {"denyStatus": 404}))
+        for mode in ("replace", "remove"):
+            with self.subTest(mode=mode):
+                # A different same-name authorization flow might have been put there by the platform or a person.
+                api["flows"][0]["id"] = "not-written-by-this-seed"
+                self.platform.calls.clear()
+                if mode == "replace":
+                    with self.assertRaisesRegex(common.SeedError, "flow 'Tool authorization' the seed did not write"):
+                        self.seed()
+                else:
+                    self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED})
+                    self.seed()
+                    self.assertEqual(self.platform.changes(), [])
+                self.assertEqual(api["flows"][0]["id"], "not-written-by-this-seed")
+                self.assertEqual(self.platform.sent("PUT", V2 + f"/apis/{api_id}"), [])
+
+    def test_check_flow_names_and_approval_steps_are_reserved_and_custom_authorization_is_explicit(self):
+        auth = {"name": "Tool authorization", "request": [{"policy": aim_proxies.PEP}]}
+        for flow, settings, problem in (
+                (auth, {}, "requires a studio with a plan and fga: false"),
+                (auth, {"fga": True}, "requires a studio with a plan and fga: false"),
+                (auth, {"fga": False, "access": {}}, "requires a studio with a plan and fga: false"),
+                ({"name": aim_proxies.FGA_FLOW}, {"fga": False}, "through their settings"),
+                ({"name": aim_proxies.APPROVAL_FLOW}, {"fga": False}, "through their settings"),
+                ({"name": "Extra hold", "request": [{"policy": aim_proxies.APPROVAL}]}, {"fga": False}, "through their settings")):
+            with self.subTest(flow=flow, settings=settings):
+                with self.assertRaisesRegex(common.SeedError, problem):
+                    aim_proxies.check_studio_flows({"flows": [flow], **settings}, "studio")
+        aim_proxies.check_studio_flows({"flows": [auth], "plan": {}, "fga": False}, "studio")
+
     def test_a_flow_of_that_name_the_seed_did_not_write_stops_the_seed_before_the_api_is_written(self):
         self.seed()
         self.world.apis["studio-1"]["flows"] = [{"id": "someone", "name": "Guardrails", "request": []}]
