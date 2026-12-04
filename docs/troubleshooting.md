@@ -149,7 +149,7 @@ one started before you updated the Lab) holds the port, or `UI_PORT` holds somet
 
 **Fix:** for the second message, use the Lab UI that runs: one Lab UI serves a clone, whatever port you start it on, and
 the message gives its address. For the third, stop the other Lab UI, then start this one: see
-[A second clone collides with the first](#a-second-clone-collides-with-the-first). For the first, free port 9000 if you
+[A second Lab checkout collides with the first](#a-second-lab-checkout-collides-with-the-first). For the first, free port 9000 if you
 can. With `UI_PORT=9001 make ui` the Lab UI works, but the UIs of a playground show as refused beside the guide, because
 the platform's UIs and the apps let only port 9000 frame them. For the last, set `UI_PORT` to a number from 1 to 65535,
 or leave it empty.
