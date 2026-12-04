@@ -625,7 +625,10 @@ These keys serve the lessons:
   empty or omitted list included) is removed from the API. A flow the seed did not write is never changed nor removed: the
   authorization and approval flows, which the studio's `authorization`, `fga` and `humanApproval` settings write and the
   file may not name, or one a person added in the console; a flow of the file whose name such a flow holds stops the seed.
-  A studio made again starts with no flows of the seed.
+  A studio made again starts with no flows of the seed. A studio with a `plan` and `fga: false` may use `authz-pep` in a
+  distinctly named custom flow. The seeder records the id APIM confirms in its response, including a new id after an
+  update, so a same-name flow the seed did not write cannot be adopted by mistake. Its authorization runs before the
+  approval flow where both are visible. Built-in check names and custom `human-approval` steps remain reserved.
 
 - In a file with `access`, `authorization.agentIdentityResolution: true` makes the authorization check put the agent the
   token names in the context (`context.agent`), which authz-pep 3.0.2 leaves out by default. A file with `plan` switches
