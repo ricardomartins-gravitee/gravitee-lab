@@ -847,7 +847,7 @@ class Studios(WithStudio):
         self.seed()
         self.assertEqual(self.platform.changes(), [])
 
-    def test_custom_authorization_keeps_its_identity_and_runs_before_approval(self):
+    def test_custom_authorization_tracks_its_identity_and_runs_before_approval(self):
         self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED})
         self.seed()
         api_id = "studio-1"
@@ -867,9 +867,22 @@ class Studios(WithStudio):
         self.platform.calls.clear()
         self.seed()
         self.assertEqual(self.platform.changes(), [])
+
+        def update_with_new_flow_id(call):
+            status, api = self.world.put_api(call)
+            api["flows"][0]["id"] = "replacement-id"
+            return status, api
+
+        update = ("PUT", V2 + f"/apis/{api_id}")
+        self.platform.add({update: update_with_new_flow_id})
         self.custom_flows(custom.replace("403", "404"), base=STUDIO_UNCHECKED)
         self.seed()
-        self.assertEqual((api["flows"][0]["id"], api["flows"][0]["request"][0]["configuration"]), (flow["id"], {"denyStatus": 404}))
+        flow = api["flows"][0]
+        self.assertEqual((flow["id"], flow["request"][0]["configuration"]), ("replacement-id", {"denyStatus": 404}))
+        self.assertEqual(aim_proxies.studio_record(api_id)["authorizationFlowIds"], {"Tool authorization": "replacement-id"})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
         for mode in ("replace", "remove"):
             with self.subTest(mode=mode):
                 # A different same-name authorization flow might have been put there by the platform or a person.

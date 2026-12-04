@@ -772,9 +772,10 @@ class McpProxies:
         authorization_ids = studio_record(api_id).get("authorizationFlowIds", {})
         if write:
             remember_flows(api_id, {**wanted, **mine})
-            self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
+            saved = self.g.v2.put(f"/apis/{api_id}", json={k: v for k, v in api.items() if k not in STUDIO_API_READ_ONLY})
             if checks:
-                api = self.g.v2.get(f"/apis/{api_id}").json()
+                # APIM can regenerate ids on update. Only the response to this write can confirm a replacement id.
+                api = saved.json()
         identities = {}
         for name, flow in checks.items():
             live = [row for row in api.get("flows") or [] if row.get("name") == name]
@@ -782,7 +783,7 @@ class McpProxies:
                     or not contains(comparable(live[0]), comparable(custom_flow(flow)))):
                 raise SeedError(f"MCP studio {api.get('name')}: could not verify the custom authorization flow {name!r}")
             before = authorization_ids.get(name)
-            if before and before != live[0]["id"]:
+            if not write and before and before != live[0]["id"]:
                 raise SeedError(f"MCP studio {api.get('name')}: the id of authorization flow {name!r} changed")
             identities[name] = live[0]["id"]
         remember_flows(api_id, wanted, identities)

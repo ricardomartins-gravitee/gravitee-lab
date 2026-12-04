@@ -241,10 +241,12 @@ def proof():
             assert record["authorizationFlowIds"]=={TOOL_FLOW:original}
             probe(custom["contextPath"],DENY_MESSAGE)
             run([*compose,"run","--rm","--no-deps","proof-seed"])
-            active, = [f for f in studio(STUDIO)["flows"] if f["name"]==TOOL_FLOW]
-            assert active["id"]==original
+            api=studio(STUDIO)
+            active, = [f for f in api["flows"] if f["name"]==TOOL_FLOW]
+            record, = [r for r in json.loads((state/"created.json").read_text()) if r.get("id")==api["id"] and r.get("kind")=="studio"]
+            assert active["id"] and record["authorizationFlowIds"]=={TOOL_FLOW:active["id"]}
             probe(custom["contextPath"],DENY_MESSAGE)
-            print("Live gateway proof passed again after re-seed; the custom flow kept its ID.",flush=True)
+            print("Live gateway proof passed again after re-seed; the stored flow ID matches the deployed flow.",flush=True)
         except Exception:
             logs = run([*compose, "logs", "--no-color", "--tail", "300", "apim-gateway"], capture_output=True).stdout
             for line in logs.splitlines():
