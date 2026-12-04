@@ -744,8 +744,9 @@ Platform controls remain scoped to the shared project. The private sandbox group
 resource use includes active private projects. An unreadable private record is a problem of that playground and holds
 its actions, rather than hiding the whole Lab.
 
-Sandboxes is a Monitor page below Containers for instance creation, cloning and cleanup. Its table groups independent instances by
-source playground and shows state and storage, with Containers and Open sandbox links. It shares its component with
+Sandboxes is a Monitor page below Containers for instance creation, cloning and cleanup. Its table groups independent
+instances by source playground, marked with a Playground pill beside the name. Rows show state and storage, with
+Containers and Open sandbox links. It shares its component with
 More > Sandboxes. Shared has no duplicate management row. Storage details retain assigned ports, captured versions and
 image references. Machine-wide image and build-cache usage is shown once. The inventory loads before Docker disk usage,
 private folder sizes and container statistics. The toolbar shows progress for inventory refresh and storage scans without

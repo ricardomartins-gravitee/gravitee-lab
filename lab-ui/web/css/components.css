@@ -1121,9 +1121,8 @@ dialog .pairs .snippet { flex: 1; }
 .runtime-name { min-width: 0; }
 .runtime-overview .runtime-playground > th { padding: 0; background: var(--surface-2); }
 .runtime-children + .runtime-children .runtime-playground > th { border-top: 1px solid var(--border); }
-.runtime-playground .card-head > div { min-width: 0; }
-.runtime-playground .sub { margin: 0; font-size: var(--fs-1); }
-.runtime-playground h2 { color: var(--text); overflow-wrap: anywhere; }
+.runtime-playground h2 { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.runtime-playground h2 .pill { flex: none; }
 .runtime-playground h2 .text-link { color: inherit; font: inherit; }
 .runtime-playground h2 .text-link:hover { color: var(--accent-ink); }
 .runtime-children { --sandbox-branch: 50%; }

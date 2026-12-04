@@ -43,7 +43,8 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     const id = `sandbox-playground-${index}`, available = row.source && source(row);
     return `<tbody class="runtime-children" aria-labelledby="${id}"><tr class="runtime-playground">
       <th colspan="4" scope="rowgroup" aria-labelledby="${id}"><div class="card-head">
-        <div id="${id}"><span class="sub">Playground</span><h2>${available ? `<a class="text-link" href="#/playgrounds/${esc(parent)}">${name}</a>` : name}</h2></div>
+        <h2 id="${id}">${available ? `<a class="text-link" href="#/playgrounds/${esc(parent)}">${name}</a>` : `<span>${name}</span>`}
+          <span class="pill">Playground</span></h2>
         ${available ? `<button class="btn" data-runtime-create-for="${esc(parent)}" aria-label="Create sandbox for ${name}">Create sandbox</button>` : ""}
       </div></th></tr>${rows.join("")}</tbody>`;
   }

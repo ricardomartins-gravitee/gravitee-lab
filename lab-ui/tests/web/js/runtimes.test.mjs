@@ -87,6 +87,22 @@ test("stopped and missing-source runtimes stay visible, with shared images count
   close();
 });
 
+test("each sandbox group labels its parent with a Playground pill", async () => {
+  await show([{ ...privateRow, id: "runtime-demo", playground: "local/a", playground_name: "Source A", name: "Demo" },
+    { ...privateRow, id: "runtime-orphan", playground: "local/b", playground_name: "Source B", source: false }]);
+  const [available, unavailable] = root.querySelectorAll(".runtime-children");
+  const heading = available.querySelector("h2");
+  assert.equal(available.getAttribute("aria-labelledby"), heading.id);
+  assert.equal(available.querySelector("th").getAttribute("aria-labelledby"), heading.id);
+  assert.equal(heading.querySelector("a").getAttribute("href"), "#/playgrounds/local/a");
+  assert.equal(text(heading.querySelector("a")), "Source A");
+  assert.equal(text(heading.querySelector(".pill")), "Playground");
+  assert.equal(available.querySelector("[data-runtime-create-for]").dataset.runtimeCreateFor, "local/a");
+  assert.equal(unavailable.querySelector("h2 a"), null);
+  assert.equal(text(unavailable.querySelector("h2 .pill")), "Playground");
+  close();
+});
+
 test("Source playground navigates to the parent for named and legacy runtimes", async () => {
   for (const row of [{ ...privateRow, id: "runtime-demo", playground: "local/a" }, privateRow]) {
     await show([row]);
