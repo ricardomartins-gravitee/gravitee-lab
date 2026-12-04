@@ -993,6 +993,15 @@ class InTheEngine(unittest.TestCase):
 class StudioShapes(Made):
     """The subscriptions and upstream authentication of a studio's file, in a file of any shape."""
 
+    def test_custom_tool_authorization_requires_the_plain_studio_to_disable_the_builtin_flow(self):
+        flow = "\nflows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n"
+        text = STUDIO.replace("fga: true", "fga: false")
+        if "fga:" not in text:
+            text += "\nfga: false\n"
+        self.assertEqual(self.studio(text + flow), [])
+        [problem] = self.studio(text.replace("fga: false", "fga: true") + flow)
+        self.assertIn("fga: false", problem.message)
+
     def studio(self, text):
         return seedlint.problems(self.playground({**GOOD, "seed/aim/studios/desk.yaml": text}))
 
@@ -1023,6 +1032,44 @@ class StudioShapes(Made):
         for auth in ("null", "[{api: Test, type: bearer, token: tool-token}, {api: Test, type: elicitation-oauth, scopes: [read]}]"):
             with self.subTest(auth=auth):
                 self.assertEqual(self.studio(STUDIO + f"upstreamAuth: {auth}\n"), [])
+
+
+class OptionalFields(Made):
+    """Optional fields in catalog seed files are checked before the seeder writes anything."""
+
+    def test_optional_fields_use_the_seeders_validation(self):
+        cases = [
+            ("aim/agents/desk.yaml", {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": "demo"}]},
+             {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": 123}]}, "access"),
+            ("aim/workspaces/desk.yaml", {"tags": ["demo"]}, {"tags": ["demo", "demo"]}, "tags"),
+        ]
+        for index, (path, valid, invalid, field) in enumerate(cases):
+            for good, value in ((True, valid), (False, invalid)):
+                with self.subTest(path=path, good=good):
+                    folder = self.playground({"seed/" + path: json.dumps(value)}, name=f"fields-{index}-{good}")
+                    problems = seedlint.problems(folder)
+                    self.assertEqual(len(problems), 0 if good else 1)
+                    if not good:
+                        self.assertIn(field, problems[0].message)
+
+    def test_non_object_files_are_reported_without_crashing(self):
+        for index, path in enumerate(("aim/workspaces/desk.yaml", "aim/studios/desk.yaml",
+                                      "apim/apis/desk.json", "environments/newt/apis/desk.json")):
+            for shape, value in enumerate((42, ["not an object"], "text")):
+                with self.subTest(path=path, value=value):
+                    folder = self.playground({"seed/" + path: json.dumps(value),
+                                              "seed/environments/newt/environment.yaml": "id: newt\nname: Newt\n"},
+                                             name=f"shape-{index}-{shape}")
+                    problems = seedlint.problems(folder)
+                    self.assertEqual(len(problems), 1)
+                    self.assertIn("object", problems[0].message)
+
+    def test_malformed_studio_plan_names_are_findings_instead_of_exceptions(self):
+        text = AGENTS_STUDIO + "\naccess: {agents: {name: []}}\nsubscriptions: [{application: Desk}]\n"
+        folder = self.playground({"seed/aim/studios/desk.yaml": text})
+        problems = seedlint.problems(folder)
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].check, "studio")
 
 
 class SharedPolicyGroupFiles(Made):

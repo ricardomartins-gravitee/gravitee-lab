@@ -460,9 +460,10 @@ is safe. [`seeder/README.md`](../seeder/README.md) describes the engine.
   Containers page. A command that names no service (`make all`, `make start`, `make restart`, a plain
   `docker compose up`) runs it again, which is why running it twice must be safe.
 - **Published seeder**. When the Lab provides a published seeder, Start and Re-seed pull the image built from the same
-  seeder sources before running the seed. This works with existing playgrounds that build the Lab's seeder. If there is
-  no matching image, the UI uses the playground's configured build. Direct Docker Compose commands use the catalog's
-  Compose file as written.
+  seeder sources before running the seed in Shared Lab or a sandbox created from scratch. This works with existing
+  playgrounds that build the Lab's seeder. If there is no matching image, the UI uses the playground's configured
+  build. A sandbox cloned from a running playground captures the source's seed image. Direct Docker Compose commands
+  use the catalog's Compose file as written.
 - **Endpoints, never container names.** A seed talks to endpoints. Its files hold no address and no container name: they
   use `${VAR}`, and the seed service sets each one, to a container name in the lab. The seeder reads every endpoint
   from its settings, so the same files can seed another platform. The *Seed files* job of a catalog's CI (`seedlint.py`) fails on a variable no
@@ -654,7 +655,10 @@ These keys serve the lessons:
   empty or omitted list included) is removed from the API. A flow the seed did not write is never changed nor removed: the
   authorization and approval flows, which the studio's `authorization`, `fga` and `humanApproval` settings write and the
   file may not name, or one a person added in the console; a flow of the file whose name such a flow holds stops the seed.
-  A studio made again starts with no flows of the seed.
+  A studio made again starts with no flows of the seed. A studio with a `plan` and `fga: false` may use `authz-pep` in a
+  distinctly named custom flow. The seeder records the id APIM confirms in its response, including a new id after an
+  update, so a same-name flow the seed did not write cannot be adopted by mistake. Its authorization runs before the
+  approval flow where both are visible. Built-in check names and custom `human-approval` steps remain reserved.
 
 - In a file with `access`, `authorization.agentIdentityResolution: true` makes the authorization check put the agent the
   token names in the context (`context.agent`), which authz-pep 3.0.2 leaves out by default. A file with `plan` switches

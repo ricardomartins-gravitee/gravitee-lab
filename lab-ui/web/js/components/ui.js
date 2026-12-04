@@ -297,6 +297,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (!anchor) return;
   if (e.key === "Escape") {
+    e.preventDefault();   // Close this menu without also canceling a modal that contains it.
     const button = anchor;
     closeMenu();
     button.focus();
@@ -873,6 +874,21 @@ export function originLink(item) {
 // version); what the version column of the Stack is as wide as
 export const serviceVersion = (service) => (service.built ? "local build" : bareTag(service.running_tag || service.tag || ""));
 
+// Shared and private containers offer the same lifecycle controls; seeds run through Re-seed.
+export function containerActions(name, service, { attribute = "data-act" } = {}) {
+  const st = service.state, key = `service:${name}`, seed = service.role === "seed";
+  const actions = [!["absent", "unknown"].includes(st.key) && "logs", !seed && (st.running || showing(key, "restart")) && "restart",
+    st.running ? "stop" : !seed && service.on && st.key !== "done" && "start"];
+  return actions.map((act) => {
+    if (!act) return GAP;
+    const label = act === "logs" ? "Logs" : act === "restart" ? "Restart" : act === "start" ? "Start" : "Stop";
+    const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`)}"`;
+    if (act === "logs") return `<button class="icon-btn" ${attrs}>${icon("logs")}</button>`;
+    return actionButton({ key, verb: act === "restart" ? act : ["stop", "start"], icon: act === "start" ? "play" : act,
+      cls: "icon-btn", attrs: `data-busy${act === "start" ? "" : '="name"'} ${attrs}` });
+  }).join("");
+}
+
 // How another container of the lab reaches a service: its name and the port inside it, not the one published ("In the
 // lab: malt-box:80"), which the endpoint of an API made in a platform's console needs. Said only while a platform is
 // registered, for a service that publishes a port (`targets`: the port inside it, by the one published).
@@ -1082,15 +1098,18 @@ export function paintBusy(root = document) {
 
 // --- Actions at work --------------------------------------------------------------
 
+export const SANDBOX_SETTINGS_LABEL = "Use Lab and playground settings";
+
 // What a verb says while its action works: one word for each
 const ING = { start: "Starting", stop: "Stopping", restart: "Restarting", update: "Updating", pull: "Pulling",
-  apply: "Applying", remove: "Removing", reset: "Resetting", down: "Removing",
+  apply: "Applying", sync: "Updating sandbox settings", remove: "Removing", reset: "Resetting", down: "Removing",
   reseed: "Seeding", deploy: "Deploying", login: "Logging in", create: "Creating", save: "Saving", share: "Sharing",
   delete: "Deleting", replace: "Replacing", refresh: "Refreshing", cancel: "Canceling", add: "Adding", connect: "Connecting",
   setup: "Setting up", export: "Exporting", import: "Importing", move: "Moving", copy: "Copying", check: "Checking" };
 const ing = (verb) => ING[verb] || "Working";
 // What a verb says once its action is over, with its check or its error mark: the word of the button that started it
 const WORD = { start: "Start", stop: "Stop", restart: "Restart", update: "Update", pull: "Pull", apply: "Apply",
+  sync: SANDBOX_SETTINGS_LABEL,
   remove: "Remove", reset: "Reset", down: "Remove", reseed: "Re-seed", deploy: "Deploy", login: "Log in",
   create: "Create", save: "Save", share: "Share", delete: "Delete", replace: "Replace", refresh: "Refresh", cancel: "Cancel",
   add: "Add", connect: "Connect", setup: "Set up", export: "Export", import: "Import", move: "Move", copy: "Copy", check: "Check" };
@@ -1098,7 +1117,7 @@ const WORD = { start: "Start", stop: "Stop", restart: "Restart", update: "Update
 // starts with the platform, and nothing that runs now
 export const TURNS = { "Turn on": "Start it with the platform from now on", "Turn off": "No longer start it with the platform" };
 // The verbs whose job says how far it is: the others ("Saving…", "Canceling…") never show a percentage
-const MEASURED = new Set(["start", "stop", "restart", "update", "pull", "apply", "remove", "reset", "down", "reseed",
+const MEASURED = new Set(["start", "stop", "restart", "update", "pull", "apply", "sync", "remove", "reset", "down", "reseed",
   "deploy"]);
 
 const FULL = 500;     // how long a measured action that got there says 100%, before its button gives its face back

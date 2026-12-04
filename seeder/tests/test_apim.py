@@ -2880,6 +2880,27 @@ class PrimaryOwners(Playground):
         read = [str(call.args[0]) for call in load.call_args_list]
         self.assertEqual(read.count(str(common.SEED_DIR / "apim/apis/rest.json")), 1)
 
+    def test_a_matching_live_owner_needs_no_transfer(self):
+        self.run_seed()
+        self.apim.apis["rest-id"]["primaryOwner"] = {"id": "service-owner"}
+        self.owner_file()
+        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self.transfers(), [])
+
+    def test_updates_and_deletes_after_transfer_keep_the_seed_login(self):
+        self.owner_file()
+        self.run_seed()
+        login = self.transfers()[0].auth
+        self.platform.calls.clear()
+        self.edit("apim/apis/rest.json", lambda text: json.dumps({**json.loads(text), "api": {
+            **json.loads(text)["api"], "description": "Updated after transfer"}}))
+        self.run_seed()
+        self.assertEqual(self.transfers(), [])
+        apim.remove(common.created())
+        writes = [c for c in self.platform.calls if c.method != "GET"]
+        self.assertTrue(writes)
+        self.assertTrue(all(c.auth == login for c in writes))
+
 
 class PrimaryOwnersOfAnEnvironment(Estates):
     def name_owner(self, env, owner):
