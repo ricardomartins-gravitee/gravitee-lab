@@ -66,10 +66,30 @@ def read(pid):
     return value
 
 
+# Skip escaped backslashes: a literal spell-out of a surrogate pair is not a Unicode character.
+COMPOSE_UNICODE = re.compile(r"\\\\|(\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})")
+
+
+def _compose_unicode(text):
+    """Keep JSON intact but write astral characters directly: Compose's YAML reader rejects UTF-16 surrogate escapes."""
+    return COMPOSE_UNICODE.sub(lambda match: json.loads(f'"{match[1]}"') if match[1] else match[0], text)
+
+
 def _write(file, value):
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    paths.write_atomic(file, json.dumps(value, indent=2) + "\n")
-    file.chmod(0o600)
+    text = json.dumps(value, indent=2) + "\n"
+    paths.write_atomic(file, _compose_unicode(text) if file.name == "compose.json" else text, mode=0o600)
+
+
+def _repair_compose_unicode(pid):
+    """Let Start reuse an older sandbox's saved configuration, even after its first Start was refused."""
+    file = folder(pid) / "compose.json"
+    text = file.read_text(encoding="utf-8")
+    fixed = _compose_unicode(text)
+    if fixed != text:
+        if file.is_symlink() or file.resolve() != paths.ROOT.resolve() / file.relative_to(paths.ROOT):
+            raise ValueError("The private sandbox configuration is a link")
+        paths.write_atomic(file, fixed, mode=0o600)
 
 
 def _location(value, previous=None):
@@ -497,6 +517,7 @@ def prepare(pid, refresh=False):
         if previous:
             previous = _relocate(pid, previous)
             if not refresh:
+                _repair_compose_unicode(pid)
                 return previous
         gathered = standalone._gather(runtime_settings.source(pid))
         catalog_service.preflight(gathered["found"], gathered["nodes"])

@@ -7,6 +7,7 @@ Docker test, which proves data and seed identity survive stop/resume alongside a
 import copy
 import json
 import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -15,6 +16,7 @@ from lab_ui.library import runtime_settings
 from lab_ui.catalogs import independent, runtime_images, standalone
 from lab_ui.docker import compose, images, seed_image
 from tests import Case
+from tests.fixtures import have_compose
 
 
 class Independent(Case):
@@ -64,6 +66,33 @@ class Independent(Case):
 
     def config(self, pid="local/a"):
         return json.loads((independent.folder(pid) / "compose.json").read_text())
+
+    @unittest.skipUnless(have_compose(), "Docker Compose is needed to read the sandbox configuration")
+    def test_compose_reads_unicode_in_fresh_and_previously_prepared_sandboxes(self):
+        pid, label = "local/a", "io.gravitee.name"
+        # A literal escape is not an emoji; a backslash before an emoji must stay there.
+        name = "Hôtel 🏨 " + r"\ud83c\udfe8" + "\\🛰"
+        self.inputs[pid][0]["services"]["a-app"]["labels"][label] = name
+        saved = self.prepare(pid)
+        root = independent.folder(pid)
+        file = root / "compose.json"
+        record = (root / "runtime.json").read_bytes()
+        config = self.config(pid)
+        data = Path(saved["binds"][str(self.inputs[pid][1]["folder"] / "data")]) / "value.txt"
+        data.write_text("sandbox data", encoding="utf-8")
+        for old_encoding in (False, True):
+            with self.subTest(previously_prepared=old_encoding):
+                if old_encoding:
+                    file.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+                    self.assertEqual(self.prepare(pid), saved)
+                rc, rendered, error = compose.run(independent.command(pid, "config", "--format", "json"),
+                                                  cwd=root, timeout=15)
+                self.assertEqual(rc, 0, error)
+                self.assertEqual(json.loads(rendered)["services"]["a-app"]["labels"][label], name)
+                self.assertEqual(self.config(pid), config)
+                self.assertEqual((root / "runtime.json").read_bytes(), record)
+                self.assertEqual(data.read_text(encoding="utf-8"), "sandbox data")
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
 
     def test_overlapping_writable_and_read_only_mounts_share_the_same_private_files(self):
         config = self.inputs["local/a"][0]
