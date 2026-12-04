@@ -640,12 +640,6 @@ class McpProxies:
             entries.append({"id": catalog[entity], **({"alias": spec["alias"]} if "alias" in spec else {})})
         return entries
 
-    def upstream_auth(self, spec):
-        """The key the studio sends to each API of its tools: `upstreamAuth` of its file, [{api, type, ...}], each by the
-        catalog source of its API, for either shape of studio."""
-        return [{"catalogSourceId": self.api_source(u["api"]), "upstreamAuth": {k: v for k, v in u.items() if k != "api"}}
-                for u in spec.get("upstreamAuth") or []]
-
     def api_source(self, name):
         """The catalog source an API of API Management gave its tools: a studio holds the key it calls that API with by it."""
         api = next((a for a in self.g.aim.rows("/catalog/api-tools/sources", gamma.CATALOG, q=name) if a["name"] == name), None)
@@ -669,7 +663,8 @@ class McpProxies:
         there too."""
         for spec in studios:
             if "primaryOwner" in spec:
-                self.owners[spec["name"]] = user_id(self.g.org_v1, *owner_named(spec["primaryOwner"], f"MCP studio {spec['name']}"))
+                self.owners[spec["name"]] = user_id(self.g.org_v1, *owner_named(
+                    spec["primaryOwner"], f"MCP studio {spec['name']}", legacy=True))
         if self.owners:
             require_organization_admin(self.g.org_v1, "/user", "MCP studios: a studio file")
 
@@ -718,7 +713,7 @@ class McpProxies:
         routed = self.route_http_backends(api_id)
         settings_changed = self.plain_studio_settings(api_id, name, analytics, categories, window, enabled and bool(hold),
                                                       spec.get("flows") or [])
-        self.deploy(api_id, toggled or approval_toggled or recomposed or routed or settings_changed)
+        self.deploy(api_id, toggled or approval_toggled or recomposed or settings_changed or routed)
         if toggled:
             log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
         self.subscribe(api_id, name, subscriptions)
@@ -752,7 +747,7 @@ class McpProxies:
         ordered = both and authorize_before_approving(api)   # last, on the flows as they are written
         self.save_studio_api(api_id, api, recording or categorized or approval or custom or ordered, mine, flows)
         if not (recording or categorized or approval or custom or ordered):
-            return False
+            return categories is not None and api.get("deploymentState") == "NEED_REDEPLOY"
         if recording:
             log(SECTION, "  ✓ What the gateway records written")
         if categorized:
@@ -808,6 +803,12 @@ class McpProxies:
             return None
         log(SECTION, f"  ✓ Tools brought back to the file: {len(wanted)} in {name}")
         return True
+
+    def upstream_auth(self, spec):
+        """Resolve the API names to the catalog source ids the studio specification takes."""
+        return [{"catalogSourceId": self.api_source(entry["api"]),
+                 "upstreamAuth": {key: value for key, value in entry.items() if key != "api"}}
+                for entry in spec.get("upstreamAuth") or []]
 
     def route_http_backends(self, api_id):
         """Correct loopback tool targets after the specification save derives them from the portal entrypoint."""
@@ -1013,7 +1014,7 @@ class McpProxies:
         if any(written):
             log(SECTION, "  ✓ Flows written")
             changed = True
-        return changed
+        return changed or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
 
     def switch_approval(self, api_id, state, enabled):
         if enabled is None or self.approval_of(api_id, state) == enabled:
@@ -1056,7 +1057,7 @@ def check():
     for path in files("aim", "studios"):
         spec = load(path)
         if "primaryOwner" in spec:
-            owner_named(spec["primaryOwner"], str(path))
+            owner_named(spec["primaryOwner"], str(path), legacy=True)
         check_upstream_auth(spec, str(path))
         protocol_versions(spec)
         check_category_keys(spec)
@@ -1073,9 +1074,13 @@ def check():
 def seed():
     if not has_seed(*FOLDERS):
         return   # before any setting is read or any connection made: a playground that does not seed this is untouched
+    studios = [(path, load(path)) for path in files("aim", "studios")]
+    for path, spec in studios:
+        if "primaryOwner" in spec:
+            owner_named(spec["primaryOwner"], str(path), legacy=True)
     proxies = McpProxies()
     proxies.connect()
-    studios = [load(path) for path in files("aim", "studios")]
+    studios = [spec for _, spec in studios]
     proxies.find_owners(studios)
     for path in files("aim", "mcp-proxies"):
         proxies.proxy(load(path))

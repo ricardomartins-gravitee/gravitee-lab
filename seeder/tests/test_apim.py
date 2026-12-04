@@ -83,6 +83,10 @@ class Apim:
             entity["failover"] = copy.deepcopy(api["failover"])
         return 200, entity
 
+    def export_api(self, call):
+        api = self.apis.get(self.id_in(call))
+        return (200, api["definition"]) if api else 404
+
     def import_api(self, call):
         api = call.json["api"]
         api_id = api.get("id") or self.new("api")
@@ -167,6 +171,31 @@ class Apim:
         self.subscriptions[call.path.split("/")[-2]]["status"] = "CLOSED"
         return 204
 
+    def list_groups(self, call):
+        return 200, {"data": list(self.groups.values()), "pagination": {"pageCount": 1}}
+
+    def create_group(self, call):
+        group_id = self.new("group")
+        self.groups[group_id] = {**copy.deepcopy(call.json), "id": group_id, "lifecycleState": "UNDEPLOYED"}
+        return 201, self.groups[group_id]
+
+    def read_policy_group(self, call):
+        group = self.groups.get(call.path.rsplit("/", 1)[-1])
+        return (200, copy.deepcopy(group)) if group else 404
+
+    def update_policy_group(self, call):
+        group = self.groups[call.path.rsplit("/", 1)[-1]]
+        group.update(copy.deepcopy(call.json), lifecycleState="PENDING")
+        return 200, copy.deepcopy(group)
+
+    def delete_policy_group(self, call):
+        self.groups.pop(call.path.rsplit("/", 1)[-1], None)
+        return 204
+
+    def deploy_group(self, call):
+        self.groups[call.path.split("/")[-2]]["lifecycleState"] = "DEPLOYED"
+        return 202, {}
+
     def pause_or_resume(self, before, after):
         """_pause and _resume: the platform refuses a subscription that is not in the status it changes."""
         def change(call):
@@ -225,6 +254,7 @@ class Apim:
             ("PUT", V1 + "/configuration/categories"): self.update_categories,
             ("DELETE", re.compile(V1 + "/configuration/categories/[^/]+")): self.delete_category,
             ("GET", V2 + "/apis"): self.list_apis,
+            ("GET", re.compile(V2 + "/apis/[^/]+/_export/definition")): self.export_api,
             ("POST", V2 + "/apis/_import/definition"): self.import_api,
             ("GET", re.compile(api)): self.get_api,
             ("PUT", re.compile(api + "/_import/definition")): self.update_api,
@@ -238,6 +268,14 @@ class Apim:
             ("GET", re.compile(api + "/subscriptions")): self.subscriptions_of,
             ("POST", re.compile(api + "/subscriptions")): self.subscribe,
             ("POST", re.compile(api + "/subscriptions/[^/]+/_close")): self.close_subscription,
+            ("GET", V2 + "/shared-policy-groups"): self.list_groups,
+            ("POST", V2 + "/shared-policy-groups"): self.create_group,
+            ("POST", re.compile(V2 + "/shared-policy-groups/[^/]+/_deploy")): self.deploy_group,
+            ("GET", re.compile(V2 + "/shared-policy-groups/[^/]+")): self.read_policy_group,
+            ("PUT", re.compile(V2 + "/shared-policy-groups/[^/]+")): self.update_policy_group,
+            ("DELETE", re.compile(V2 + "/shared-policy-groups/[^/]+")): self.delete_policy_group,
+            ("POST", re.compile(V2 + "/shared-policy-groups/[^/]+/_undeploy")): 202,
+
             ("POST", re.compile(api + "/subscriptions/[^/]+/_pause")): self.pause_or_resume("ACCEPTED", "PAUSED"),
             ("POST", re.compile(api + "/subscriptions/[^/]+/_resume")): self.pause_or_resume("PAUSED", "ACCEPTED"),
             ("GET", V1 + "/applications"): self.applications_named,
@@ -1680,6 +1718,7 @@ class Estate(Apim):
             ("DELETE", re.compile(group)): self.delete_group,
             ("POST", re.compile(group + "/members")): self.add_members,
             ("GET", re.compile(ENV_V2 + "/apis")): self.list_apis,
+            ("GET", re.compile(ENV_V2 + "/apis/[^/]+/_export/definition")): self.export_api,
             ("POST", re.compile(ENV_V2 + "/apis/_import/definition")): self.import_api,
             ("GET", re.compile(api)): self.get_api,
             ("PUT", re.compile(api + "/_import/definition")): self.update_api,
@@ -2728,6 +2767,16 @@ class PrimaryOwners(Playground):
         self.assertEqual(len(self.transfers()), 1)
         apim.remove(common.created())
         self.assertEqual(len(self.transfers()), 1)
+
+    def test_a_legacy_owner_is_transferred_without_sending_fork_metadata_to_apim(self):
+        self.edit("apim/apis/rest.json", lambda text: json.dumps({
+            **json.loads(text), "x-gravitee": {"primaryOwner": {"source": "memory", "sourceId": "api1"}},
+        }))
+        self.run_seed()
+        [call] = self.transfers()
+        self.assertEqual(call.json, {"userId": "service-owner", "userType": "USER"})
+        self.assertNotIn("x-gravitee", self.apim.apis["rest-id"]["definition"])
+        self.assertEqual(self.run_seed(), [])
 
     def test_an_owner_only_change_transfers_an_up_to_date_api_without_an_import(self):
         self.run_seed()

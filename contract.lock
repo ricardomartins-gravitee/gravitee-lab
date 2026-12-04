@@ -1,4 +1,4 @@
-contract 12
+contract 13
 contract_min 1
 core.service alert-engine health=yes networks=internal since=1
 core.service am-gateway port=8092 health=yes networks=edge,internal since=1
@@ -90,7 +90,7 @@ label io.gravitee.image.tags since=1
 label io.gravitee.license since=1
 label io.gravitee.name since=1
 label io.gravitee.role since=1
-label io.gravitee.snapshot.flush since=12
+label io.gravitee.snapshot.flush since=13
 label.value io.gravitee.console.<id>.legacy=false since=1
 label.value io.gravitee.console.<id>.legacy=true since=1
 label.value io.gravitee.license=required since=1
@@ -127,7 +127,7 @@ seed.folder apim/subscriptions since=1
 seed.folder authz since=1
 seed.folder authz/policies since=1
 seed.folder authz/schemas since=1
-seed.folder edge since=10
+seed.folder edge since=6
 seed.folder environments since=1
 seed.folder k8s since=1
 seed.folder openfga since=1
@@ -140,7 +140,7 @@ seed.file apim/users.yaml since=8
 seed.file authz/entities.yaml since=1
 seed.file authz/schema.yaml since=1
 seed.file controls.yaml since=1
-seed.file edge/configuration.yaml since=10
+seed.file edge/configuration.yaml since=6
 seed.file refills.yaml since=1
 seed.setting AIM_AUTOMATION_URL since=1
 seed.setting AIM_GAMMA_URL since=1

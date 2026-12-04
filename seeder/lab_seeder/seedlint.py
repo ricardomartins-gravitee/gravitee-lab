@@ -75,7 +75,7 @@ Problem = namedtuple("Problem", "check path line message")
 Report = namedtuple("Report", "problems playgrounds files")   # the playgrounds that have a seed, the seed files read
 TITLES = {"variable": "Seed variable", "read": "Seed file", "parse": "Seed file",
           "environment": "Seed environment", "playground": "Seed service", "studio": "Seed studio",
-          "fields": "Seed fields", "agent": "Seed agent"}
+          "owner": "Seed primary owner", "fields": "Seed fields", "agent": "Seed agent"}
 
 
 class Unreadable(common.SeedError):
@@ -619,7 +619,7 @@ def studio_problems(spec):
         found.append("a protocol version is text: quote it")
     if "primaryOwner" in spec:
         try:
-            apim.owner_named(spec["primaryOwner"], "MCP studio")
+            apim.owner_named(spec["primaryOwner"], "MCP studio", legacy=True)
         except common.SeedError as e:
             found.append(str(e))
     try:

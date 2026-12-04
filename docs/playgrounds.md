@@ -518,6 +518,10 @@ ids. In a studio file (`seed/aim/studios/`, either shape) it is `primaryOwner`:
 primaryOwner: {user: payments.lead, source: memory}
 ```
 
+For catalogs written for the fork, the seeder also reads the older `{source: SOURCE, sourceId: NAME}` in a studio's
+`primaryOwner` or an API export's `x-gravitee.primaryOwner`. For a new export, use `api.primaryOwner` as above.
+
+
 The user is one of the organization, not archived: one that has signed in once, or one that the files of the API's own
 environment make (`seed/apim/` for an API of `seed/apim/apis/`): a group that names it, whatever its source, or `users.yaml`
 for a user of the source `gravitee`, which the platform registers without an identity provider. A memory user has no provider

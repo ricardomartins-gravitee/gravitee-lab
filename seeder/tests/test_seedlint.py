@@ -1026,6 +1026,8 @@ class StudioShapes(Made):
 
 
 class OptionalFields(Made):
+    """Optional fields in catalog seed files are checked before the seeder writes anything."""
+
     def test_optional_fields_use_the_seeders_validation(self):
         cases = [
             ("aim/agents/desk.yaml", {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": "demo"}]},
@@ -1119,12 +1121,16 @@ class PrimaryOwners(Made):
                     folder = self.playground({**GOOD, path: text,
                                               "seed/environments/newt/environment.yaml": "id: newt\nname: Newt\n"}, name=f"owner-{case}")
                     problems = seedlint.problems(folder)
-                    if value in good:
+                    if value in good or ("/studios/" in path and value == {"source": "memory", "sourceId": "api1"}):
                         self.assertEqual(problems, [])
                     else:
                         [problem] = problems
                         self.assertIn("its primaryOwner is {user: NAME} or {user: NAME, source: SOURCE}", problem.message)
                         self.assertTrue(problem.path.endswith(path))
+
+    def test_the_legacy_owner_in_fork_metadata_is_read_without_changing_the_catalog(self):
+        doc = {"api": {"name": "Open"}, "x-gravitee": {"primaryOwner": {"source": "memory", "sourceId": "api1"}}}
+        self.assertEqual(seedlint.problems(self.playground({**GOOD, "seed/apim/apis/open.json": json.dumps(doc)})), [])
 
     def test_the_primary_owner_of_an_export_of_the_platform_is_no_problem(self):
         exported = {"id": "exported", "email": "owner@example.test", "displayName": "Owner", "type": "USER"}
