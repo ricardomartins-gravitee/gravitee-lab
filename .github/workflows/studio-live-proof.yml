@@ -1,0 +1,53 @@
+name: Verify custom MCP studio authorization
+
+on:
+  push:
+    branches: [validation/studio-custom-authorization-live]
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: e2e
+    steps:
+      - name: Check out the reviewed proof and seeder
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out the pinned public fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: gravitee-io-labs/gravitee-lab-public-catalog
+          ref: 5a8b4d06344cdee1fdad49d5141abdee68bd1684
+          path: proof-catalog
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Install Compose
+        uses: ./.github/actions/compose
+      - name: Prepare dependencies
+        run: python -m pip install -r seeder/requirements.txt
+      - name: Initialize only this disposable Lab
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          set -euo pipefail
+          test -n "$GRAVITEE_LICENSE" || { echo 'This proof requires the existing e2e environment license.'; exit 1; }
+          test ! -e .env
+          umask 077
+          make init
+          chmod 600 .env
+          printf '\nGRAVITEE_LICENSE=%s\n' "$GRAVITEE_LICENSE" >> .env
+      - name: Check allow and deny through the real gateway
+        env:
+          PROOF_CATALOG: ${{ github.workspace }}/proof-catalog
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          python .github/scripts/studio_live_proof.py
