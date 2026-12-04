@@ -993,6 +993,15 @@ class InTheEngine(unittest.TestCase):
 class StudioShapes(Made):
     """The subscriptions and upstream authentication of a studio's file, in a file of any shape."""
 
+    def test_custom_tool_authorization_requires_the_plain_studio_to_disable_the_builtin_flow(self):
+        flow = "\nflows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n"
+        text = STUDIO.replace("fga: true", "fga: false")
+        if "fga:" not in text:
+            text += "\nfga: false\n"
+        self.assertEqual(self.studio(text + flow), [])
+        [problem] = self.studio(text.replace("fga: false", "fga: true") + flow)
+        self.assertIn("fga: false", problem.message)
+
     def studio(self, text):
         return seedlint.problems(self.playground({**GOOD, "seed/aim/studios/desk.yaml": text}))
 
