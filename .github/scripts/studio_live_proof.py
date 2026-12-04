@@ -130,10 +130,16 @@ def probe(path, expect_marker=None):
         time.sleep(3)
     else:
         raise RuntimeError(f"Gateway did not initialize and list both fixture tools ({details})")
-    status, _, body, parsed = mcp(path, "tools/call", {"name": "get_exchange_rate",
-                              "arguments": {"base": "EUR", "quote": "USD", "amount": 1}}, session, protocol)
-    if status != 200 or not isinstance(parsed, dict) or parsed.get("error") or parsed.get("result", {}).get("isError") or not parsed.get("result", {}).get("content"):
-        raise RuntimeError("Allowed tool did not return a result: " + diagnostic(status, body, parsed))
+    # Deployment in Management completes before the gateway's authorization snapshot is refreshed.
+    deadline = time.monotonic() + 100
+    while True:
+        status, _, body, parsed = mcp(path, "tools/call", {"name": "get_exchange_rate",
+                                  "arguments": {"base": "EUR", "quote": "USD", "amount": 1}}, session, protocol)
+        if status == 200 and isinstance(parsed, dict) and not parsed.get("error") and not parsed.get("result", {}).get("isError") and parsed.get("result", {}).get("content"):
+            break
+        if time.monotonic() >= deadline or status not in (403, 404, 503):
+            raise RuntimeError("Allowed tool did not return a result: " + diagnostic(status, body, parsed))
+        time.sleep(4)
     status, _, body, parsed = mcp(path, "tools/call", {"name": "find_branches", "arguments": {"city": "London"}},
                                  session, protocol)
     if status != 403 or expect_marker and expect_marker not in body:
@@ -204,8 +210,13 @@ def proof():
             run([*compose,"build","proof-seed"])
             run([*compose,"run","--rm","--no-deps","proof-seed"])
             JWT = token()
-            probe(spec["contextPath"])
             built_in, = [f for f in studio(spec["name"])["flows"] if f["name"]=="FGA Authorization"]
+            pep = next(row for row in built_in["request"] if row.get("policy") == "authz-pep")
+            original_config = pep.get("configuration") or {}
+            if isinstance(original_config, str):
+                original_config = json.loads(original_config)
+            print("Baseline policy expression fields:", sorted(original_config), flush=True)
+            probe(spec["contextPath"])
             custom_flow = {k: copy.deepcopy(v) for k,v in built_in.items()
                            if k in ("name","enabled","selectors","request","response","publish","subscribe","tags")}
             custom_flow["name"] = TOOL_FLOW
@@ -234,6 +245,13 @@ def proof():
             assert active["id"]==original
             probe(custom["contextPath"],DENY_MESSAGE)
             print("Live gateway proof passed again after re-seed; the custom flow kept its ID.",flush=True)
+        except Exception:
+            logs = run([*compose, "logs", "--no-color", "--tail", "300", "apim-gateway"], capture_output=True).stdout
+            for line in logs.splitlines():
+                if any(word in line.lower() for word in ("snapshot", "cedar", "not allowed", "authz", "decision", "pep")):
+                    if not any(word in line.lower() for word in ("bearer", "license", "token", "password", "secret")):
+                        print(line[:320], flush=True)
+            raise
         finally:
             run([*compose,"ps","-a"])
             run([*compose,"down","-v"])
