@@ -1112,6 +1112,10 @@ dialog .pairs .snippet { flex: 1; }
 /* A runtime keeps its source and captured storage visible after its containers are removed. */
 .runtime-overview { margin-bottom: var(--sp-4); }
 .runtime-overview .sub { display: block; }
+.runtime-toolbar { flex-wrap: nowrap; }
+.runtime-refresh-status { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-refresh-status .loading { display: inline; }
+.runtime-refresh-status .spinner { margin-inline-end: var(--sp-2); vertical-align: middle; }
 .runtime-overview [data-runtime-row] > td { height: var(--h-row-2); }
 .runtime-overview td .page-actions { flex-wrap: nowrap; }
 .runtime-name { min-width: 0; }
@@ -1145,7 +1149,6 @@ dialog .pairs .snippet { flex: 1; }
 .runtime-dialog[open] { display: flex; flex-direction: column; }
 .runtime-dialog-body { overflow: auto; min-height: 0; }
 .runtime-dialog .runtime-overview { border: 0; margin: 0; }
-.runtime-dialog .card-head { justify-content: flex-end; }
 .runtime-summary:empty { display: none; }
 @container (max-width: 640px) {
   .runtime-overview { --sandbox-row-padding: var(--sp-2); }

@@ -15,7 +15,8 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   let measured = null, measuring = false, storageFailure = "";
   const columns = '<thead><tr><th scope="col">Sandbox</th><th scope="col">State</th><th scope="col">Storage</th><th scope="col">Actions</th></tr></thead>';
   const empty = (message) => `<tbody><tr><td colspan="4" class="empty">${message}</td></tr></tbody>`;
-  root.innerHTML = `<div class="card runtime-overview"><div class="card-head">${heading ? "<h2>Sandboxes</h2>" : ""}
+  root.innerHTML = `<div class="card runtime-overview"><div class="card-head runtime-toolbar">${heading ? "<h2>Sandboxes</h2>" : ""}
+    <div class="runtime-refresh-status" role="status"></div>
     <div class="page-actions">${playground ? '<button class="btn" data-runtime-create>Create sandbox</button>' : ""}<button class="btn" data-runtime-refresh>Refresh storage</button></div></div>
     <div class="runtime-summary" role="status"></div><div class="table-wrap"><table class="table">${columns}
     ${empty(loading("Reading sandboxes"))}</table></div></div>`;
@@ -53,7 +54,8 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       ...(failure ? [`Sandbox information could not be refreshed. ${failure}`] : []),
       ...(storageFailure ? [`Storage could not be refreshed. ${storageFailure}`] : [])];
     const progress = !model ? "" : reading ? loading("Refreshing sandboxes") : measuring ? loading("Reading storage") : "";
-    setHTML($(".runtime-summary", root), progress + (summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : ""));
+    setHTML($(".runtime-refresh-status", root), progress);
+    setHTML($(".runtime-summary", root), summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : "");
     const refresh = $("[data-runtime-refresh]", root);
     const refreshWait = store.wait(true) || (reading ? "Reading sandboxes" : measuring ? "Reading storage"
       : model?.available === false && !failure ? "Docker is not reachable" : "");

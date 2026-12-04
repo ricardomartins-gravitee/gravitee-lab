@@ -406,22 +406,49 @@ test("returning to cached rows visibly refreshes sandbox information", async () 
   close();
 });
 
-test("storage measurements show progress without holding sandbox rows or their actions", async () => {
+test("storage measurements show progress in the toolbar without holding sandbox rows or their actions", async () => {
   let release;
   holdStorage = new Promise((resolve) => { release = resolve; });
   await show();
   assert.match(text(root), /Private A/);
-  assert.match(text(root), /Reading storage/);
+  const status = root.querySelector(".runtime-refresh-status");
+  assert.equal(status.getAttribute("role"), "status");
+  assert.ok(root.querySelector(".runtime-toolbar").contains(status));
+  assert.match(text(status), /Reading storage/);
+  assert.equal(text(root.querySelector(".runtime-summary")), "");
   assert.ok(!isOff(root.querySelector("[data-runtime-act]")));
   assert.ok(!isOff(root.querySelector("[data-runtime-menu]")));
   assert.ok(isOff(root.querySelector("[data-runtime-refresh]")));
   release();
   holdStorage = null;
   await flush();
-  assert.doesNotMatch(text(root), /Reading storage/);
+  assert.equal(text(status), "");
   assert.match(text(root), /Images: 9 kB/);
   assert.ok(!isOff(root.querySelector("[data-runtime-refresh]")));
   close();
+});
+
+test("refreshing storage from a playground keeps the existing summary and rows in place", async () => {
+  await show([{ ...privateRow, playground: "local/a" }], "local/a");
+  const row = root.querySelector("[data-runtime-row]");
+  const summary = text(root.querySelector(".runtime-summary"));
+  const status = root.querySelector(".runtime-refresh-status");
+  const refresh = root.querySelector("[data-runtime-refresh]");
+  let release;
+  holdStorage = new Promise((resolve) => { release = resolve; });
+  try {
+    refresh.click();
+    await flush();
+    assert.match(text(status), /Reading storage/);
+    assert.equal(text(root.querySelector(".runtime-summary")), summary);
+    assert.equal(root.querySelector("[data-runtime-row]"), row);
+    assert.ok(isOff(refresh));
+  } finally {
+    release();
+    holdStorage = null;
+    await flush();
+    close();
+  }
 });
 
 
