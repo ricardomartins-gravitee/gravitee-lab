@@ -1,10 +1,13 @@
 """The MCP proxy of Acme Bakery and its studio, from their real seed files, against a platform that keeps what it is given:
 the three steps of the proxy, a second run that writes nothing, what is put back when someone changed it, and removal."""
 
+import copy
 import itertools
 import json
 import re
+from unittest import mock
 
+import requests
 import yaml
 
 from lab_seeder import aim_proxies
@@ -28,6 +31,7 @@ TOKEN_URL = "http://am-gateway:8092/acme-bakery/oauth/token"
 TOOLS = ["list_accounts", "get_balance", "list_transactions", "transfer_funds", "freeze_card", "get_exchange_rate",
          "simulate_loan", "find_branches"]
 HRID = "acme-bakery-mcp-proxy"
+ME = "/management/organizations/DEFAULT/user"   # the seed's login, with its roles
 
 
 def ids(call):
@@ -42,6 +46,7 @@ class World:
 
     def __init__(self):
         self.next_id = itertools.count(1)
+        self.flow_ids = itertools.count(1)
         self.servers = [{"id": "server-1", "entityId": "mcp-server.acme-bakery-mcp", "slug": "acme-bakery-mcp",
                          "definition": {"serverInfo": {"name": "Acme Bakery MCP"}}}]
         self.tools = {f"mcp-tool.acme-bakery-mcp.{t}": f"tool-{t}" for t in TOOLS}
@@ -114,9 +119,10 @@ class World:
 
     def put_api(self, call):
         api = self.apis[ids(call)[0]]
+        api.update({k: v for k, v in call.json.items() if k in ("endpointGroups", "responseTemplates", "analytics")})
         if "flows" in call.json:
-            api["flows"] = [{**flow, "id": flow.get("id") or f"flow-{next(self.flows)}"} for flow in call.json["flows"]]
-        api.update({k: v for k, v in call.json.items() if k in ("endpointGroups", "responseTemplates", "analytics", "visibility", "labels", "categories")})
+            api["flows"] = [{**flow, "id": flow.get("id") or f"flow-{next(self.flow_ids)}", "subscribe": flow.get("subscribe") or None}
+                            for flow in call.json["flows"]]
         api["deploymentState"] = "NEED_REDEPLOY"
         return 200, api
 
@@ -635,6 +641,19 @@ class Studios(WithStudio):
         self.assertEqual((api["analytics"]["tracing"]["enabled"], api["flows"][0]["request"][0]["configuration"]["holdWindowMs"]),
                          (True, 8000))
 
+    def test_a_plain_studio_writes_its_analytics_its_hold_window_and_its_custom_flows_in_one_update(self):
+        self.amp_demo_studio(humanApproval={"holdWindowMs": 8000}, analytics={"tracing": {"enabled": True}},
+                             flows=[{"name": "Guardrails", "request": [{"policy": "request-content-limit"}]}])
+        self.seed()
+        self.assertEqual(len(self.platform.sent("PUT", V2 + "/apis/studio-1")), 1)
+        api = self.world.apis["studio-1"]
+        self.assertEqual((api["analytics"]["tracing"]["enabled"], api["flows"][0]["request"][0]["configuration"]["holdWindowMs"]),
+                         (True, 8000))
+        self.assertEqual([f["name"] for f in api["flows"]], [aim_proxies.APPROVAL_FLOW, "Guardrails"])
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
     def test_a_plain_studio_that_turns_its_authorization_check_on_judges_a_call_before_it_waits_for_a_person(self):
         self.amp_demo_studio(humanApproval={"holdWindowMs": 8000})
         self.seed()
@@ -666,7 +685,7 @@ class Studios(WithStudio):
         self.assertEqual(self.the_studio()["upstreamAuth"], [{"catalogSourceId": "source-open", "upstreamAuth": {
             "type": "api-key", "apiKeyHeader": "X-Gravitee-Api-Key", "apiKey": "tool-key"}}])
 
-    def test_a_named_flow_keeps_its_id_and_the_authorization_flow_on_reseed(self):
+    def test_a_named_flow_normalizes_conditions_on_reseed(self):
         self.version("4.14.0", versions.APIM)
         self.seed()
         [studio_id] = self.world.studios
@@ -717,8 +736,8 @@ class Studios(WithStudio):
         self.platform.calls.clear()
         self.seed_files({file: STUDIO + "\nflows: []\n"})
         self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        self.assertEqual([f["id"] for f in api["flows"]], ["authz-flow", "flow-1"])
+        self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", deployment)])
+        self.assertEqual([f["id"] for f in api["flows"]], ["authz-flow"])
 
 
     def test_upstream_auth_leaves_types_and_repeated_apis_to_the_platform(self):
@@ -778,6 +797,166 @@ class Studios(WithStudio):
             self.seed()
             self.assertEqual(self.platform.changes(), [])
             aim_proxies.remove(common.created())
+
+    def test_a_named_flow_keeps_its_id_and_the_authorization_flow_on_reseed(self):
+        self.version("4.14.0", versions.APIM)
+        self.seed()
+        [studio_id] = self.world.studios
+        api = self.world.apis[studio_id]
+        authorization = {"id": "authz-flow", "name": "FGA Authorization", "request": [{"policy": "authz-pep"}], "subscribe": None}
+        api["flows"] = [authorization]
+        file = "aim/studios/acme-bakery-toolkit.yaml"
+        flow = ("\nflows:\n  - name: Guardrails\n    subscribe: []\n    request:\n"
+                "      - policy: request-content-limit\n        configuration: {limit: 32768}\n")
+        condition = "        condition: '{#request.method == \"POST\"}'\n"
+        self.seed_files({file: STUDIO + flow + condition})
+        self.platform.calls.clear()
+        self.seed()
+        update = f"{V2}/apis/{studio_id}"
+        deployment = f"{update}/deployments"
+        self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", deployment)])
+        self.assertEqual([f["id"] for f in api["flows"]], ["authz-flow", "flow-1"])
+        self.assertEqual(api["flows"][0], authorization)
+        self.assertEqual(api["flows"][1]["request"][0]["condition"], '{#request.method == "POST"}')
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
+        self.seed_files({file: STUDIO + flow.replace("32768", "65536") + condition})
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", deployment)])
+        self.assertEqual(api["flows"][1]["id"], "flow-1")
+        self.assertEqual(api["flows"][1]["request"][0]["configuration"], {"limit": 65536})
+        self.assertEqual(api["flows"][0], authorization)
+
+        self.platform.calls.clear()
+        self.seed_files({file: STUDIO + flow.replace("32768", "65536")})
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", deployment)])
+        self.assertEqual(api["flows"][1]["id"], "flow-1")
+        self.assertIsNone(api["flows"][1]["request"][0].get("condition"))
+        self.assertEqual(api["flows"][0], authorization)
+
+        self.platform.calls.clear()
+        api["flows"][1]["request"][0]["condition"] = ""
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
+        api["flows"][1]["request"][0]["configuration"]["limit"] = 1   # someone changed it in the console
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", deployment)])
+        self.assertEqual(api["flows"][1]["request"][0]["configuration"], {"limit": 65536})
+
+        self.platform.calls.clear()
+        api["deploymentState"] = "NEED_REDEPLOY"
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("POST", deployment)])
+
+    def custom_flows(self, flows, base=STUDIO):
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": base + "\nflows:\n" + flows})
+
+    def test_what_the_file_drops_from_a_flow_is_dropped_from_the_api(self):
+        def guardrails(drop=lambda flow: None):
+            flow = {"name": "Guardrails", "enabled": False, "tags": ["lab"],
+                    "request": [{"policy": "transform-headers", "description": "No debug headers",
+                                 "configuration": {"scope": "REQUEST", "removeHeaders": ["X-Debug"], "addHeaders": []}}],
+                    "response": [{"policy": "transform-headers"}]}
+            drop(flow)
+            self.custom_flows(yaml.safe_dump([flow]))
+
+        update = V2 + "/apis/studio-1"
+        for what, drop, dropped in (
+                ("a phase", lambda f: f.pop("response"), lambda f: f["response"] == []),
+                ("a key of a step's configuration", lambda f: f["request"][0]["configuration"].pop("removeHeaders"),
+                 lambda f: "removeHeaders" not in f["request"][0]["configuration"]),
+                ("a step's description", lambda f: f["request"][0].pop("description"), lambda f: "description" not in f["request"][0]),
+                ("the tags of the flow", lambda f: f.pop("tags"), lambda f: "tags" not in f),
+                ("enabled: false", lambda f: f.pop("enabled"), lambda f: f["enabled"] is True)):
+            with self.subTest(what):
+                guardrails()
+                self.seed()
+                guardrails(drop)
+                self.platform.calls.clear()
+                self.seed()
+                self.assertEqual(self.platform.changes(), [("PUT", update), ("POST", update + "/deployments")])
+                [flow] = [f for f in self.world.apis["studio-1"]["flows"] if f["name"] == "Guardrails"]
+                self.assertTrue(dropped(flow), flow)
+                self.platform.calls.clear()
+                self.seed()
+                self.assertEqual(self.platform.changes(), [])
+
+    def test_a_flow_renamed_or_removed_in_the_file_is_removed_and_the_flows_the_seed_did_not_write_stay(self):
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        self.seed()
+        api = self.world.apis["studio-1"]
+        api["flows"][:0] = [{"id": "authz-flow", "name": aim_proxies.FGA_FLOW, "request": [{"policy": aim_proxies.PEP}]},
+                            {"id": "someone", "name": "Added by someone", "request": [{"policy": "transform-headers"}]}]
+        self.custom_flows("  - {name: Limits, request: [{policy: request-content-limit}]}\n")
+        self.seed()
+        self.assertEqual([f["name"] for f in api["flows"]], [aim_proxies.FGA_FLOW, "Added by someone", "Limits"])
+        self.assertEqual(list(next(x for x in common.created() if x["kind"] == "studio")["flows"]), ["Limits"])
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO + "\nflows: []\n"})
+        self.seed()
+        self.assertEqual([f["name"] for f in api["flows"]], [aim_proxies.FGA_FLOW, "Added by someone"])
+        self.platform.calls.clear()
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO})
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
+    def test_a_flow_of_that_name_the_seed_did_not_write_stops_the_seed_before_the_api_is_written(self):
+        self.seed()
+        self.world.apis["studio-1"]["flows"] = [{"id": "someone", "name": "Guardrails", "request": []}]
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        self.platform.calls.clear()
+        with self.assertRaisesRegex(common.SeedError, "a flow 'Guardrails' the seed did not write"):
+            self.seed()
+        self.assertEqual(self.platform.sent("PUT", V2 + "/apis/studio-1"), [])
+
+    def test_flows_written_whose_answer_was_lost_are_the_seeds_at_the_next_run(self):
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        update = ("PUT", V2 + "/apis/studio-1")
+
+        def lost(call):
+            self.world.put_api(call)
+            raise requests.ReadTimeout("slow")
+
+        self.platform.add({update: lost})
+        with self.assertRaises(common.SeedError):
+            self.seed()
+        self.platform.add({update: self.world.put_api})
+        self.custom_flows("  - {name: Limits, request: [{policy: request-content-limit}]}\n")
+        self.seed()
+        self.assertEqual([f["name"] for f in self.world.apis["studio-1"]["flows"]], ["Limits"])
+        # a rename whose answer is lost: the next run finds the API as the file says, writes nothing, and the record follows
+        self.platform.add({update: lost})
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        with self.assertRaises(common.SeedError):
+            self.seed()
+        self.platform.add({update: self.world.put_api})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("POST", update[1] + "/deployments")])
+        self.assertEqual(list(next(x for x in common.created() if x["kind"] == "studio")["flows"]), ["Guardrails"])
+        # a change whose update never reached the API: the next run writes it, although the API holds the flow it drops from
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit, configuration: {limit: 1}}]}\n")
+        self.seed()
+        api, before = self.world.apis["studio-1"], copy.deepcopy(self.world.apis["studio-1"]["flows"])
+        self.platform.add({update: requests.ConnectionError("refused")})
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        with self.assertRaises(common.SeedError):
+            self.seed()
+        api["flows"] = before   # the fake hands the seed its own object: the API as the update left it, untouched
+        self.platform.add({update: self.world.put_api})
+        self.seed()
+        self.assertNotIn("configuration", self.world.apis["studio-1"]["flows"][0]["request"][0])
+
+    def test_a_studio_made_again_starts_with_no_flows_of_the_seed(self):
+        self.custom_flows("  - {name: Guardrails, request: [{policy: request-content-limit}]}\n")
+        self.seed()
+        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO.replace("Acme Bakery Toolkit", "Acme Bakery Tools")})
+        self.seed()
+        self.assertEqual(list(self.world.studios), ["studio-2"])
+        self.assertNotIn("flows", next(x for x in common.created() if x["kind"] == "studio"))
 
     def test_a_studio_whose_file_changed_is_replaced_and_its_record_follows(self):
         self.seed()
@@ -880,7 +1059,7 @@ class PlainStudioToolSetup(Seed):
                                                   ("POST", V2 + "/apis/studio-1/deployments")])
         routed, flowed = self.platform.sent("PUT", V2 + "/apis/studio-1")
         self.assertEqual(routed.json["flows"], [])
-        self.assertEqual(flowed.json["flows"], self.FLOWS)
+        self.assertEqual(flowed.json["flows"], [aim_proxies.custom_flow(flow) for flow in self.FLOWS])
         for call in (routed, flowed):
             self.assertEqual(call.json["endpointGroups"][0]["endpoints"][0]["configuration"]["target"],
                              "http://gateway:8082/customers?region=eu")
@@ -914,8 +1093,8 @@ class PlainStudioToolSetup(Seed):
         self.seed()
         self.assertEqual(list(self.world.studios), ["studio-1"])
         self.assertEqual(aim_proxies.recorded_digest("studio-1"), before)
-        self.assertEqual(self.api()["flows"], self.FLOWS)
-        self.assertEqual(self.platform.changes(), [])
+        self.assertEqual(self.api()["flows"], [])
+        self.assertEqual(self.platform.changes(), [("PUT", V2 + "/apis/studio-1"), ("POST", V2 + "/apis/studio-1/deployments")])
         self.file(upstreamAuth=[{**self.KEY, "apiKey": "changed-tool-key"}], flows=[])
         self.seed()
         self.assertEqual(list(self.world.studios), ["studio-2"])
@@ -972,156 +1151,8 @@ class Removal(WithStudio):
         aim_proxies.remove(common.created())
 
 
-class StudioOwnerCases:
-    OWNER = {"source": "memory", "sourceId": "api1"}
-    USERS = "/management/organizations/DEFAULT/users"
-
-    def owner_routes(self):
-        def transfer(call):
-            self.world.apis[ids(call)[0]]["primaryOwner"] = {"id": call.json["userId"]}
-            return 204
-        self.answer({("GET", self.USERS): lambda call: (200, {"data": [
-            {"id": "archived", **self.OWNER, "status": "ARCHIVED"},
-            {"id": "owner-" + call.params["q"], "source": "memory", "sourceId": call.params["q"]}]}),
-                     ("POST", re.compile(V2 + "/apis/[^/]+/_transfer-ownership")): transfer})
-
-    def owner_file(self, owner=OWNER, text=None):
-        self.seed_files({self.owner_path: (self.owner_text if text is None else text) + "\nprimaryOwner: " + json.dumps(owner) + "\n"})
-
-    def transfers(self):
-        return [c for c in self.platform.calls if c.path.endswith("/_transfer-ownership")]
-
-    def test_a_created_studio_transfers_once_without_sending_or_recording_the_instruction(self):
-        self.owner_file()
-        self.seed()
-        [call] = self.transfers()
-        [api_id] = self.world.studios
-        self.assertEqual((call.path, call.json), (V2 + f"/apis/{api_id}/_transfer-ownership",
-                                                {"userId": "owner-api1", "userType": "USER"}))
-        [created] = self.platform.sent("POST", AIM + "/mcp-studios")
-        self.assertNotIn("primaryOwner", created.json)
-        self.assertNotIn("primaryOwner", next(x for x in common.created() if x["kind"] == "studio"))
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.transfers(), [])
-        self.assertEqual(self.platform.changes(), [])
-        aim_proxies.remove(common.created())
-        self.assertEqual(self.transfers(), [])
-
-    def test_a_changed_owner_transfers_without_replacing_the_studio_or_changing_its_digest(self):
-        self.owner_file()
-        self.seed()
-        [api_id] = self.world.studios
-        digest = next(x["digest"] for x in common.created() if x["kind"] == "studio")
-        self.owner_file({"source": "memory", "sourceId": "api2"})
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [("POST", V2 + f"/apis/{api_id}/_transfer-ownership")])
-        self.assertEqual(next(x["digest"] for x in common.created() if x["kind"] == "studio"), digest)
-        self.seed_files({self.owner_path: self.owner_text})
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        self.assertEqual(self.world.apis[api_id]["primaryOwner"]["id"], "owner-api2")
-
-    def test_a_matching_live_owner_needs_no_transfer(self):
-        self.seed()
-        [api_id] = self.world.studios
-        self.world.apis[api_id]["primaryOwner"] = {"id": "owner-api1"}
-        self.owner_file()
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-
-    def test_a_replaced_studio_transfers_the_new_api_id(self):
-        self.owner_file()
-        self.seed()
-        [old_id] = self.world.studios
-        self.owner_file(text=self.owner_text.replace("description: ", "description: Changed ", 1))
-        self.platform.calls.clear()
-        self.seed()
-        [new_id] = self.world.studios
-        self.assertNotEqual(old_id, new_id)
-        self.assertEqual([c.path for c in self.transfers()], [V2 + f"/apis/{new_id}/_transfer-ownership"])
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.transfers(), [])
-
-    def test_an_omitted_owner_does_no_lookup_or_transfer(self):
-        self.seed()
-        self.assertEqual(self.transfers(), [])
-        self.assertEqual(self.platform.sent("GET", self.USERS), [])
-
-    def test_a_missing_or_archived_owner_does_not_create_a_studio_or_a_user(self):
-        self.owner_file()
-        for users in ([], [{"id": "archived", **self.OWNER, "status": "ARCHIVED"}]):
-            with self.subTest(users=users):
-                self.answer({("GET", self.USERS): (200, {"data": users})})
-                with self.assertRaisesRegex(common.SeedError, self.owner_name + ".*memory.*api1"):
-                    aim_proxies.McpProxies().studio(common.load(common.SEED_DIR / self.owner_path))
-                self.assertEqual(self.world.studios, {})
-                self.assertEqual(self.transfers(), [])
-                self.assertEqual(self.platform.sent("POST", self.USERS), [])
-
-    def test_a_missing_owner_stops_before_replacing_an_existing_studio(self):
-        self.owner_file()
-        self.seed()
-        [api_id] = self.world.studios
-        self.owner_file(text=self.owner_text.replace("description: ", "description: Changed ", 1))
-        self.platform.add({("GET", self.USERS): (200, {"data": []})})
-        self.platform.calls.clear()
-        with self.assertRaisesRegex(common.SeedError, self.owner_name + ".*memory.*api1"):
-            self.seed()
-        self.assertEqual(list(self.world.studios), [api_id])
-        self.assertEqual(self.platform.changes(), [])
-
-    def test_later_updates_and_deletes_keep_the_seed_login(self):
-        self.owner_file()
-        self.seed()
-        login = self.transfers()[0].auth
-        changed = self.owner_text.replace("fga: true", "fga: false").replace("  enabled: true", "  enabled: false")
-        self.owner_file(text=changed)
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.transfers(), [])
-        aim_proxies.remove(common.created())
-        writes = [c for c in self.platform.calls if c.method != "GET"]
-        self.assertTrue(writes)
-        self.assertTrue(all(c.auth == login for c in writes))
-
-    def settings_file(self, fields, text=None):
-        self.seed_files({self.owner_path: (self.owner_text if text is None else text) + "\n" +
-                         "\n".join(key + ": " + json.dumps(value) for key, value in fields.items()) + "\n"})
-
-    def test_bad_owner_keys_are_refused_before_the_first_change(self):
-        for owner in (None, {}, {"source": "memory"}, {"source": "memory", "sourceId": False},
-                      {**self.OWNER, "userId": "machine-id"}):
-            with self.subTest(owner=owner):
-                self.owner_file(owner)
-                with self.assertRaisesRegex(common.SeedError, "primaryOwner") as error:
-                    self.seed()
-                self.assertNotIn("\n", str(error.exception))
-                self.assertEqual(self.platform.changes(), [])
-        for value in (42, ["not an object"], "text"):
-            with self.subTest(root=value):
-                self.seed_files({self.owner_path: json.dumps(value)})
-                with self.assertRaisesRegex(common.SeedError, "seed file is an object"):
-                    self.seed()
-                self.assertEqual(self.platform.changes(), [])
 
 
-class PlainStudioOwners(StudioOwnerCases, WithStudio):
-    def setUp(self):
-        super().setUp()
-        self.owner_path, self.owner_text, self.owner_name = "aim/studios/acme-bakery-toolkit.yaml", STUDIO, "Acme Bakery Toolkit"
-        self.owner_routes()
-
-
-class AgentsStudioOwners(StudioOwnerCases, studio_test.Studios):
-    def setUp(self):
-        super().setUp()
-        self.owner_path, self.owner_text, self.owner_name = "aim/studios/customer-desk.yaml", studio_test.STUDIO, "Customer desk"
-        self.owner_routes()
 
 V1 = "/management/organizations/DEFAULT/environments/DEFAULT"
 SUBSCRIBED = PROXY + "\nsubscriptions:\n  - {application: Bakery agent}\n"
@@ -1221,3 +1252,151 @@ class ProxySubscriptions(Proxies):
         api_id = f"api-{HRID}"
         self.assertEqual(self.platform.changes(), [("POST", V2 + f"/apis/{api_id}/subscriptions/sub-1/_close"),
                                                    ("DELETE", f"{AUTOMATION}/{HRID}")])
+
+
+class StudioOwnerCases:
+    """The primary owner a studio file names, `{user: NAME}` as an agent's sponsor: what depends on the shape of the studio,
+    the API it makes and the one it makes again, in both shapes."""
+    OWNER = {"user": "api1"}
+    USERS = "/management/organizations/DEFAULT/users"
+
+    def owner_routes(self):
+        def transfer(call):
+            self.world.apis[ids(call)[0]]["primaryOwner"] = {"id": call.json["userId"]}
+            return 204
+        self.answer({("GET", ME): (200, {"id": "seeder", "roles": [{"scope": "ORGANIZATION", "name": "ADMIN"}]}),
+                     ("GET", self.USERS): lambda call: (200, {"data": [
+            {"id": "archived", "source": "memory", "sourceId": "api1", "status": "ARCHIVED"},
+            {"id": "owner-" + call.params["q"], "source": "memory", "sourceId": call.params["q"]}]}),
+                     ("POST", re.compile(V2 + "/apis/[^/]+/_transfer-ownership")): transfer})
+
+    def owner_file(self, owner=OWNER, text=None):
+        self.seed_files({self.owner_path: (self.owner_text if text is None else text) + "\nprimaryOwner: " + json.dumps(owner) + "\n"})
+
+    def transfers(self):
+        return [c for c in self.platform.calls if c.path.endswith("/_transfer-ownership")]
+
+    def test_a_created_studio_transfers_once_without_sending_or_recording_the_instruction(self):
+        self.owner_file()
+        self.seed()
+        [call] = self.transfers()
+        [api_id] = self.world.studios
+        self.assertEqual((call.path, call.json), (V2 + f"/apis/{api_id}/_transfer-ownership",
+                                                {"userId": "owner-api1", "userType": "USER"}))
+        [created] = self.platform.sent("POST", AIM + "/mcp-studios")
+        self.assertNotIn("primaryOwner", created.json)
+        self.assertNotIn("primaryOwner", next(x for x in common.created() if x["kind"] == "studio"))
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.transfers(), [])
+        self.assertEqual(self.platform.changes(), [])
+        aim_proxies.remove(common.created())
+        self.assertEqual(self.transfers(), [])
+
+    def test_a_replaced_studio_transfers_the_new_api_id(self):
+        self.owner_file()
+        self.seed()
+        [old_id] = self.world.studios
+        self.owner_file(text=self.owner_text.replace("description: ", "description: Changed ", 1))
+        self.platform.calls.clear()
+        self.seed()
+        [new_id] = self.world.studios
+        self.assertNotEqual(old_id, new_id)
+        self.assertEqual([c.path for c in self.transfers()], [V2 + f"/apis/{new_id}/_transfer-ownership"])
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.transfers(), [])
+
+
+class PlainStudioOwners(StudioOwnerCases, WithStudio):
+    """The shape of studio aside, what the owner of a studio does: tested on the plain shape."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner_path, self.owner_text = "aim/studios/acme-bakery-toolkit.yaml", STUDIO
+        self.owner_routes()
+
+    def test_an_already_matching_owner_needs_no_transfer(self):
+        self.seed()
+        [api_id] = self.world.studios
+        self.world.apis[api_id]["primaryOwner"] = {"id": "owner-api1"}
+        self.owner_file()
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.transfers(), [])
+        self.assertEqual(self.platform.changes(), [])
+
+    def test_a_changed_owner_transfers_without_replacing_the_studio_or_changing_its_digest(self):
+        self.owner_file({"source": "memory", "sourceId": "api1"})
+        self.seed()
+        [api_id] = self.world.studios
+        digest = next(x["digest"] for x in common.created() if x["kind"] == "studio")
+        self.owner_file({"user": "api2", "source": "memory"})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [("POST", V2 + f"/apis/{api_id}/_transfer-ownership")])
+        self.assertEqual(next(x["digest"] for x in common.created() if x["kind"] == "studio"), digest)
+        self.seed_files({self.owner_path: self.owner_text})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+        self.assertEqual(self.world.apis[api_id]["primaryOwner"]["id"], "owner-api2")
+
+    def test_an_omitted_owner_does_no_lookup_or_transfer(self):
+        self.seed()
+        self.assertEqual(self.transfers(), [])
+        self.assertEqual(self.platform.sent("GET", self.USERS), [])
+
+    def test_a_missing_owner_stops_before_the_first_change_of_the_module(self):
+        """Looked up before the MCP proxy, which comes first, is written, and before an existing studio is replaced."""
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    self.seed_files({self.owner_path: self.owner_text})
+                    self.seed()
+                    self.owner_file(text=self.owner_text.replace("description: ", "description: Changed ", 1))
+                else:
+                    self.owner_file()
+                before = dict(self.world.studios)
+                self.platform.add({("GET", self.USERS): (200, {"data": []})})
+                self.platform.calls.clear()
+                with self.assertRaisesRegex(common.SeedError, "The user 'api1' is not known to API Management: it signs in once "
+                                            "first, or a group of the seed makes it"):
+                    self.seed()
+                self.assertEqual(self.platform.changes(), [])
+                self.assertEqual(self.world.studios, before)
+
+    def test_a_login_that_is_no_administrator_of_the_organization_is_refused_before_the_first_change_of_the_module(self):
+        """A transfer leaves the login the API's default role, which reads the API only: only an administrator of the
+        organization would still update and delete the studio's API."""
+        self.platform.add({("GET", ME): (200, {"id": "seeder", "roles": [{"scope": "ENVIRONMENT", "name": "ADMIN"}]})})
+        self.owner_file()
+        with self.assertRaisesRegex(common.SeedError, r"^MCP studios: a studio file names a primary owner, and the seed's login "
+                                                      r"is no administrator of the organization"):
+            self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
+    def test_an_owner_that_names_no_user_is_refused_before_any_change(self):
+        """As a sponsor: {user: NAME} with its source where two sources have that name, and nothing else."""
+        for owner in (None, {}, "api1", {"user": ""}, {"user": 1}, {"sourceId": "api1"},
+                      {"user": "api1", "id": "machine-id"}, {"user": "api1", "source": None}):
+            with self.subTest(owner=owner):
+                self.owner_file(owner)
+                with self.assertRaisesRegex(common.SeedError, r"its primaryOwner is \{user: NAME\} or \{user: NAME, source: SOURCE\}"):
+                    aim_proxies.check()
+                self.assertEqual(self.platform.calls, [])
+
+    def test_the_seed_reads_each_studio_file_once(self):
+        """seed.py has run check() before: the seed checks no file again."""
+        self.owner_file()
+        with mock.patch.object(aim_proxies, "load", wraps=common.load) as load:
+            self.seed()
+        read = [str(call.args[0]) for call in load.call_args_list]
+        self.assertEqual(read.count(str(common.SEED_DIR / self.owner_path)), 1)
+
+
+class AgentsStudioOwners(StudioOwnerCases, studio_test.Studios):
+    def setUp(self):
+        super().setUp()
+        self.owner_path, self.owner_text = "aim/studios/customer-desk.yaml", studio_test.STUDIO
+        self.owner_routes()

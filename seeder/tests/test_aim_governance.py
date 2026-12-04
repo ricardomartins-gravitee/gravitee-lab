@@ -549,7 +549,7 @@ class Answers(Governance):
 
     def test_a_user_that_is_not_known_stops_it(self):
         self.world.users.clear()
-        self.fails("The user 'admin' is not known to API Management: it signs in once first, or seed/apim/users.yaml makes it")
+        self.fails("The user 'admin' is not known to API Management: it signs in once first, or a group of the seed makes it")
         self.assertEqual(self.platform.sent("PUT", AGENT + "/metadata"), [])
 
     def test_a_user_is_read_from_every_page_and_an_archived_one_is_none(self):
@@ -575,7 +575,7 @@ class Answers(Governance):
 
     def test_an_archived_user_is_not_selected_as_an_accountable_human(self):
         self.world.users = [{**ADMIN, "status": "ARCHIVED"}]
-        self.fails("The user 'admin' is not known to API Management: it signs in once first, or seed/apim/users.yaml makes it")
+        self.fails("The user 'admin' is not known to API Management: it signs in once first, or a group of the seed makes it")
         self.assertEqual(self.platform.sent("PUT", AGENT + "/metadata"), [])
 
     def test_ambiguity_is_detected_across_pages_and_an_explicit_source_resolves_it(self):
