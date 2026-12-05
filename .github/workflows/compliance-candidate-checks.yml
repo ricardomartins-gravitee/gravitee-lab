@@ -20,4 +20,36 @@ jobs:
       - uses: ./.github/actions/compose
       - run: make setup
       - run: make check lint
-      - run: make test
+      - run: .venv/bin/python -m unittest discover -s .github/tests -t .github/tests
+      - run: .venv/bin/python -m unittest discover -s seeder/tests -t seeder
+
+  lab-ui:
+    name: Lab UI tests (part ${{ matrix.part }} of 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 094dc3ee1b725e6ef39575e2b1d99aa7e1bd6b2c
+          persist-credentials: false
+      - name: Set up Python 3.15
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # The tests that read the playgrounds of the repository render them with Compose, which needs the release the lab needs
+      - name: Install Compose
+        uses: ./.github/actions/compose
+      - name: Run the tests
+        run: python lab-ui/tests/run.py -j 2 --shard "$((PART - 1))/4"
+        env:
+          PART: ${{ matrix.part }}
+
