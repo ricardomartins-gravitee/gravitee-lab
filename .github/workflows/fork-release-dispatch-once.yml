@@ -1,0 +1,24 @@
+name: Dispatch the reviewed fork release
+on:
+  push:
+    branches: [validation/fork-release-e096d7e]
+    paths: [.github/workflows/fork-release-dispatch-once.yml]
+permissions: {}
+jobs:
+  dispatch:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_MAIN: e096d7ebdd7bbd239e567c70b4896ac741f72bf9
+    steps:
+      - name: Request the read-only preview for the merged commit
+        run: |
+          set -euo pipefail
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          test "$actual" = "$EXPECTED_MAIN"
+          gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish=false
