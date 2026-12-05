@@ -6,9 +6,9 @@ then the record.
 A playground says the versions it was tested with as sets of version variables (`APIM_VERSION`, `AM_VERSION`) and their
 registries; a minor version of Gravitee (4.13) is a line. Only the images of Gravitee are followed (`follow`, the variables whose
 image comes from Gravitee's registry): another version in a set is carried over as it is. What it is tried on is, for each of the
-MINORS newest lines that every image it follows publishes, the newest release of that line, and the newest pre-release of a line
-that has no release yet, above every release. A line below what its `requires.images` asks is left out, and so is a set that is not
-newer than the one it has for that line.
+MINORS newest lines that every image a followed variable starts publishes (`images.tags`), the newest release of that line, and
+the newest pre-release of a line that has no release yet, above every release. A line below what its `requires.images` asks is
+left out, and so is a set that is not newer than the one it has for that line.
 
 What passes replaces the set of its line, or adds one. A line that falls out of the MINORS newest goes, and so does a pre-release
 once a release of its line is there. A set of a build that is no version (amp-demo-latest), and a registry that is not Docker
@@ -139,14 +139,15 @@ def candidates(unit, tags, follow=None):
     pres = [lines[key][1] for key in keys]
     if all(pres) and len({pre[0][:2] for pre in pres}) == 1:
         chosen.append(dict(zip(keys, pres)))
+    numeric = _numeric(unit, set(keys))
     have = {}
-    for found in _numeric(unit, set(keys)):
+    for found in numeric:
         versions = _versions(found, set(keys))
         if all(key in versions for key in keys):
             line = _line_of(versions, keys)
             if line not in have or _newer(versions, have[line], keys):
                 have[line] = versions
-    latest = _numeric(unit, set(keys))[-1] if _numeric(unit, set(keys)) else {}
+    latest = numeric[-1] if numeric else {}
     carried = {key: str(value) for key, value in latest.items()
                if key not in keys and key[:-len("_REGISTRY")] + "_VERSION" not in keys}
     extra = registries(unit, keys)
@@ -179,9 +180,9 @@ def plan(built, ns=None, tags=None, warn=None, night=0, failed=None):
     """The jobs of a night: [{item, versions (a JSON object as text), name}] for each shared playground of the catalog `ns`
     (every catalog when None) and each set it is to be tried on, MAX_JOBS at most: the playgrounds are taken in turn from the
     one `night` (a day's number) points at, so that one whose sets keep failing never takes the place of the others for good.
-    `tags(built, variable, registry)` lists the tags of an image. A playground whose tags cannot be read is said to
-    `warn(sentence)` and left for the next night. `failed(uid, said)` is true of a set that failed on the files the playground
-    has now: it is not tried again until they change."""
+    `tags(built, variable, registry)` lists the tags of a version variable, those each image it starts has (`images.tags`). A
+    playground whose tags cannot be read is said to `warn(sentence)` and left for the next night. `failed(uid, said)` is true of
+    a set that failed on the files the playground has now: it is not tried again until they change."""
     tags = tags or (lambda project, key, registry: [tag["name"] for tag in images.tags(project, key, registry)])
     follow = followed(built)
     jobs = []
@@ -299,6 +300,8 @@ def write(text, sets):
     body = text[start.end():end]
     if not re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)*  [A-Za-z_]", body):
         raise ValueError("the keys of its x-gravitee are not indented by two spaces")
+    if not body.endswith("\n"):
+        body += "\n"
     found = TESTED.search(body)
     if found:
         block = found.group(0)
@@ -310,8 +313,6 @@ def write(text, sets):
     else:
         if re.search(r"^  tested:", body, re.M):
             raise ValueError("its tested is not a list of sets indented under its key")
-        if not body.endswith("\n"):
-            body += "\n"
         keys = list(KEY.finditer(body))
         after = next((key for key in keys if key.group(0) == "  requires:"), None)
         place = next((key.start() for key in keys if after and key.start() > after.start()), None)

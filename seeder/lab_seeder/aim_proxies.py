@@ -3,7 +3,7 @@
     seed/aim/mcp-proxies/*.yaml   an MCP server of the catalog behind the gateway, with its sign-in, plan and flows
     seed/aim/studios/*.yaml       an MCP studio: tools of the catalog, from MCP servers and REST APIs, under one endpoint
 
-An MCP proxy is set up in three steps, each writing only what differs from its file:
+An MCP proxy is set up in four steps, each writing only what differs from its file:
 
     1. The Automation API creates it, by its hrid, with its sign-in, plan and flows. The steps the controls of
        seed/controls.yaml name (controls.py) are in it enabled or disabled as the mode says, and put back so on every run.
@@ -18,7 +18,8 @@ An MCP proxy is set up in three steps, each writing only what differs from its f
 A studio is only seeded when a file of seed/aim/studios says so: it needs the tools of the catalog (MCP servers and APIs
 imported before it) and a gateway whose MCP libraries can serve a studio. Its file has one of two shapes, told apart by
 its keys. A file with `plan` and `fga` is created with its plan and has its authorization check and its `humanApproval`
-switched, the authorization flow first when both are on. Either shape sends
+switched, the authorization flow first when both are on; with `fga: true` its `authorization` is written over the flow of
+the check as in a file with `access` (step 3 below). Either shape sends
 each API of its tools the key its `upstreamAuth` lists, and gives its protocol versions as the platform takes them
 (versions.RELEASES, mcp-protocol-versions): the list `supportedProtocolVersions`, from either key, or the one value of
 `protocolVersion`. Either shape writes the file's `analytics` (what the gateway records: logs, their payloads, traces) on
@@ -33,8 +34,9 @@ writing only what differs:
     2. The plan of the agents (JWT) is published, then the registration plan is closed: it lets in any token and
        attributes the call to no one, while the plan of the agents keeps the subscription required.
     3. The authorization check is switched on, then its flow is given the arguments of the call, the attributes of the
-       person and, with `agentIdentityResolution`, the agent the token names (authz-pep 3.0.2 leaves it out by default);
-       human approval is switched on and given its hold window.
+       person and, with `agentIdentityResolution`, the agent the token names (authz-pep 3.0.2 leaves it out by default),
+       and the status and text of a refusal (`denyStatus`, `denyMessage`); human approval is switched on and given its
+       hold window.
     4. One deployment follows when anything changed, and the gateway must serve the studio and refuse a caller without a token.
 
 Re-seed starts the lessons over, and a lesson may add tools to a studio with Edit tools in Gamma: on every run, the tools of a
@@ -60,10 +62,10 @@ from urllib.parse import urlsplit
 from . import controls
 from . import gamma
 from . import versions
-from .apim import (ENDED, UNSUPPORTED, accept, digest_of, find_application, held_subscription, merge, owner_named,
-                   require_organization_admin, subscribe, transfer_ownership, user_id)
-from .common import (KEYS, OK, Api, SeedError, adopted, contains, created, excerpt, files, forget, has_seed, load, log, making, owned,
-                     record, recorded, setting, slugify, wait_until, waits_for_gateway)
+from .apim import (ENDED, UNSUPPORTED, digest_of, find_application, held_or_subscribed, merge, owner_named, paused_as_mode_says,
+                   require_organization_admin, transfer_ownership, user_id)
+from .common import (KEYS, OK, Api, SeedError, adopted, contains, created, excerpt, files, forget, gateway_timeout, has_seed, load, log,
+                     making, owned, record, recorded, slugify, wait_until, waits_for_gateway)
 
 SECTION = "aim-proxies"
 # The folders of the seed it owns
@@ -88,6 +90,9 @@ V4_PLAN_READ_ONLY = ("id", "apiId", "createdAt", "updatedAt", "publishedAt", "cl
 FGA_FLOW, APPROVAL_FLOW = "FGA Authorization", "Human approval"
 PEP, ASSIGN, APPROVAL = "authz-pep", "policy-assign-attributes", "human-approval"
 FLOW_PHASES = ("request", "response", "publish", "subscribe")
+# The keys of a file's `authorization` written as they are on the configuration of the check: authz-pep's own, in the
+# schema of 3.0.2 to 3.2.0, which API Management 4.13.0 to 4.14.3 embed
+CHECK_KEYS = ("agentIdentityResolution", "denyStatus", "denyMessage")
 KINDS = {"mcp-proxy": "MCP proxy", "studio": "MCP studio"}
 KINDS_PLURAL = {"MCP proxy": "MCP proxies", "MCP studio": "MCP studios"}   # of the label of a subscription's record
 # The keys of a studio's file that give its protocol versions, one of the two: which one depends on the build, and a release
@@ -192,9 +197,9 @@ def flow_of(api, name, studio):
 
 def authorization_flow(api, authorization, studio):
     """The 'FGA Authorization' flow made to read the call: an assign-attributes step before the check puts the call's
-    arguments where the check can read them, and the check is given the attributes of the person and the context it
-    judges. Written over the flow as the switch made it, step by step, so that what the file does not say is kept.
-    Whether anything changed."""
+    arguments where the check can read them, and the check is given the attributes of the person, the context it judges
+    and the keys of CHECK_KEYS the file gives. Written over the flow as the switch made it, step by step, so that what the
+    file does not say is kept. Whether anything changed."""
     steps = flow_of(api, FGA_FLOW, studio).setdefault("request", [])
     check = next((s for s in steps if s.get("policy") == PEP), None)
     if check is None:
@@ -224,10 +229,10 @@ def authorization_flow(api, authorization, studio):
         if entries is not None and configuration.get(key) != entries:
             configuration[key] = entries
             changed = True
-    resolution = authorization.get("agentIdentityResolution")
-    if resolution is not None and configuration.get("agentIdentityResolution") != resolution:
-        configuration["agentIdentityResolution"] = resolution
-        changed = True
+    for key in CHECK_KEYS:
+        if authorization.get(key) is not None and configuration.get(key) != authorization[key]:
+            configuration[key] = authorization[key]
+            changed = True
     return changed
 
 
@@ -276,13 +281,24 @@ def jwt_security(agents):
 
 
 def read_authorization(spec, studio):
-    """The `authorization` of a studio's file, checked before anything is made."""
+    """The `authorization` of a studio's file, checked before anything is made. A file with `plan` switches its check with
+    `fga`, so its `authorization` only says how the check that `fga: true` turns on judges, without `enabled`."""
     authorization = spec.get("authorization")
-    if authorization is not None and not isinstance(authorization, dict):
+    if authorization is None:
+        return
+    if not isinstance(authorization, dict):
         raise SeedError(f"MCP studio {studio}: authorization is a mapping")
-    resolution = (authorization or {}).get("agentIdentityResolution")
+    resolution, status, message = (authorization.get(key) for key in ("agentIdentityResolution", "denyStatus", "denyMessage"))
     if resolution is not None and not isinstance(resolution, bool):
         raise SeedError(f"MCP studio {studio}: authorization.agentIdentityResolution is true or false")
+    if status is not None and (isinstance(status, bool) or not isinstance(status, int) or not 400 <= status <= 499):
+        raise SeedError(f"MCP studio {studio}: authorization.denyStatus is an HTTP status from 400 to 499")   # authz-pep's schema
+    if message is not None and not isinstance(message, str):
+        raise SeedError(f"MCP studio {studio}: authorization.denyMessage is read as {type(message).__name__}, not as text: "
+                        "quote it")
+    if "access" not in spec and (spec.get("fga") is not True or "enabled" in authorization):
+        raise SeedError(f"MCP studio {studio}: a file with plan switches its check with fga: its authorization needs fga: true, "
+                        "and no enabled")
 
 
 def of_studio(api_id):
@@ -388,10 +404,14 @@ def response_templates(spec, what):
     return templates
 
 
-def with_templates(live, templates):
-    """The platform's templates with the file's: a key's media types merge, and one the file names replaces its own."""
-    live = live or {}
-    return {**live, **{key: {**(live.get(key) or {}), **media} for key, media in templates.items()}}
+def with_templates(api, templates):
+    """The platform's templates with the file's, written on the API as it was read: a key's media types merge, and one the
+    file names replaces its own. Whether anything changed."""
+    live = api.get("responseTemplates") or {}
+    if contains(live, templates):
+        return False
+    api["responseTemplates"] = {**live, **{key: {**(live.get(key) or {}), **media} for key, media in templates.items()}}
+    return True
 
 
 def read_analytics(spec, what):
@@ -418,7 +438,10 @@ def check_category_keys(spec):
 
 
 def studio_check_flow(flow):
-    """The authorization and approval switches own their flows, even if one was renamed in the console."""
+    """The authorization and approval switches own their flows, even if one was renamed in the console. Agent Management
+    takes any flow whose request has an authz-pep step for the studio's check (5.0.10, 5.2.1 and 6.0.1, of API Management
+    4.13.0, 4.13.13 and 4.14.3): it shows the check on, and switching the check deletes every such flow, so a custom one
+    would go each time a run or a person switches it."""
     return flow.get("name") in (FGA_FLOW, APPROVAL_FLOW) or any(
         isinstance(step, dict) and step.get("policy") in (PEP, APPROVAL)
         for phase in FLOW_PHASES if isinstance(flow.get(phase), list) for step in flow[phase]
@@ -505,8 +528,8 @@ class McpProxies:
     def proxy(self, spec):
         automation = fill(spec["automation"], self.server_slug(spec["server"]))
         hrid, name = automation["hrid"], automation["name"]
-        response_templates(spec, f"MCP proxy {name}")   # read before anything is made, written on its API
-        read_analytics(spec, f"MCP proxy {name}")
+        templates = response_templates(spec, f"MCP proxy {name}")   # read before anything is made, written on its API
+        analytics = read_analytics(spec, f"MCP proxy {name}")
         subscriptions = read_subscriptions(spec, name, "MCP proxy")
         found_controls = controls.of("mcp-proxy", name)
         controls.align(automation.get("flows"), found_controls)   # written in both modes: a step someone switched is put back
@@ -523,10 +546,11 @@ class McpProxies:
             found = self.g.automation.put("/aim/mcp-proxies", json=automation).json()
             log(SECTION, f"✓ MCP proxy updated: {name}")
         api_id = found["id"]
-        written = [self.plans(api_id, spec.get("securityConfiguration") or {}), self.api(api_id, spec), self.versions(api_id, spec)]
+        written = [self.plans(api_id, spec.get("securityConfiguration") or {}),
+                   self.api(api_id, spec["readTimeout"], templates, analytics), self.versions(api_id, spec)]
         self.deploy(api_id, any(written))
         if found_controls:
-            log(SECTION, f"Controls of {name} are {'on' if controls.protected() else 'off'}: {controls.named(found_controls)}")
+            log(SECTION, f"Controls of {name} are {controls.mode()}: {controls.named(found_controls)}")
         self.subscribe(api_id, name, subscriptions, "MCP proxy")   # before the wait: a plan may let in subscribed callers only
         self.wait_live(spec)
 
@@ -544,21 +568,17 @@ class McpProxies:
                 changed = True
         return changed
 
-    def api(self, api_id, spec):
+    def api(self, api_id, timeout, templates, analytics):
         """The response template of a refusal, the read timeout of the endpoint and what the gateway records (tracing),
         written over the API as it was read."""
         api = self.g.v2.get(f"/apis/{api_id}").json()
-        timeout, analytics = spec["readTimeout"], read_analytics(spec, f"MCP proxy {spec['automation']['name']}")
-        templates = response_templates(spec, f"MCP proxy {spec['automation']['name']}")
 
         def waits(group):
             return ((group.get("sharedConfiguration") or {}).get("http") or {}).get("readTimeout") == timeout
 
-        if (contains(api.get("responseTemplates") or {}, templates) and all(waits(g) for g in api["endpointGroups"])
-                and contains(api.get("analytics") or {}, analytics)):
+        timed = all(waits(g) for g in api["endpointGroups"])
+        if not any([with_templates(api, templates), with_analytics(api, analytics), not timed]):   # a list: each one writes
             return False
-        api["responseTemplates"] = with_templates(api.get("responseTemplates"), templates)
-        api["analytics"] = merge(api.get("analytics") or {}, analytics)
         for group in api["endpointGroups"]:
             group["sharedConfiguration"] = group.get("sharedConfiguration") or {}
             group["sharedConfiguration"].setdefault("http", {})["readTimeout"] = timeout
@@ -582,7 +602,7 @@ class McpProxies:
         """What these steps wrote reaches the gateway with a deployment, which is asked for once, and only when something
         was written or the API says it waits for one."""
         if changed or self.g.v2.get(f"/apis/{api_id}").json()["deploymentState"] != "DEPLOYED":
-            self.g.v2.post(f"/apis/{api_id}/deployments", json=DEPLOYMENT)
+            self.g.v2.post(f"/apis/{api_id}/deployments", json=DEPLOYMENT, idempotent=True)
             controls.touched()
             log(SECTION, "  ✓ Deployed")
 
@@ -618,7 +638,7 @@ class McpProxies:
                     raise SeedError(excerpt(f"{user['username']}: {e}")) from None
 
         what = f"{spec['automation']['name']} on the gateway ({path})"
-        wait_until(SECTION, what, check, int(setting("GATEWAY_READY_TIMEOUT", "300")))
+        wait_until(SECTION, what, check, gateway_timeout())
 
     # --- An MCP studio ------------------------------------------------------------------------
 
@@ -676,18 +696,15 @@ class McpProxies:
 
     def plain_studio(self, spec):
         """Created from the catalog's tools, and replaced when its file changed: its plan cannot be edited in place. Tools
-        someone changed are brought back to the file. Its checks are switched as its file says, then deployed, then its
-        applications are subscribed."""
+        someone changed are brought back to the file. Its checks are switched as its file says, and its `authorization`
+        written on the flow of its authorization check, then deployed, then its applications are subscribed."""
         name, path = spec["name"], spec["contextPath"]
         if "responseTemplates" in spec:
             raise SeedError(f"MCP studio {name}: responseTemplates is written for a studio built in steps (access), with the "
                             "flows it writes: give this one its access")
-        if "authorization" in spec:   # read by a studio built in steps, which writes its check's flow; this one only switches it
-            raise SeedError(f"MCP studio {name}: authorization is read for a studio built in steps (access); this one switches "
-                            "its check with fga")
+        read_authorization(spec, name)
         subscriptions = read_subscriptions(spec, name)
-        analytics = read_analytics(spec, f"MCP studio {name}")
-        categories = spec.get("categories")
+        read_analytics(spec, f"MCP studio {name}")   # read before anything is made, written by checks()
         body = {"name": name, "description": spec.get("description"), "contextPath": path, **protocol_versions(spec),
                 "plans": [spec["plan"]],
                 "specification": {"tools": self.tools(spec["tools"]), "promptIds": [], "resourceIds": []}}
@@ -701,21 +718,8 @@ class McpProxies:
                 record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
         api_id = found["id"]
-        enabled = bool(spec.get("fga"))
-        state = self.g.aim.get(f"/mcp-proxies/{api_id}").json()
-        toggled = state.get("fgaEnabled", False) != enabled
-        if toggled:
-            self.g.aim.put(f"/mcp-studios/{api_id}/fga", json={"enabled": enabled})
-        approval = spec.get("humanApproval")
-        hold = approval_enabled(approval)
-        approval_toggled = self.switch_approval(api_id, state, hold)
-        window = approval.get("holdWindowMs") if hold else None
-        routed = self.route_http_backends(api_id)
-        settings_changed = self.plain_studio_settings(api_id, name, analytics, categories, window, enabled and bool(hold),
-                                                      spec.get("flows") or [])
-        self.deploy(api_id, toggled or approval_toggled or recomposed or settings_changed or routed)
-        if toggled:
-            log(SECTION, f"  ✓ Authorization check {'on' if enabled else 'off'}")
+        changed = self.checks(api_id, name, spec, bool(spec.get("fga")), route=True)
+        self.deploy(api_id, changed or recomposed)
         self.subscribe(api_id, name, subscriptions)
         return api_id
 
@@ -729,31 +733,6 @@ class McpProxies:
         if unknown:
             raise SeedError(f"MCP studio {api['name']}: unknown APIM category keys: {', '.join(sorted(unknown))}")
         api["categories"] = list(dict.fromkeys(categories))
-        return True
-
-    def plain_studio_settings(self, api_id, studio, analytics, categories, window, both, flows):
-        """Read after the switches, which can rewrite the API, and save analytics, categories, the approval window, the custom
-        flows and, when `both` checks are on, the authorization flow before the approval flow, in one update; a custom flow the
-        seed wrote that the file renames or drops is removed in it, and the record of the custom flows follows, even when
-        nothing is written (`save_studio_api`)."""
-        mine = written_flows(api_id)
-        if not analytics and categories is None and window is None and not both and not flows and not mine:
-            return False
-        api = self.g.v2.get(f"/apis/{api_id}").json()
-        recording = with_analytics(api, analytics)
-        categorized = self.with_categories(api, categories)
-        approval = window is not None and approval_flow(api, window, studio)
-        custom = with_studio_flows(api, flows, mine)
-        ordered = both and authorize_before_approving(api)   # last, on the flows as they are written
-        self.save_studio_api(api_id, api, recording or categorized or approval or custom or ordered, mine, flows)
-        if not (recording or categorized or approval or custom or ordered):
-            return categories is not None and api.get("deploymentState") == "NEED_REDEPLOY"
-        if recording:
-            log(SECTION, "  ✓ What the gateway records written")
-        if categorized:
-            log(SECTION, "  ✓ Categories written")
-        if approval or custom or ordered:
-            log(SECTION, "  ✓ Flows written")
         return True
 
     def save_studio_api(self, api_id, api, write, mine, flows):
@@ -846,43 +825,9 @@ class McpProxies:
                 raise SeedError(f"{kind} {name}: no application is named '{sub['application']}': seed/apim/applications makes it")
             label = f"{sub['application']} → {name} ({plan['name']})"
             found = controls.of("subscription", label)
-            held = held_subscription(self.g.v2, "", api_id, application["id"], plan["id"])
-            if held:
-                if not recorded(SECTION, "subscription", held["id"]):   # one an earlier seed made and lost the answer of, if any
-                    adopted(SECTION, "subscription", label, held["id"], api=api_id)
-                if held.get("status") == "PENDING" and recorded(SECTION, "subscription", held["id"]):
-                    accept(self.g.v2, "", api_id, held["id"], sub.get("apiKey"))
-                    held["status"] = "ACCEPTED"
-                    log(SECTION, f"  ✓ Subscription accepted: {label}")
-                else:
-                    log(SECTION, f"  Subscription exists: {label}")
-                self.paused_as_mode_says(api_id, held, found, label)
-                continue
-            with making(SECTION, "subscription", plural, label, missing=True, api=api_id):
-                made = subscribe(self.g.v2, "", api_id, application["id"], plan["id"], sub.get("apiKey"))
-                record(SECTION, "subscription", plural, label, made["id"], api=api_id)
-            if made.get("status") == "PENDING":
-                accept(self.g.v2, "", api_id, made["id"], sub.get("apiKey"))
-            log(SECTION, f"  ✓ Subscribed: {label}")
-            self.paused_as_mode_says(api_id, {**made, "status": "ACCEPTED"}, found, label)
-
-    def paused_as_mode_says(self, api_id, sub, found, label):
-        """A subscription the controls name, paused while they are on and resumed while they are off, with the routes the
-        Console calls: a paused subscription lets no call of its application through and keeps its keys. Only one the
-        seed made is changed."""
-        route = controls.align_subscription(sub.get("status"), found)
-        state = "on" if controls.protected() else "off"
-        if found and not route:
-            log(SECTION, f"  Controls of {label} are {state}: {controls.named(found)}")
-        if not route:
-            return
-        if not recorded(SECTION, "subscription", sub["id"]):
-            log(SECTION, f"! Subscription {label} is not one the seed made: control {controls.named(found)} leaves it as it is")
-            return
-        self.g.v2.post(f"/apis/{api_id}/subscriptions/{sub['id']}/{route}", what=f"Subscription {label}")
-        controls.touched()
-        log(SECTION, f"  ✓ Controls of {label} put back, {state}: {controls.named(found)} "
-                     f"(subscription {'paused' if route == '_pause' else 'resumed'})")
+            subscription = held_or_subscribed(self.g.v2, "", SECTION, api_id, application["id"], plan["id"], sub.get("apiKey"),
+                                              label, plural)
+            paused_as_mode_says(SECTION, self.g.v2, "", api_id, subscription, found, label)
 
     @staticmethod
     def plan_of(plans, name, sub, kind="MCP studio"):
@@ -939,7 +884,9 @@ class McpProxies:
         api_id = found["id"]
         changed = self.route_http_backends(api_id) or changed
         changed = self.access(api_id, access) or changed
-        changed = self.checks(api_id, name, spec) or changed   # after the tools: writing them may rebuild the check's flow
+        authorization = spec.get("authorization")
+        check = None if authorization is None else bool(authorization.get("enabled", True))
+        changed = self.checks(api_id, name, spec, check) or changed   # after the tools: writing them may rebuild the check's flow
         self.deploy(api_id, changed)
         self.subscribe(api_id, name, subscriptions)
         self.wait_served(spec)
@@ -975,46 +922,53 @@ class McpProxies:
             changed = True
         return changed
 
-    def checks(self, api_id, studio, spec):
+    def checks(self, api_id, studio, spec, check, *, route=False):
         """The switches of the studio, then the flows they wrote, the file's `responseTemplates` (what a client reads when
-        the check refuses, GAPL_AUTHZ), its `analytics`, its `categories` and its custom `flows`, each written whole. A switch is
-        turned only when it is not as the file says: turning the authorization check on again erases what was written on its
-        flow. The flows, the templates, the analytics and the categories are written in one update of the API, as it was read,
-        so that nothing else of it is lost; a custom flow the seed wrote that the file renames or drops is removed in it, and
-        the record of the custom flows follows, even when nothing is written (`save_studio_api`)."""
+        the check refuses, GAPL_AUTHZ), its `analytics`, its `categories` and its custom `flows`, each written whole. `check`
+        is how the authorization check must be, None to leave it as it is. A switch is turned only when it is not as the file
+        says: turning the authorization check on again erases what was written on its flow. The switches can rewrite the
+        API, so it is read after them, and the flows, the templates, the analytics and the categories are written in one update
+        of it, as it was read, so that nothing else of it is lost; a custom flow the seed wrote that the file renames or drops
+        is removed in it, and the record of the custom flows follows, even when nothing is written (`save_studio_api`)."""
         authorization, approval, changed = spec.get("authorization"), spec.get("humanApproval"), False
         state = self.g.aim.get(f"/mcp-proxies/{api_id}").json()
-        check = authorization is not None and bool(authorization.get("enabled", True))
         hold = approval_enabled(approval)
-        if authorization is not None and state.get("fgaEnabled", False) != check:
+        window = approval.get("holdWindowMs") if hold else None
+        if check is not None and state.get("fgaEnabled", False) != check:
             self.g.aim.put(f"/mcp-studios/{api_id}/fga", json={"enabled": check})
             log(SECTION, f"  ✓ Authorization check {'on' if check else 'off'}")
             changed = True
         if self.switch_approval(api_id, state, hold):
             changed = True
+        if route and self.route_http_backends(api_id):
+            changed = True
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
         categories = spec.get("categories")
         flows, mine = spec.get("flows") or [], written_flows(api_id)
-        if not (check or hold or templates or analytics or categories is not None or flows or mine):
+        authorize = check and authorization is not None
+        if not (authorize or window is not None or (check and hold) or templates or analytics or categories is not None
+                or flows or mine):
             return changed
         api = self.g.v2.get(f"/apis/{api_id}").json()
-        written = [with_analytics(api, analytics), self.with_categories(api, categories)]
-        if not contains(api.get("responseTemplates") or {}, templates):
-            api["responseTemplates"] = with_templates(api.get("responseTemplates"), templates)
-            written.append(True)
-        if check:
-            written.append(authorization_flow(api, authorization, studio))
-        if hold and "holdWindowMs" in approval:
-            written.append(approval_flow(api, approval["holdWindowMs"], studio))
-        written.append(with_studio_flows(api, flows, mine))
+        recording, categorized = with_analytics(api, analytics), self.with_categories(api, categories)
+        flowed = [with_templates(api, templates)]
+        if authorize:
+            flowed.append(authorization_flow(api, authorization, studio))
+        if window is not None:
+            flowed.append(approval_flow(api, window, studio))
+        flowed.append(with_studio_flows(api, flows, mine))
         if check and hold:
-            written.append(authorize_before_approving(api))   # last, on the flows as they are written
-        self.save_studio_api(api_id, api, any(written), mine, flows)
-        if any(written):
+            flowed.append(authorize_before_approving(api))   # last, on the flows as they are written
+        written = recording or categorized or any(flowed)
+        self.save_studio_api(api_id, api, written, mine, flows)
+        if recording:
+            log(SECTION, "  ✓ What the gateway records written")
+        if categorized:
+            log(SECTION, "  ✓ Categories written")
+        if any(flowed):
             log(SECTION, "  ✓ Flows written")
-            changed = True
-        return changed or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
+        return changed or written or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
 
     def switch_approval(self, api_id, state, enabled):
         if enabled is None or self.approval_of(api_id, state) == enabled:
@@ -1046,7 +1000,7 @@ class McpProxies:
             if answer.status_code != 401:
                 raise SeedError(f"HTTP {answer.status_code} without a token, 401 expected")
 
-        wait_until(SECTION, f"{spec['name']} on the gateway ({path})", check, int(setting("GATEWAY_READY_TIMEOUT", "300")))
+        wait_until(SECTION, f"{spec['name']} on the gateway ({path})", check, gateway_timeout())
 
 
 def check():

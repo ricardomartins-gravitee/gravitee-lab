@@ -208,6 +208,12 @@ class Images(Case):
                                                   registry="acme.azurecr.io/team")
         self.assertFalse(self.state()["azure_in_use"])
         self.assertTrue(self.state(["tools"])["azure_in_use"])
+        # and its host is the registry the page logs in to
+        compose.CACHE.drop("local:registry")
+        self.addCleanup(compose.CACHE.drop, "local:registry")
+        self.patch(images, "_can_pull", return_value=False)
+        self.patch(compose, "run", return_value=(1, "", ""))
+        self.assertEqual(images.registry_status(self.project)["host"], "acme.azurecr.io")
 
     def test_an_image_written_with_docker_hubs_own_prefixes_is_pulled_as_docker_lists_it(self):
         self.patch(compose, "image_ids", return_value={"mongo:8.0.29": "a"})
@@ -273,22 +279,57 @@ class Images(Case):
     def test_tags_are_listed_where_the_image_is(self):
         compose.CACHE.drop("tags:")
         self.addCleanup(compose.CACHE.drop, "tags:")
+        listed = []
         for name in ("_hub_tags", "_oci_tags", "_azure_tags"):
-            self.patch(images, name, side_effect=lambda *where, name=name: [name, *where])
-        asked = {(cid, registry): images.tags(self.project, cid, registry) for cid, registry in (
+            self.patch(images, name, side_effect=lambda *where, name=name: listed.append([name, *where]) or [{"name": "1.0.0"}])
+
+        def asked(cid, registry):
+            listed.clear()
+            images.tags(self.project, cid, registry)
+            return sorted(listed)   # the lists are read at the same time
+        # A Gravitee component is listed for each image its version starts: gamma-ui shares APIM_VERSION, and the gateway's
+        # default is ${APIM_VERSION}-debian. Another component is listed in one place
+        self.assertEqual({(cid, registry): asked(cid, registry) for cid, registry in (
             ("APIM_VERSION", None), ("APIM_VERSION", "graviteeio"), ("APIM_VERSION", "registry.example.com/team"),
-            ("ELASTICSEARCH_VERSION", None), ("MALT_LENS_VERSION", "ignored"))}
-        self.assertEqual(asked, {
-            ("APIM_VERSION", None): ["_azure_tags", "graviteeio.azurecr.io", "apim-management-api"],
-            ("APIM_VERSION", "graviteeio"): ["_hub_tags", "graviteeio/apim-management-api"],
-            ("APIM_VERSION", "registry.example.com/team"): ["_oci_tags", "registry.example.com",
-                                                            "team/apim-management-api"],
-            ("ELASTICSEARCH_VERSION", None): ["_hub_tags", "library/elasticsearch"],
-            ("MALT_LENS_VERSION", "ignored"): ["_oci_tags", "ghcr.io", "malt/inspector"]})
+            ("ELASTICSEARCH_VERSION", None), ("MALT_LENS_VERSION", "ignored"))}, {
+            ("APIM_VERSION", None): [["_azure_tags", "graviteeio.azurecr.io", "apim-gateway"],
+                                     ["_azure_tags", "graviteeio.azurecr.io", "apim-management-api"],
+                                     ["_azure_tags", "graviteeio.azurecr.io", "gamma-ui"]],
+            ("APIM_VERSION", "graviteeio"): [["_hub_tags", "graviteeio/apim-gateway"], ["_hub_tags", "graviteeio/apim-management-api"],
+                                             ["_hub_tags", "graviteeio/gamma-ui"]],
+            ("APIM_VERSION", "registry.example.com/team"): [["_oci_tags", "registry.example.com", "team/apim-gateway"],
+                                                            ["_oci_tags", "registry.example.com", "team/apim-management-api"],
+                                                            ["_oci_tags", "registry.example.com", "team/gamma-ui"]],
+            ("ELASTICSEARCH_VERSION", None): [["_hub_tags", "library/elasticsearch"]],
+            ("MALT_LENS_VERSION", "ignored"): [["_oci_tags", "ghcr.io", "malt/inspector"]]})
         with self.assertRaises(ValueError):
             images.tags(self.project, "APIM_VERSION", "bad registry")
         with self.assertRaises(paths.NotFound):
             images.tags(self.project, "NOPE_VERSION")
+
+    def test_a_gravitee_component_offers_a_tag_only_once_each_of_its_images_has_it(self):
+        """Gravitee publishes the images of a release one after the other: am-gateway:4.14.1 was out while
+        am-management-ui:4.14.1 was not, and a start on it could not pull. The gateway's -debian comes minutes after the
+        management API's tag."""
+        compose.CACHE.drop("tags:")
+        self.addCleanup(compose.CACHE.drop, "tags:")
+        self.project["services"]["relay"] = {**self.project["services"]["gamma-ui"], "label": "Relay",
+                                             "raw_image": "graviteeio/relay:${APIM_VERSION:-4.12.20}"}
+        hub = {"graviteeio/apim-management-api": ["4.14.1", "4.14.0", "4.13.9", "4.13.8", "4.13.8-debian", "4.13.7"],
+               "graviteeio/gamma-ui": ["4.14.0", "4.13.9", "4.13.8", "4.13.7"],
+               "graviteeio/relay": ["4.14.1", "4.14.0", "4.13.8", "4.13.7"],   # its registry is written: listed where it is pulled from
+               "graviteeio/apim-gateway": ["4.14.0-debian", "4.13.9-debian", "4.13.8", "4.13.7-debian"]}   # it runs X-debian
+        self.patch(images, "_hub_tags", side_effect=lambda repository: [{"name": name, "updated": f"{repository} {name}"}
+                                                                        for name in hub[repository]])
+        self.assertEqual(images.tags(self.project, "APIM_VERSION", "graviteeio"),
+                         [{"name": "4.14.0", "updated": "graviteeio/apim-management-api 4.14.0"},
+                          {"name": "4.13.7", "updated": "graviteeio/apim-management-api 4.13.7"}],
+                         "in the order and with the dates of the first image")
+        self.assertEqual([tag["name"] for tag in images.tags(self.project, "APIM_GATEWAY_VERSION", "graviteeio")],
+                         hub["graviteeio/apim-gateway"], "the gateway's own tags, as they are")
+        self.assertEqual(images.unwrapped([{"name": "4.14.0-debian"}, {"name": "4.14.0"}, {"name": "-debian"}], after="-debian"),
+                         [{"name": "4.14.0"}], "a tag with nothing but the suffix is no version")
+        self.assertEqual(images.shared([[{"name": "1"}, {"name": "2"}]]), [{"name": "1"}, {"name": "2"}], "one image: all its tags")
 
     def test_the_azure_cli_is_found_once_and_every_command_runs_it(self):
         self.patch(images, "AZ", "/opt/az/bin/az")
@@ -384,12 +425,13 @@ class Images(Case):
         answers["--include"] = (0, "X-Oauth-Scopes: gist, read:org, repo\n\n{}", "")
         job = mock.Mock(lines=[])
         steps[0](job)
-        job.exec.assert_called_once_with([images.GH, "auth", "refresh", "--hostname", "github.com", "--scopes", "read:packages"])
+        job.exec.assert_called_once_with([images.GH, "auth", "refresh", "--hostname", "github.com", "--clipboard", "--scopes",
+                                          "read:packages"])
         answers["--include"] = (1, "", "To get started with GitHub CLI, please run:  gh auth login")
         job = mock.Mock(lines=[])
         steps[0](job)
-        job.exec.assert_called_once_with([images.GH, "auth", "login", "--hostname", "github.com", "--web", "--scopes",
-                                          "read:packages"])
+        job.exec.assert_called_once_with([images.GH, "auth", "login", "--hostname", "github.com", "--web", "--clipboard",
+                                          "--scopes", "read:packages"])
         # Docker refusing the login fails the job with its reason
         answers["login"] = (1, "", "Error response from daemon: Get https://ghcr.io/v2/: denied")
         with self.assertRaisesRegex(images.JobFailed, "denied$"):
@@ -458,6 +500,18 @@ class Images(Case):
                 with self.subTest(words=words, where=where), self.assertRaises(RuntimeError) as failed:
                     images.tags(self.project, cid)
                 self.assertEqual(str(failed.exception), words.format(where))
+
+        class Answer(io.BytesIO):
+            headers = {}
+        # A web site, or a registry's own page, that answers every address
+        hub, ghcr = ("ELASTICSEARCH_VERSION", "Docker Hub"), ("MALT_LENS_VERSION", "ghcr.io")
+        for body, (cid, where) in ((b"<html>a page</html>", hub), (b"<html>a page</html>", ghcr), (b"[]", hub), (b"[]", ghcr),
+                                   (b"{}", hub)):
+            compose.CACHE.drop("tags:")
+            self.patch(images.urllib.request, "urlopen", lambda request, timeout: Answer(body))
+            with self.subTest(body=body, where=where), self.assertRaises(RuntimeError) as failed:
+                images.tags(self.project, cid)
+            self.assertEqual(str(failed.exception), f"{where} answered what is not a list of tags")
 
     def test_a_long_list_of_tags_is_read_page_by_page(self):
         # The registry API lists a thousand at most, by name, and says where the next ones are (Link): the newest
