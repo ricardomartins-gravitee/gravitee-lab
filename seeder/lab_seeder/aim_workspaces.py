@@ -26,7 +26,7 @@ from . import gamma
 from . import refills
 from .apim import find_user
 from .common import (Api, HttpError, SeedError, adopted, contains, excerpt, files, forget, gateway_timeout, has_seed, load, log, making,
-                     owned, record, recorded, setting, wait_until, waits_for_gateway)
+                     owned, record, recorded, wait_until, waits_for_gateway)
 
 SECTION = "aim-workspaces"
 # The folder of the seed it owns
