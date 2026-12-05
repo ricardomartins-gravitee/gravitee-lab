@@ -487,7 +487,7 @@ except API exports and shared policy groups, which are `.json`.
 | `seed/am/domain.yaml`, `applications/*.yaml`, `protected-resources/*.yaml` | Domain with its scopes, users, applications, MCP servers. An application or agent that signs in with its own key and no secret gives `oauth.tokenEndpointAuthMethod: private_key_jwt` and `oauth.jwksUri` (where AM fetches its public keys) or `oauth.jwks` (the keys), as Gamma's Agent Identity sets an agent in JWKS mode; an agent's `scopes: []` takes away any scope it holds; an application gets the response types of the flows its `grantTypes` name (`authorization_code`, `implicit`), unless `oauth.responseTypes` names them | AM Management API |
 | `seed/am/gamma-link.yaml` | The link from Gamma to the AM domain | Gamma and AM APIs |
 | `seed/openfga/*.yaml` | OpenFGA store file (`fga store import`) | OpenFGA API |
-| `seed/aim/<resource>/*.yaml` | Agent Management: credentials, providers, model sources (`model-sources`, one of each kind), models (in a model source or the manual one), the providers of an LLM proxy of `seed/apim` taken from model sources (`llm-proxies`), MCP servers, knowledge, skills, agents (registered from their card, `url`, or from 4.14 (4.14.0-alpha.1 and 4.14.x) entered by hand from their `definition`; from 4.14 an agent file may name its `sponsor`, a user; on the amp-demo build and from 4.14 it may carry its `identity` and its `access` to the plan of a studio, of an MCP proxy (`mcpProxy`), or of an API that seed/apim makes, with an `apiKey` on a plan of API keys, and from 4.14 a file that gives `access` gives an `identity` too, and its `identity` may be the `clientId` of a `provider`), Agent Identity Providers (`agent-identity-providers`, from 4.14: a `name` and its `issuerUrl`, the issuer of the identity provider as people reach it), API tools (only the `operations` listed, tailored when asked), workflow tools (an Arazzo document over APIs of `seed/apim`, its canvas and the key it sends each one whose backend asks for one, published as one MCP tool), workspaces (a component may name its own endpoint, `target`, with a price on each model: the amp-demo build takes no other), MCP proxies and studios (with their `subscriptions` and `analytics`, and, for one built in steps with `access`, `authorization.agentIdentityResolution` for a policy that reads the agent), dashboards, governance (approval rules and settings, compliance; from 4.14 the rules alone, each with its `approvers`, users or groups, its `timeToDecideSeconds` and its `timeToRunSeconds` (3600 at a create when the file gives none)), Secure Guardrails (`guardrails`, from 4.14); a file with `needs: NAME` is skipped while the setting NAME is empty | Gamma and Automation APIs |
+| `seed/aim/<resource>/*.yaml` | Agent Management: credentials, providers, model sources (`model-sources`, one of each kind), models (in a model source or the manual one), the providers of an LLM proxy of `seed/apim` taken from model sources (`llm-proxies`), MCP servers, knowledge, skills, agents (registered from their card, `url`, or from 4.14 (4.14.0-alpha.1 and 4.14.x) entered by hand from their `definition`; from 4.14 an agent file may name its `sponsor`, a user; on the amp-demo build and from 4.14 it may carry its `identity` and its `access` to the plan of a studio, of an MCP proxy (`mcpProxy`), or of an API that seed/apim makes, with an `apiKey` on a plan of API keys, and from 4.14 a file that gives `access` gives an `identity` too, and its `identity` may be the `clientId` of a `provider`), Agent Identity Providers (`agent-identity-providers`, from 4.14: a `name` and its `issuerUrl`, the issuer of the identity provider as people reach it), API tools (only the `operations` listed, tailored when asked), workflow tools (an Arazzo document over APIs of `seed/apim`, its canvas and the key it sends each one whose backend asks for one, published as one MCP tool), workspaces (a component may name its own endpoint, `target`, with a price on each model: the amp-demo build takes no other), MCP proxies and studios (with their `subscriptions` and `analytics`, and a studio's `authorization`: `agentIdentityResolution` for a policy that reads the agent, the status and text of a refusal), dashboards, governance (approval rules and settings, compliance; from 4.14 the rules alone, each with its `approvers`, users or groups, its `timeToDecideSeconds` and its `timeToRunSeconds` (3600 at a create when the file gives none)), Secure Guardrails (`guardrails`, from 4.14); a file with `needs: NAME` is skipped while the setting NAME is empty | Gamma and Automation APIs |
 | `seed/edge/configuration.yaml` | Shared environment configuration: gateway and reactor URLs, proxy DNS domains and ordered routes, Shadow AI domains and reporting interval | Edge Management Gamma API |
 | `seed/authz/entities.yaml`, `policies/*.yaml`, `schema.yaml`, `schemas/*.yaml` | Authorization Management: what the policies are about (with `sync: access-management`, the users, groups and agents of Access Management, and with `catalog`, what the AI catalog holds), GAPL policies of each type, the schema of the editor | Gamma API |
 | `seed/k8s/*.yaml` | Kubernetes manifests: a namespace, a Secret, a `ManagementContext` for the Gravitee Kubernetes Operator. One manifest to a file, in name order | Server-side apply on the cluster of `KUBECONFIG` |
@@ -654,11 +654,30 @@ These keys serve the lessons:
   empty or omitted list included) is removed from the API. A flow the seed did not write is never changed nor removed: the
   authorization and approval flows, which the studio's `authorization`, `fga` and `humanApproval` settings write and the
   file may not name, or one a person added in the console; a flow of the file whose name such a flow holds stops the seed.
-  A studio made again starts with no flows of the seed.
+  A studio made again starts with no flows of the seed. A flow of the file with an `authz-pep` step stops the seed before
+  any change, in either shape: Agent Management takes any flow whose request has one for the studio's authorization check,
+  so the console shows the check on, and switching the check deletes every such flow. Beside a check that is off, every
+  run would delete it and write it again. Switch the check with `fga` or `authorization.enabled`, and say how it judges
+  with `authorization`.
 
-- In a file with `access`, `authorization.agentIdentityResolution: true` makes the authorization check put the agent the
-  token names in the context (`context.agent`), which authz-pep 3.0.2 leaves out by default. A file with `plan` switches
-  its check with `fga` and takes no `authorization`.
+- `authorization` says how the authorization check judges a call. It is written over the `authz-pep` step of the
+  platform's `FGA Authorization` flow on every run that finds it different, and what it leaves out stays as the platform
+  wrote it. `attributes` sets attributes of the request in a step before the check, such as an argument of the call;
+  `subject` and `context` are the attributes of the person and the context the check judges, each a mapping of names to
+  expressions. `agentIdentityResolution: true` makes the check put the agent the token names in the context
+  (`context.agent`), which authz-pep 3.0.2 leaves out by default. `denyStatus` (400 to 499, 403 by default) and
+  `denyMessage` are the status and the text of a refused call; in a file with `access`, a `GAPL_AUTHZ` template of
+  `responseTemplates` answers in their place for the media types it names. A file with `access` switches its check with
+  `authorization.enabled`, on when `authorization` is given. A file with `plan` switches it with `fga`, and takes
+  `authorization` with `fga: true` only, without `enabled`:
+
+  ```yaml
+  fga: true
+  authorization:
+    denyStatus: 403
+    denyMessage: This tool is not part of your plan
+  ```
+
 - In a file with `access`, `responseTemplates` says what a client reads when a step of the studio refuses, by the key the
   step gives (`GAPL_AUTHZ` for the authorization check), then by media type. LibreChat, for one, shows a JSON-RPC result
   with `isError` as the tool's answer, and takes a 403 for a sign-in that failed. Each media type it names replaces the platform's, the
@@ -954,7 +973,7 @@ not set`, and a variable a seed file uses with no value stops it with the file's
 | `APIM_GATEWAY_URL` | The API gateway, as a user reaches it. Used by seed files | |
 | `GATEWAY_INTERNAL_URL` | The API gateway, as the seed reaches it. With `SEED_WAIT_GATEWAY=1` the seed waits until it serves what was imported, in every environment; without it, it only uses it to wait for a replaced API to leave it | Unset: no wait |
 | `SEED_WAIT_GATEWAY` | `1` makes the seed wait for the gateway to take what it deployed: every API served, the protections and the budgets in force, a chat through every LLM proxy (`LLM_PROBE_KEY`). By default it does not: the seed ends when the management API holds everything, and the gateway takes it within seconds (an AI model downloads at its first deployment, which takes longer) | `0` |
-| `GATEWAY_READY_TIMEOUT` | Seconds in all that the seed waits for the gateway when it waits. The AI models of an LLM proxy download at its first deployment | `300` |
+| `GATEWAY_READY_TIMEOUT` | Seconds the seed waits for the gateway when it waits: one deadline for all the APIs of API Management, as long again for a replaced API to leave the gateway (counted from its deletion), and as long again for each MCP proxy, MCP studio and workspace of Agent Management. The AI models of an LLM proxy download at its first deployment | `300` |
 | `LLM_PROBE_KEY` | An API key of the plan whose LLM proxies have a semantic cache. The seed chats through every LLM proxy it imported, asks the same question again, and ends with an error unless the proxy answers it from its cache. Leave it unset when no LLM proxy caches | Unset: no probe |
 | `SEED_PROTECTIONS` | `on` or `off`: the state the [controls](#controls-the-protections-a-lesson-switches-on) are brought to | `on` |
 | `GATEWAY_SYNC_SECONDS` | How often the gateway synchronizes. With `SEED_WAIT_GATEWAY=1` the seed waits two of them after it deploys a control | `5` |
@@ -969,9 +988,10 @@ not set`, and a variable a seed file uses with no value stops it with the file's
 The seed records what it creates, never what existed, in `.state/created.json` of its folder (git-ignored). It
 replaces or deletes only what that record says it created:
 
-- An API at the same path as one of its own, an APIM application, an APIM category, a Gamma object, a policy or a dashboard
-  with the same name as one of its own, or a shared policy group with the same `crossId`, that it did not create, is an
-  error. So is an authorization engine configured otherwise, which is a warning when the engine is marked `optional`.
+- An API at the same path as one of its own, an APIM application, an APIM category, a Gamma object or a policy with the
+  same name as one of its own, a dashboard with the same id, or a shared policy group with the same `crossId`, that it did
+  not create, is an error. So is an authorization engine configured otherwise, which is a warning when the engine is
+  marked `optional`.
 - An AM domain, an AM application or an OpenFGA store that it finds by name or client ID is updated, never deleted.
 - An APIM application it made, whose client ID an agent's identity of `seed/aim/agents` now takes and that
   `seed/apim/applications` no longer gives, is deleted (archived, which closes its subscriptions) right before the agent
@@ -982,8 +1002,11 @@ replaces or deletes only what that record says it created:
   fingerprint of the secret, never the secret.
 - The seed records the previous approval settings and Edge configuration. Removal restores them if they still match
   what the seed wrote. If the playground first set up Edge, removal warns that interception still points at its APIs.
-  Edge has no route that deletes its configuration, so a removal waits while its route answers 404, as Gamma's routes do
-  right after the platform starts; a 404 that lasts stops the removal, as for every Gamma module, and the record stays.
+  Edge has no route that deletes its configuration, so a seed or a removal waits while its route answers 404, as Gamma's
+  routes do right after the platform starts. A 404 that lasts is no configuration to a seed, and stops a removal, as for
+  every Gamma module, and the record stays.
+- A removal that cannot reach the Kubernetes cluster (its kubeconfig cannot be read, or it does not answer) leaves what
+  the cluster holds, and the records stay.
 - The entities of an `entities:` list are recorded once for their source, with their ids in the order they were saved.
 - An [environment of its own](#environments-of-its-own) is never created, changed or deleted. A group, a portal, its theme
   or a page with the hrid of one of its own, that it did not create, is an error, and so is a page of an API itself with
@@ -1297,6 +1320,9 @@ A running playground shows its page in a frame of the Lab UI, so what the app se
   page asks the Lab UI's server, which reads these two headers of each console, and shows a notice in place of a UI the
   browser would refuse. The platform's consoles do that at start: see `x-ui-frames` in `docker-compose.yml`, which `make
   check` reads. The headers of an app are its own and are not in a file: the look at its address says when one refuses.
+- **Serve it on localhost or 127.0.0.1.** The Lab UI's page frames only those two hosts. A console on `[::1]` or
+  `host.docker.internal`, which a catalog may declare, and one that redirects off this machine, show *Open in a new
+  tab* instead.
 - **The Lab UI has to be on port 9000.** That origin is what `x-ui-frames` and each app's `frame-ancestors` name, on
   purpose, so that no other page may frame them. With `UI_PORT=9001 make ui` every UI shows as refused.
 - **Only the address of a tab is looked at.** A UI that sends its frame to a page that refuses meets the browser's own
@@ -1486,8 +1512,9 @@ to, and list where it differs. Read each row on the platform itself, never from 
 
 Some answers come in more than one shape, depending on the list, the release or the build, and the seeder reads each shape
 it meets, from the answer itself: no row of a version decides them. `make compat` checks on each image the shape of each row
-it has a probe for (`READS` in `seeder/compat.py`); the TLS row was read on imports into API Management 4.12. Measured on the images of API Management 4.13.0 to 4.13.5 and amp-demo (4.12 has no Gamma the seeder
-fills), and of Access Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6 and master:
+it has a probe for (`READS` in `seeder/compat.py`); the TLS row was read on imports into API Management 4.12. Measured on
+the images of API Management 4.13.0 to 4.13.5, 4.14.3 and amp-demo (4.12 has no Gamma the seeder fills), and of Access
+Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6, 4.14.0, 4.14.1 and master:
 
 | What comes in more than one shape | What the seed file writes | What the seeder does |
 |---|---|---|

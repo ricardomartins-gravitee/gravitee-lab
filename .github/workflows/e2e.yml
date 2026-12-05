@@ -7,7 +7,7 @@
 #   pull_request  a branch of this repository starts the jobs by itself, and the e2e job waits for a maintainer to approve the environment
 #                 `e2e`, who has read the change first. A fork's pull request runs the plan and the images alone: it never gets a secret
 #   dispatch      how a fork's change is tried, or the canary on the main branch. A maintainer who has read the pull request runs this
-#                 workflow on main with its number and the commit they read; the plan refuses a head that moved. The pull request is
+#                 workflow on main with its number and the commit they read; each job refuses a head that moved. The pull request is
 #                 checked out as data of a workflow that is always main's: a push of a foreign commit to a branch of this repository
 #                 would run every workflow in it with the secrets, and is not how a change is tried
 #   schedule      the canary every night, on the main branches of the engine and of the catalog. The environment `e2e-nightly` holds the
@@ -175,6 +175,14 @@ jobs:
           ssh-key: ${{ secrets.CATALOG_DEPLOY_KEY }}
           path: catalog
           persist-credentials: false
+      # The head can move between the plan and this job: the commit that was read is checked again, before its code runs
+      - name: The change is the one that was read
+        if: ${{ needs.prepare.outputs.expect_sha != '' }}
+        env:
+          EXPECT_SHA: ${{ needs.prepare.outputs.expect_sha }}
+        run: |
+          head=$(git -C lab rev-parse HEAD)
+          [ "$head" = "$EXPECT_SHA" ] || { echo "::error title=E2E03::The change is ${head:0:7}, not the commit you read (${EXPECT_SHA:0:7}). Fix: read the new commits, then run again with the new one."; exit 1; }
       - name: Install Compose
         uses: ./lab/.github/actions/compose
       # Dependencies are fetched without keys: this engine may be pull request code.
@@ -250,7 +258,8 @@ jobs:
       - name: Link the catalog into the engine
         run: python3 -I lab/lab-ui/catalog.py link catalog
       # Not `make e2e`: make answers 2 for any recipe that fails, and 2 here is "not tried" (a setting only a person can give), which is a
-      # warning, where 1 is a failure
+      # warning, where 1 is a failure. Python also answers 2 to a command line argparse refuses and to a script it cannot open, so 2 is
+      # "not tried" only with the run's own warning. -u keeps the log live through tee (-I ignores PYTHONUNBUFFERED)
       - name: Try it
         working-directory: lab
         env:
@@ -258,9 +267,10 @@ jobs:
           TESTED: ${{ matrix.tested }}
         run: |
           set +e
-          python3 -I lab-ui/server.py --e2e "$ITEM" ${TESTED:+--tested "$TESTED"}
-          code=$?
-          [ "$code" -eq 2 ] && exit 0
+          said=$(mktemp)
+          python3 -I -u lab-ui/server.py --e2e "$ITEM" ${TESTED:+--tested "$TESTED"} 2>&1 | tee "$said"
+          code=${PIPESTATUS[0]}
+          [ "$code" -eq 2 ] && grep -q '^::warning title=.* not tried::' "$said" && exit 0
           exit "$code"
 
   # The check to read. It passes when every job ended well and when there was no catalog to try. A fork's pull request has none, as it has
@@ -297,25 +307,31 @@ jobs:
             esac
           done
 
-  # A night that fails opens an issue, or adds to the one that is open
+  # A night that fails opens an issue, or adds to the one that is open; a night that tried the canary and passed closes it, so that an
+  # open issue is a failure of now. A cancelled night, or one with no catalog to try, says nothing either way
   nightly:
-    name: Report the failed night
-    needs: result
-    if: always() && github.event_name == 'schedule' && needs.result.result == 'failure'
+    name: Report the night
+    needs: [prepare, result]
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (needs.result.result == 'failure' || (needs.result.result == 'success' && needs.prepare.outputs.skip != 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - name: Open or update the issue
+      - name: Open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.result.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh label create e2e-nightly --repo "$GITHUB_REPOSITORY" --color B60205 --description "The nightly end-to-end run failed" 2>/dev/null || true
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label e2e-nightly --state open --json number --jq '.[0].number // empty')
           body="The nightly end-to-end run failed on $(date -u +%F): $RUN"
-          if [ -n "$open" ]; then
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "The nightly end-to-end run passed on $(date -u +%F): $RUN"
+          elif [ -n "$open" ]; then
             gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --label e2e-nightly --title "The nightly end-to-end run fails" --body "$body"

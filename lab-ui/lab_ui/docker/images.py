@@ -11,6 +11,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from . import compose, envfiles
 from .. import paths
@@ -433,18 +434,61 @@ def _azure_tags(host, repository):
 
 def tags(project, component, registry=None):
     """The tags a component can run: [{name, updated}], newest first when the registry tells. A Gravitee component
-    is listed on `registry`, the one it runs from when none is given. A registry that does not answer says why in
-    plain words (web_error)."""
-    c = next((found for found in components(project) if found["id"] == component), None)
+    is listed on `registry`, the one it runs from when none is given, and runs a tag only when each image its version
+    starts has it (`shared`): its own, and those of a Gravitee component whose default is that version with a suffix (the
+    gateway's ${APIM_VERSION}-debian). Gravitee publishes the images of a release one after the other. A registry that does
+    not answer says why in plain words (web_error)."""
+    found = components(project)
+    c = next((other for other in found if other["id"] == component), None)
     if c is None:
         raise paths.NotFound(f"No such component: {component}")
-    host, repository = c["host"], c["repository"]
-    if c["registry_key"]:
-        registry = registry or project["services"][c["services"][0]]["registry"] or ""
-        if not REGISTRY.fullmatch(registry):
-            raise ValueError("Invalid registry")
-        host, repository = _locate(f"{registry}/{repository}")
+    if not c["registry_key"]:   # another image is listed in one place, where it is pulled from or where a label says
+        return _listed(c["host"], c["repository"])
+    registry = _registry(project, c, registry)
+    places = dict.fromkeys((*where, "", "") for where in _places(project, c, registry))
+    for other in found:
+        for follow in other["follows"]:
+            before, mark, after = follow["version"].partition("${%s}" % component)
+            if follow["id"] == component and other["registry_key"] and mark and "$" not in before + after:
+                theirs = registry if "registry" in follow else _registry(project, other)
+                places.update(dict.fromkeys((*where, before, after) for where in _places(project, other, theirs)))
+    with ThreadPoolExecutor(max_workers=8) as pool:   # one registry's list after the other would keep the page waiting
+        return shared(list(pool.map(lambda place: unwrapped(_listed(*place[:2]), *place[2:]), places)))
 
+
+def _registry(project, c, registry=None):
+    """The registry a Gravitee component's tags are listed on: `registry`, else the one it runs from."""
+    registry = registry or project["services"][c["services"][0]]["registry"] or ""
+    if not REGISTRY.fullmatch(registry):
+        raise ValueError("Invalid registry")
+    return registry
+
+
+def _places(project, c, registry):
+    """Where each image of a Gravitee component is listed on `registry`: (host, repository). An image whose registry no
+    variable chooses is listed where it is pulled from."""
+    for name in c["services"]:
+        chosen, repository, _ = _parts(project["services"][name]["raw_image"])
+        yield _locate(f"{registry}/{repository}" if chosen else repository)
+
+
+def unwrapped(listing, before="", after=""):
+    """The tags of a listing that are a version with this text around it, named by that version: 4.14.3-debian is 4.14.3
+    after "-debian"."""
+    return [{**tag, "name": tag["name"][len(before):len(tag["name"]) - len(after)]} for tag in listing
+            if len(tag["name"]) > len(before) + len(after) and tag["name"].startswith(before) and tag["name"].endswith(after)]
+
+
+def shared(listings):
+    """The tags of the first listing that every other one has too, in its order: the versions that each image of a
+    component can run. Also what .github/scripts/gravitee_versions.py takes the newest release of."""
+    first, *others = listings
+    every = set.intersection(*({tag["name"] for tag in listing} for listing in others)) if others else None
+    return [tag for tag in first if every is None or tag["name"] in every]
+
+
+def _listed(host, repository):
+    """The tags of one repository, kept ten minutes."""
     def ask():
         try:
             if host is None:
@@ -452,6 +496,8 @@ def tags(project, component, registry=None):
             return _azure_tags(host, repository) if AZURE.fullmatch(host) else _oci_tags(host, repository)
         except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
             raise RuntimeError(web_error(error, host or "Docker Hub")) from error
+        except (ValueError, LookupError, TypeError, AttributeError) as error:   # an answer that is not a registry's
+            raise RuntimeError(f"{host or 'Docker Hub'} answered what is not a list of tags") from error
     return compose.CACHE.get(f"tags:{host}:{repository}", 600, ask)
 
 
@@ -511,7 +557,6 @@ def private_images(images):
     """{registry: [images]} of the images, among `images`, that a person with no login cannot pull: the registry as the page
     names it (its host, or "Docker Hub"). An image a registry does not answer about is left out: nothing is said that is not
     known. Each image is asked once an hour, all at once."""
-    from concurrent.futures import ThreadPoolExecutor
     asked = {}
     for image in dict.fromkeys(images):
         if image:
@@ -554,7 +599,7 @@ def registry_status(project):
     """Whether Docker can pull from the Azure registries in use, and the Azure account that lists their tags:
     {host, label, account, registry_login}. `host` is the registry to log in to; None when none is in use."""
     found = components(project)
-    hosts = [registry for registry in _registries(project, found) if AZURE.fullmatch(registry)]
+    hosts = list(dict.fromkeys(registry_host(r) for r in _registries(project, found) if _azure(r)))
     if not hosts:
         return {"host": None, "label": None, "account": None, "registry_login": False}
     probe = next(c for c in found if c["registry_key"])   # any Gravitee image: the first one
@@ -604,16 +649,17 @@ def _gh():
 
 def _github_login(gh):
     """The step of a login to ghcr.io. The GitHub CLI signs in, or adds the right to read packages to a session that
-    lacks it, as `gh auth login` does it without a terminal: it copies a one-time code, opens github.com/login/device
-    in the browser, where the person pastes it, and waits. A fine-grained token says no scopes: it is tried as it is.
+    lacks it, as `gh auth login` does it without a terminal: it copies a one-time code (`--clipboard`, whatever its
+    config says) and prints github.com/login/device, which the job's row shows and the person opens to paste the code
+    in (no browser opens without a terminal), and waits. A fine-grained token says no scopes: it is tried as it is.
     Its token then goes to `docker login` on standard input, in no argument and no line of the job."""
     def step(job):
         rc, out, _ = compose.run([gh, "api", "--include", "user"], timeout=30)
         scopes = SCOPES.search(out)
         if rc != 0:
-            job.exec([gh, "auth", "login", "--hostname", GITHUB, "--web", "--scopes", "read:packages"])
+            job.exec([gh, "auth", "login", "--hostname", GITHUB, "--web", "--clipboard", "--scopes", "read:packages"])
         elif scopes and not PACKAGES.search(scopes.group(1)):
-            job.exec([gh, "auth", "refresh", "--hostname", GITHUB, "--scopes", "read:packages"])
+            job.exec([gh, "auth", "refresh", "--hostname", GITHUB, "--clipboard", "--scopes", "read:packages"])
         rc, user, err = compose.run([gh, "api", "user", "--jq", ".login"], timeout=30)
         if rc == 0:
             rc, token, err = compose.run([gh, "auth", "token", "--hostname", GITHUB], timeout=30)

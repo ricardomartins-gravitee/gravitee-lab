@@ -42,7 +42,7 @@ from . import openfga
 from . import refills
 from . import versions
 from . import common
-from .common import KEYS, SeedError, created, forget, has_seed, log, owned
+from .common import SeedError, created, forget, has_seed, key, log, owned
 from .gamma import require_modules
 
 # Each module finds what it needs, by name or id, in what the modules before it made; OpenFGA's stores for AM's
@@ -66,10 +66,6 @@ def gamma_modules():
         if names and has_seed(*getattr(module, "FOLDERS", ())) and getattr(module, "active", lambda: True)():
             found.update(names)
     return found
-
-
-def key(record):
-    return tuple(record[name] for name in KEYS)
 
 
 def main():
