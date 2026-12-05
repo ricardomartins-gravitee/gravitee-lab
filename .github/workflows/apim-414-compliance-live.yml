@@ -1,0 +1,149 @@
+name: Verify the seed on the APIM 4.14.0 rules-only release
+on:
+  push:
+    branches: [validation/fork-apim-4.14.0-compliance]
+permissions:
+  contents: read
+jobs:
+  compliance:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    environment: e2e
+    env:
+      APIM_VERSION: "4.14.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the disposable Lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compliance-venv"
+          "$RUNNER_TEMP/compliance-venv/bin/pip" install --quiet -r seeder/requirements.txt
+          make init
+      - name: Start isolated APIM 4.14.0 and its gateway
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          test -n "$GRAVITEE_LICENSE" || { echo 'The e2e environment requires a Gravitee CI license'; exit 1; }
+          docker compose -p compliance414 up -d --wait --wait-timeout 360 apim-gateway
+      - name: Measure routes and verify skip, seed, no-op reseed, and removal
+        run: |
+          PYTHONPATH=seeder "$RUNNER_TEMP/compliance-venv/bin/python" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from tempfile import TemporaryDirectory
+
+          import compat
+          import requests
+
+          base = "http://127.0.0.1:8083"
+          aim = compat.AIM
+          dashboard = f"{compat.GAMMA}/observability/dashboards/compliance-proof"
+          session = requests.Session()
+          session.auth = ("admin", "admin")
+
+          # Use the upstream compatibility probe that distinguishes an absent route from a missing entity.
+          class AuditedProbe(compat.Client):
+              def call(self, method, path, body=None):
+                  answer = super().call(method, path, body)
+                  print(f"{method} {path}: HTTP {answer[0]}", flush=True)
+                  return answer
+
+          client = AuditedProbe(8083, compat.basic("admin", "admin"))
+          compat.wait(lambda: session.get(base + aim + "/approval-rules", timeout=10).status_code == 200,
+                      "Licensed AIM approval rules")
+          for path in ("/approval-rules", "/compliance/activations", f"/compliance/agents/{compat.UNKNOWN}/metadata"):
+              response = session.options(base + aim + path, timeout=20)
+              print(f"OPTIONS {path}: HTTP {response.status_code}, Allow: {response.headers.get('Allow', '(none)')}", flush=True)
+          assert client.call("GET", aim + "/approval-rules")[0] == 200, "Licensed approval rules must be reachable"
+          result = compat.governance(client)
+          print(f"Live governance: {result.measured}, {result.notes}", flush=True)
+          assert result.measured == "rules", result.measured
+          expected_missing = {name for _, _, name in compat.routes_of(compat.BEHAVIOR_ROUTES["governance"])
+                              if "/compliance/" in name}
+          assert expected_missing and all(route in result.notes for route in expected_missing), result.notes
+
+          # Trace only method and path in the seeder subprocess, never authorization or request bodies.
+          launch = '''
+          import runpy
+          from urllib.parse import urlsplit
+          import requests
+          original = requests.Session.request
+          def traced(self, method, url, *args, **kwargs):
+              print(f"TRACE {method.upper()} {urlsplit(url).path}", flush=True)
+              return original(self, method, url, *args, **kwargs)
+          requests.Session.request = traced
+          runpy.run_path("seeder/seed.py", run_name="__main__")
+          '''
+
+          def write(root, path, body):
+              file = root / "seed" / path
+              file.parent.mkdir(parents=True, exist_ok=True)
+              file.write_text(json.dumps(body) + "\n", encoding="utf-8")
+
+          def seed(root, label, *, writes, remove=False):
+              print(label, flush=True)
+              env = {**os.environ, "SEED_DIR": str(root / "seed"), "STATE_DIR": str(root / "state"),
+                     "APIM_MANAGEMENT_URL": base, "APIM_USERNAME": "admin", "APIM_PASSWORD": "admin", "SEED_WORKERS": "1"}
+              run = subprocess.run([sys.executable, "-c", launch, *(["--remove"] if remove else [])],
+                                   env=env, text=True, capture_output=True, timeout=180, check=False)
+              print(run.stdout, end="", flush=True)
+              if run.stderr:
+                  print(run.stderr, end="", flush=True)
+              assert run.returncode == 0, f"Seeder exited with {run.returncode}"
+              calls = [line.split(maxsplit=2)[1:] for line in run.stdout.splitlines() if line.startswith("TRACE ")]
+              assert not any("/compliance/" in path for _, path in calls), calls
+              mutations = [(method, path) for method, path in calls if method in {"POST", "PUT", "PATCH", "DELETE"}]
+              assert len(mutations) == writes, mutations
+              if not remove:
+                  assert "API Management 4.14.0: a release" in run.stdout, "Gateway did not report stable 4.14.0"
+                  assert "Playground ready" in run.stdout, run.stdout
+                  assert any("compliance.yaml" in line and "skip" in line.lower() for line in run.stdout.splitlines())
+
+          def rule_ids():
+              response = session.get(base + aim + "/approval-rules", timeout=20)
+              response.raise_for_status()
+              body = response.json()
+              rows = body if isinstance(body, list) else next(body[key] for key in ("data", "content", "items") if key in body)
+              return {row["id"] for row in rows}
+
+          with TemporaryDirectory(prefix="compliance414-") as tmp:
+              root = Path(tmp)
+              record = root / "state" / "created.json"
+              write(root, "aim/governance/compliance.yaml", {"frameworks": ["eu-ai-act"]})
+              seed(root, "Compliance only is skipped without writes", writes=0)
+              assert not record.exists() or json.loads(record.read_text()) == []
+
+              write(root, "apim/groups/compliance-proof.yaml", {"hrid": "compliance-proof", "name": "Compliance proof approvers"})
+              write(root, "aim/governance/approvals.yaml", {"rules": [{
+                  "name": "Compliance proof approval", "tool": "compliance_proof_tool", "enabled": False,
+                  "approvers": [{"group": "Compliance proof approvers"}], "timeToDecideSeconds": 60}]})
+              write(root, "aim/dashboards/compliance-proof.yaml", {"id": "compliance-proof", "title": "Compliance proof dashboard",
+                    "timeRange": {"type": "relative", "period": "1h"}, "widgets": []})
+
+              seed(root, "Seed approvals and the later dashboard phase beside unsupported compliance", writes=3)
+              first = record.read_bytes()
+              objects = {item["kind"]: item["id"] for item in json.loads(first)}
+              assert set(objects) == {"group", "approval-rule", "dashboard"}, objects
+              assert objects["approval-rule"] in rule_ids()
+              assert session.get(base + dashboard, timeout=20).status_code == 200
+
+              seed(root, "Leave the unchanged seed alone", writes=0)
+              assert record.read_bytes() == first, "An unchanged reseed changed its record"
+              seed(root, "Remove what the seed created", writes=3, remove=True)
+              assert json.loads(record.read_text()) == []
+              assert objects["approval-rule"] not in rule_ids()
+              assert session.get(base + dashboard, timeout=20).status_code == 404
+          PY
+      - name: Remove fixture containers, volumes, and networks
+        if: always()
+        run: |
+          docker compose -p compliance414 down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=compliance414)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=compliance414)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=compliance414)"
+          rm -f .env
