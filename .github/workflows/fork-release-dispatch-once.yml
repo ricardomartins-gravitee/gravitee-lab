@@ -16,9 +16,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       EXPECTED_MAIN: e096d7ebdd7bbd239e567c70b4896ac741f72bf9
     steps:
-      - name: Request the read-only preview for the merged commit
+      - name: Publish the reviewed tag v1.25.12-rev.2
         run: |
           set -euo pipefail
           actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           test "$actual" = "$EXPECTED_MAIN"
-          gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish=false
+          gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish=true -f expected_commit="$EXPECTED_MAIN"
