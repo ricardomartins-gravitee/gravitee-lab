@@ -33,7 +33,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          ref: eae7f97ec754a0e20d80af3272def7710698b82d
           persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -64,7 +64,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          ref: eae7f97ec754a0e20d80af3272def7710698b82d
           persist-credentials: false
       - name: Install Compose
         uses: ./.github/actions/compose
@@ -89,7 +89,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          ref: eae7f97ec754a0e20d80af3272def7710698b82d
           persist-credentials: false
       - name: Run the tests
         run: python3 -m unittest discover -s .github/tests -t .github/tests
@@ -108,7 +108,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          ref: eae7f97ec754a0e20d80af3272def7710698b82d
           persist-credentials: false
       - name: Set up Python 3.15
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -137,7 +137,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          ref: eae7f97ec754a0e20d80af3272def7710698b82d
           persist-credentials: false
       - name: Set up Python 3.9
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
