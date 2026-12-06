@@ -1,0 +1,119 @@
+name: Check agent metadata and compliance on APIM 4.14.0
+on:
+  push:
+    branches: [validation/apim-414-agent-compliance-metadata]
+permissions:
+  contents: read
+jobs:
+  compliance:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    environment: e2e
+    env:
+      APIM_VERSION: "4.14.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the disposable Lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compliance-venv"
+          "$RUNNER_TEMP/compliance-venv/bin/pip" install --quiet -r seeder/requirements.txt
+          make init
+      - name: Start isolated APIM 4.14.0 and its gateway
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          test -n "$GRAVITEE_LICENSE" || { echo 'The e2e environment requires a Gravitee CI license'; exit 1; }
+          docker compose -p agentmetadata414 up -d --wait --wait-timeout 360 apim-gateway
+      - name: Test a real catalog agent and read back its metadata
+        run: |
+          PYTHONPATH=seeder "$RUNNER_TEMP/compliance-venv/bin/python" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from tempfile import TemporaryDirectory
+          import requests
+
+          base = "http://127.0.0.1:8083"
+          aim = base + "/gamma/organizations/DEFAULT/environments/DEFAULT/modules/aim"
+          session = requests.Session()
+          session.auth = ("admin", "admin")
+
+          def get(path):
+              reply = session.get(aim + path, timeout=20)
+              print(f"GET {path}: HTTP {reply.status_code}", flush=True)
+              return reply
+
+          with TemporaryDirectory(prefix="agentmetadata414-") as folder:
+              root = Path(folder)
+              seed_dir = root / "seed"
+              state = root / "state"
+              agent = seed_dir / "aim/agents/compliance-proof.yaml"
+              agent.parent.mkdir(parents=True)
+              config = {"entityId": "compliance-proof", "source": "Disposable compliance proof",
+                        "definition": {"name": "Compliance metadata proof", "description": "First seed"},
+                        "metadata": {"riskClassification": "limited", "fixture.owner": "catalog"}}
+              def write():
+                  agent.write_text(json.dumps(config), encoding="utf-8")
+
+              def seed(*args):
+                  env = {**os.environ, "SEED_DIR": str(seed_dir), "STATE_DIR": str(state),
+                         "APIM_MANAGEMENT_URL": base, "APIM_USERNAME": "admin", "APIM_PASSWORD": "admin", "SEED_WORKERS": "1"}
+                  proc = subprocess.run([sys.executable, "seeder/seed.py", *args], env=env, text=True,
+                                        capture_output=True, timeout=180, check=False)
+                  print(proc.stdout, end="", flush=True)
+                  if proc.stderr:
+                      print(proc.stderr, end="", flush=True)
+                  assert proc.returncode == 0
+                  if not args:
+                      assert "API Management 4.14.0: a release" in proc.stdout and "Playground ready" in proc.stdout
+
+              write()
+              seed()
+              [record] = [x for x in json.loads((state / "created.json").read_text()) if x["kind"] == "agent"]
+              entity = "/catalog/agents/" + record["id"]
+              reply = get(entity)
+              reply.raise_for_status()
+              item = reply.json()
+              print("Catalog agent fields: " + ", ".join(sorted(item)), flush=True)
+              answers = {"compliance.intendedPurpose": "A disposable fixture for API read-back", "compliance.riskAssessment": "RA-DEMO"}
+              body = {k: item[k] for k in ("sourceId", "definition", "origin", "riskClassification", "sponsorId") if item.get(k) is not None}
+              body["metadata"] = {**(item.get("metadata") or {}), **answers}
+              reply = session.put(aim + entity, json=body, timeout=20)
+              print(f"PUT {entity}: HTTP {reply.status_code}", flush=True)
+              if not reply.ok:
+                  print(reply.text[:900], flush=True)
+              reply.raise_for_status()
+
+              def verify():
+                  res = get(entity)
+                  res.raise_for_status()
+                  value = res.json()
+                  keys = value.get("metadata") or {}
+                  print("Metadata keys read back: " + ", ".join(sorted(keys)), flush=True)
+                  assert all(keys.get(k) == v for k, v in {"fixture.owner": "catalog", **answers}.items()), keys
+                  assert value.get("riskClassification") == item.get("riskClassification")
+
+              verify()
+              print("Ordinary catalog metadata storage confirmed. This does not attest or score controls.", flush=True)
+              assert get("/compliance/activations").status_code == 404
+              assert get(f"/compliance/agents/{record['id']}/assessment").status_code == 404
+              config["definition"]["description"] = "Reseed after a catalog edit"
+              write()
+              seed()
+              verify()
+              seed("--remove")
+              assert get(entity).status_code == 404
+          PY
+      - name: Remove fixture containers, volumes, and networks
+        if: always()
+        run: |
+          docker compose -p agentmetadata414 down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=agentmetadata414)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=agentmetadata414)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=agentmetadata414)"
+          rm -f .env
