@@ -1,0 +1,29 @@
+name: Verify API-backed MCP tool in a sandbox
+on:
+  push:
+    branches: [validation/sandbox-studio-url-routing]
+    paths: [.github/workflows/sandbox-studio-url-routing.yml]
+permissions:
+  contents: read
+jobs:
+  sandbox-studio:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: db43a847e713f140e5d5cda031c56336be420827
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.15"
+      - uses: ./.github/actions/compose
+      - name: Exercise the private gateway with the sandbox's remapped browser port
+        env:
+          PYTHONPATH: lab-ui
+          RUNTIME_CLONE_TEST_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          test -n "$RUNTIME_CLONE_TEST_LICENSE" || { echo "No Lab test license was provided"; exit 1; }
+          python -m unittest -v tests.gamma_am_clone_docker.FreshApiStudioDocker
