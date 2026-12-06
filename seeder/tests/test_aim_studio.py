@@ -829,10 +829,13 @@ class WhatItNeeds(Studios):
         aim_proxies.check()
 
     def test_custom_flows_leave_the_generated_checks_to_their_switches(self):
+        # Agent Management takes a flow with an authz-pep step for the check, which its switch deletes, in either shape
         unchecked = OLD_STUDIO.replace("fga: true", "fga: false")
         for (flows, message), base in itertools.product((
                 ("[{name: FGA Authorization}]", "authorization and human approval"),
                 ("[{name: Renamed, request: [{policy: human-approval}]}]", "authorization and human approval"),
+                ("[{name: Tool authorization, request: [{policy: authz-pep, configuration: {denyMessage: Not yours}}]}]",
+                 "authorization and human approval"),
                 ("[{name: Guardrails, id: server-id}]", "without a platform id"),
                 ("[{name: Guardrails}, {name: Guardrails}]", "names must be unique"),
                 ("[{name: Guardrails, request: {policy: x}}]", "a list of mappings"),
@@ -842,18 +845,6 @@ class WhatItNeeds(Studios):
                 with self.assertRaisesRegex(common.SeedError, message):
                     aim_proxies.check()
                 self.assertEqual(self.platform.calls, [])
-
-    def test_custom_authorization_requires_a_plain_studio_with_the_builtin_check_off(self):
-        flows = "\nflows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n"
-        for base in (STUDIO, OLD_STUDIO):
-            with self.subTest(shape="access" if base == STUDIO else "plan"):
-                self.file(base + flows)
-                with self.assertRaisesRegex(common.SeedError, "requires a studio with a plan and fga: false"):
-                    aim_proxies.check()
-                self.assertEqual(self.platform.calls, [])
-        self.file(OLD_STUDIO.replace("fga: true", "fga: false") + flows)
-        aim_proxies.check()
-        self.assertEqual(self.platform.calls, [])
 
 
 class PlatformFlow(Studios):

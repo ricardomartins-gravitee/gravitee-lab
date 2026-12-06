@@ -854,84 +854,6 @@ class Studios(WithStudio):
         self.seed()
         self.assertEqual(self.platform.changes(), [])
 
-    def test_custom_authorization_tracks_its_identity_and_runs_before_approval(self):
-        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED})
-        self.seed()
-        api_id = "studio-1"
-        api = self.world.apis[api_id]
-        approval = {"id": "approval", "name": aim_proxies.APPROVAL_FLOW, "request": [{"policy": aim_proxies.APPROVAL}]}
-        api["flows"] = [approval]
-        custom = ("  - name: Tool authorization\n"
-                  "    selectors: [{type: MCP, methods: [tools/call]}]\n"
-                  "    request: [{policy: authz-pep, configuration: {denyStatus: 403}}]\n")
-        self.custom_flows(custom, base=STUDIO_UNCHECKED)
-        self.seed()
-        flow, held = api["flows"]
-        self.assertEqual((flow["name"], flow["request"][0]["policy"]), ("Tool authorization", aim_proxies.PEP))
-        self.assertEqual(flow["selectors"], [{"type": "MCP", "methods": ["tools/call"]}])
-        self.assertEqual((held["id"], held["request"]), (approval["id"], approval["request"]))
-        self.assertEqual(aim_proxies.studio_record(api_id)["authorizationFlowIds"], {"Tool authorization": flow["id"]})
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-
-        def update_with_new_flow_id(call):
-            status, api = self.world.put_api(call)
-            api["flows"][0]["id"] = "replacement-id"
-            return status, api
-
-        update = ("PUT", V2 + f"/apis/{api_id}")
-        self.platform.add({update: update_with_new_flow_id})
-        self.custom_flows(custom.replace("403", "404"), base=STUDIO_UNCHECKED)
-        self.seed()
-        flow = api["flows"][0]
-        self.assertEqual((flow["id"], flow["request"][0]["configuration"]), ("replacement-id", {"denyStatus": 404}))
-        self.assertEqual(aim_proxies.studio_record(api_id)["authorizationFlowIds"], {"Tool authorization": "replacement-id"})
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        for mode in ("replace", "remove"):
-            with self.subTest(mode=mode):
-                # A different same-name authorization flow might have been put there by the platform or a person.
-                api["flows"][0]["id"] = "not-written-by-this-seed"
-                self.platform.calls.clear()
-                if mode == "replace":
-                    with self.assertRaisesRegex(common.SeedError, "flow 'Tool authorization' the seed did not write"):
-                        self.seed()
-                else:
-                    self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO_UNCHECKED})
-                    self.seed()
-                    self.assertEqual(self.platform.changes(), [])
-                self.assertEqual(api["flows"][0]["id"], "not-written-by-this-seed")
-                self.assertEqual(self.platform.sent("PUT", V2 + f"/apis/{api_id}"), [])
-
-    def test_switching_off_the_builtin_check_does_not_delete_someone_elses_authorization_flow(self):
-        self.seed_files({"aim/studios/acme-bakery-toolkit.yaml": STUDIO})
-        self.seed()
-        api = self.world.apis["studio-1"]
-        api["flows"].append({"name": "Unmanaged check", "id": "unmanaged",
-                             "request": [{"policy": aim_proxies.PEP}]})
-        self.custom_flows("  - {name: Tool authorization, request: [{policy: authz-pep}]}\n", base=STUDIO_UNCHECKED)
-        self.platform.calls.clear()
-        with self.assertRaisesRegex(common.SeedError, "cannot turn off the built-in check"):
-            self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        self.assertEqual([flow["name"] for flow in api["flows"]], [aim_proxies.FGA_FLOW, "Unmanaged check"])
-
-    def test_check_flow_names_and_approval_steps_are_reserved_and_custom_authorization_is_explicit(self):
-        auth = {"name": "Tool authorization", "request": [{"policy": aim_proxies.PEP}]}
-        for flow, settings, problem in (
-                (auth, {}, "requires a studio with a plan and fga: false"),
-                (auth, {"fga": True}, "requires a studio with a plan and fga: false"),
-                (auth, {"fga": False, "access": {}}, "requires a studio with a plan and fga: false"),
-                ({"name": aim_proxies.FGA_FLOW}, {"fga": False}, "through their settings"),
-                ({"name": aim_proxies.APPROVAL_FLOW}, {"fga": False}, "through their settings"),
-                ({"name": "Extra hold", "request": [{"policy": aim_proxies.APPROVAL}]}, {"fga": False}, "through their settings")):
-            with self.subTest(flow=flow, settings=settings):
-                with self.assertRaisesRegex(common.SeedError, problem):
-                    aim_proxies.check_studio_flows({"flows": [flow], **settings}, "studio")
-        aim_proxies.check_studio_flows({"flows": [auth], "plan": {}, "fga": False}, "studio")
-
     def test_a_flow_of_that_name_the_seed_did_not_write_stops_the_seed_before_the_api_is_written(self):
         self.seed()
         self.world.apis["studio-1"]["flows"].append({"id": "someone", "name": "Guardrails", "request": []})
@@ -1077,22 +999,25 @@ class PlainStudioToolSetup(Seed):
         self.assertEqual(rewritten.json["upstreamAuth"], expected)
         self.assertEqual(list(self.world.studios), ["studio-1"])
 
-    def test_flows_and_the_corrected_target_are_written_together_and_deployed_once(self):
+    def test_flows_follow_the_corrected_target_and_deploy_once_after_a_specification_save(self):
         self.seed()
         self.assertEqual(self.platform.changes(), [("POST", AIM + "/mcp-studios"), ("PUT", V2 + "/apis/studio-1"),
+                                                  ("PUT", V2 + "/apis/studio-1"),
                                                   ("POST", V2 + "/apis/studio-1/deployments")])
         self.rewrite_tools()
         self.assertEqual(self.platform.changes(), [("PUT", AIM + "/mcp-studios/studio-1/specification"),
-                                                  ("PUT", V2 + "/apis/studio-1"),
+                                                  ("PUT", V2 + "/apis/studio-1"), ("PUT", V2 + "/apis/studio-1"),
                                                   ("POST", V2 + "/apis/studio-1/deployments")])
-        call, = self.platform.sent("PUT", V2 + "/apis/studio-1")
-        self.assertEqual(call.json["flows"], [aim_proxies.custom_flow(flow) for flow in self.FLOWS])
-        self.assertEqual(call.json["endpointGroups"][0]["endpoints"][0]["configuration"]["target"],
-                         "http://gateway:8082/customers?region=eu")
-        self.assertEqual(call.json["endpointGroups"][0]["endpoints"][1]["configuration"]["target"],
-                         "https://tools.example.test/remote")
-        self.assertTrue(set(call.json).isdisjoint(aim_proxies.STUDIO_API_READ_ONLY))
-        self.assertEqual((call.json["visibility"], call.json["lifecycleState"]), ("PUBLIC", "STARTED"))
+        routed, flowed = self.platform.sent("PUT", V2 + "/apis/studio-1")
+        self.assertEqual(routed.json["flows"], [])
+        self.assertEqual(flowed.json["flows"], [aim_proxies.custom_flow(flow) for flow in self.FLOWS])
+        for call in (routed, flowed):
+            self.assertEqual(call.json["endpointGroups"][0]["endpoints"][0]["configuration"]["target"],
+                             "http://gateway:8082/customers?region=eu")
+            self.assertEqual(call.json["endpointGroups"][0]["endpoints"][1]["configuration"]["target"],
+                             "https://tools.example.test/remote")
+            self.assertTrue(set(call.json).isdisjoint(aim_proxies.STUDIO_API_READ_ONLY))
+            self.assertEqual((call.json["visibility"], call.json["lifecycleState"]), ("PUBLIC", "STARTED"))
         self.platform.calls.clear()
         self.seed()
         self.assertEqual(self.platform.changes(), [])

@@ -272,7 +272,6 @@ class Studios(Made):
                 self.assertEqual(self.studio(text), [])
         self.assertEqual(self.studio("subscriptions: [{application: Copilot}]\n", AGENTS_STUDIO), [])
         self.assertEqual(self.studio("authorization: {denyStatus: 404, denyMessage: Not yours}\n", STUDIO.replace("fga: false", "fga: true")), [])
-        self.assertEqual(self.studio("flows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n"), [])
 
     def test_what_the_platform_or_the_seed_would_refuse_is_named(self):
         for text, studio, message in (
@@ -294,8 +293,7 @@ class Studios(Made):
                 ("subscriptions: [{apiKey: abc}]\n", STUDIO, "each names its application"),
                 ("subscriptions: {application: Copilot}\n", STUDIO, "subscriptions is a list of"),
                 ("categories: orchid\n", STUDIO, "categories is a list of APIM category keys"),
-                ("flows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n", AGENTS_STUDIO,
-                 "requires a studio with a plan and fga: false"),
+                ("flows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n", STUDIO, "authorization and human approval"),
                 ("authorization: {denyStatus: 404}\n", STUDIO, "its authorization needs fga: true")):
             with self.subTest(text=text, message=message):
                 compose = SERVICE + "      NUMBER: '1234'\n"
@@ -1006,15 +1004,6 @@ class InTheEngine(unittest.TestCase):
 
 class StudioShapes(Made):
     """The subscriptions and upstream authentication of a studio's file, in a file of any shape."""
-
-    def test_custom_tool_authorization_requires_the_plain_studio_to_disable_the_builtin_flow(self):
-        flow = "\nflows: [{name: Tool authorization, request: [{policy: authz-pep}]}]\n"
-        text = STUDIO.replace("fga: true", "fga: false")
-        if "fga:" not in text:
-            text += "\nfga: false\n"
-        self.assertEqual(self.studio(text + flow), [])
-        [problem] = self.studio(text.replace("fga: false", "fga: true") + flow)
-        self.assertIn("fga: false", problem.message)
 
     def studio(self, text):
         return seedlint.problems(self.playground({**GOOD, "seed/aim/studios/desk.yaml": text}))

@@ -655,12 +655,11 @@ These keys serve the lessons:
   empty or omitted list included) is removed from the API. A flow the seed did not write is never changed nor removed: the
   authorization and approval flows, which the studio's `authorization`, `fga` and `humanApproval` settings write and the
   file may not name, or one a person added in the console; a flow of the file whose name such a flow holds stops the seed.
-  A studio made again starts with no flows of the seed. Prefer `authorization` to configure the platform check.
-  For compatibility, a plain studio with a `plan` and `fga: false` can put `authz-pep` in a distinctly named flow.
-  Agent Management reports the switch as on when it sees that policy, and turning the switch off from its console
-  deletes the flow. The seeder leaves noncanonical checks in place and records the ID APIM returns for its own
-  custom flow. It runs the custom check before the built-in approval flow where both are visible. Built-in names
-  and custom `human-approval` steps remain reserved.
+  A studio made again starts with no flows of the seed. A flow of the file with an `authz-pep` step stops the seed before
+  any change, in either shape: Agent Management takes any flow whose request has one for the studio's authorization check,
+  so the console shows the check on, and switching the check deletes every such flow. Beside a check that is off, every
+  run would delete it and write it again. Switch the check with `fga` or `authorization.enabled`, and say how it judges
+  with `authorization`.
 
 - `authorization` says how the authorization check judges a call. It is written over the `authz-pep` step of the
   platform's `FGA Authorization` flow on every run that finds it different, and what it leaves out stays as the platform
