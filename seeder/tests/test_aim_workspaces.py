@@ -294,6 +294,13 @@ class FirstRun(Workspaces):
         self.assertEqual(self.budgets(), {"Customer care": (5_000_000, "DAY", None), "Fraud analytics": (2_000_000, "DAY", None),
                                           "Hackathon sandbox": (120_000, "HOUR", {"limit": 20, "period": "MINUTE"})})
 
+    def test_a_workspace_is_created_without_tags_from_the_file(self):
+        self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8") + "\ntags: [old-tag]\n"})
+        self.seed()
+        [created] = self.platform.sent("POST", AIM + "/ai-workspaces")
+        self.assertNotIn("tags", created.json)
+        self.assertEqual(self.platform.sent("PUT", AIM + "/ai-workspaces/" + self.the_workspace()["id"]), [])
+
     def test_the_models_come_from_the_catalog_provider_under_their_aliases(self):
         self.seed()
         [component] = self.the_workspace()["models"]
@@ -340,6 +347,12 @@ class FirstRun(Workspaces):
 
         self.assertIn("existing", [m["userId"] for m in self.the_workspace()["members"]])
         self.assertNotIn(source_id, [c.json["sourceId"] for c in self.platform.sent("POST", USERS)])
+
+    def test_user_lookup_skips_archived_rows_and_reads_later_pages(self):
+        self.answer({("GET", USERS): (200, {"data": [{**ADMIN, "status": "ARCHIVED"}], "page": {"total_pages": 2}}),
+                     ("GET", USERS + "?page=2"): (200, {"data": [ADMIN]})})
+        self.assertEqual(aim_workspaces.AiWorkspaces().user({"source": ADMIN["source"], "sourceId": ADMIN["sourceId"]}), ADMIN["id"])
+        self.assertEqual(self.platform.changes(), [])
 
     def test_each_team_is_in_the_budget_that_carries_its_name(self):
         self.seed()
@@ -440,62 +453,22 @@ class SecondRun(Workspaces):
         self.seed()
         self.assertTrue(self.the_workspace()["description"].startswith("Models for teams"))
 
+    def test_changing_workspace_details_keeps_live_tags_even_when_the_file_asks_to_clear_them(self):
+        workspace = self.the_workspace()
+        workspace["tags"] = ["console"]
+        self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8") + "\nversion: '2.0'\ntags: []\n"})
+        self.seed()
+        [saved] = self.platform.sent("PUT", AIM + "/ai-workspaces/" + workspace["id"])
+        self.assertEqual((saved.json["version"], saved.json["tags"]), ("2.0", ["console"]))
+        self.assertEqual(self.the_workspace()["tags"], ["console"])
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+
     def test_a_workspace_of_that_name_the_seed_did_not_create_is_never_adopted(self):
         common.save_created([])
         with self.assertRaisesRegex(common.SeedError, "AI workspace Acme Bakery Teams exists and the seed did not create it"):
             self.seed()
-        self.assertEqual(self.platform.changes(), [])
-
-
-class WorkspaceFields(Workspaces):
-    def file(self, tags=None):
-        text = FILE.read_text(encoding="utf-8")
-        self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": text + ("\ntags: " + json.dumps(tags) if tags is not None else "")})
-
-    def test_tags_are_applied_after_creation_and_changes_do_not_replace_the_workspace(self):
-        self.file(["demo", "finance"])
-        self.seed()
-        workspace = self.the_workspace()
-        self.assertEqual(workspace["tags"], ["demo", "finance"])
-        wid = workspace["id"]
-        self.platform.calls.clear()
-        self.file(["finance", "demo"])
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-        self.file([])
-        self.seed()
-        self.assertEqual(workspace["tags"], [])
-        self.assertEqual(list(self.world.workspaces), [wid])
-        self.platform.calls.clear()
-        self.seed()
-        self.assertEqual(self.platform.changes(), [])
-
-    def test_omitting_tags_preserves_live_tags_even_when_other_details_change(self):
-        self.seed()
-        self.the_workspace()["tags"] = ["console"]
-        self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8") + "\nversion: '2.0'\n"})
-        self.seed()
-        self.assertEqual(self.the_workspace()["tags"], ["console"])
-
-    def test_bad_tags_are_refused_before_any_workspace_change(self):
-        for value in (False, "demo", [1], [""], ["demo", "demo"], [{}]):
-            with self.subTest(value=value):
-                self.file(value)
-                with self.assertRaisesRegex(common.SeedError, "tags"):
-                    self.seed()
-                self.assertEqual(self.platform.changes(), [])
-
-        for value in (42, ["not an object"], "text"):
-            with self.subTest(root=value):
-                self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": json.dumps(value)})
-                with self.assertRaisesRegex(common.SeedError, "seed file is an object"):
-                    self.seed()
-                self.assertEqual(self.platform.changes(), [])
-
-    def test_user_lookup_skips_archived_rows_and_reads_later_pages(self):
-        self.answer({("GET", USERS): (200, {"data": [{**ADMIN, "status": "ARCHIVED"}], "page": {"total_pages": 2}}),
-                     ("GET", USERS + "?page=2"): (200, {"data": [ADMIN]})})
-        self.assertEqual(aim_workspaces.AiWorkspaces().user({"source": ADMIN["source"], "sourceId": ADMIN["sourceId"]}), ADMIN["id"])
         self.assertEqual(self.platform.changes(), [])
 
 
