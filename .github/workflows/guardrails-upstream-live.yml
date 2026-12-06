@@ -1,0 +1,256 @@
+name: Verify Secure Guardrails against live APIM
+on:
+  push:
+    branches: [validation/secure-guardrails-upstream-live]
+    paths: [.github/workflows/guardrails-upstream-live.yml]
+permissions:
+  contents: read
+jobs:
+  guardrails:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    environment: e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        apim: ["4.14.0", "4.14.4"]
+    env:
+      APIM_VERSION: ${{ matrix.apim }}
+      COMPOSE_PROJECT_NAME: gravitee
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 816be617a021a9f9aaa992217d045e32157d8e4d
+          persist-credentials: false
+      - name: Prepare a fresh Lab and synthetic model
+        run: |
+          docker --version
+          docker compose version
+          python3 -m venv "$RUNNER_TEMP/guardrail-seed"
+          "$RUNNER_TEMP/guardrail-seed/bin/pip" install --quiet -r seeder/requirements.txt
+          make init
+          cat > "$RUNNER_TEMP/guardrail-model.py" <<'PY'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          import json
+
+          class Model(BaseHTTPRequestHandler):
+              count = 0
+
+              def answer(self, body):
+                  data = json.dumps(body).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(data)))
+                  self.end_headers()
+                  self.wfile.write(data)
+
+              def do_GET(self):
+                  self.answer({"count": type(self).count})
+
+              def do_POST(self):
+                  type(self).count += 1
+                  body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                  prompt = (body.get("messages") or [{}])[-1].get("content", "")
+                  reply = "FIXTURE_RESPONSE_BLOCK" if "flagged fixture reply" in str(prompt) else "fixture safe reply"
+                  self.answer({"id": "completion-fixture", "object": "chat.completion", "created": 1,
+                               "model": body.get("model", "fixture-chat"),
+                               "choices": [{"index": 0, "message": {"role": "assistant", "content": reply},
+                                            "finish_reason": "stop"}],
+                               "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}})
+
+          HTTPServer(("0.0.0.0", 8099), Model).serve_forever()
+          PY
+          cat > "$RUNNER_TEMP/guardrail-fixture.yml" <<'YAML'
+          services:
+            guardrail-model:
+              image: python:3.12-alpine
+              command: ["python", "/model.py"]
+              volumes:
+                - ${RUNNER_TEMP}/guardrail-model.py:/model.py:ro
+              ports:
+                - "127.0.0.1:18099:8099"
+              networks: [internal]
+          YAML
+      - name: Start the licensed disposable APIM and gateway
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          test -n "$GRAVITEE_LICENSE"
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/guardrail-fixture.yml" up -d --wait --wait-timeout 420 apim-gateway guardrail-model
+      - name: Verify version, first seed, gateway enforcement, no-op reseed and removal
+        run: |
+          PYTHONPATH=seeder "$RUNNER_TEMP/guardrail-seed/bin/python" - <<'PY'
+          """Live checks against a disposable licensed Lab and a synthetic OpenAI-compatible model."""
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from tempfile import TemporaryDirectory
+          from time import monotonic, sleep
+          
+          import compat
+          import requests
+          
+          MANAGEMENT = "http://127.0.0.1:8083"
+          GATEWAY = "http://127.0.0.1:8082"
+          MODEL_FIXTURE = "http://127.0.0.1:18099"
+          BASE = "/gamma/organizations/DEFAULT/environments/DEFAULT"
+          AIM = BASE + "/modules/aim"
+          APIS = "/management/v2/organizations/DEFAULT/environments/DEFAULT/apis"
+          CONTEXT = "/guardrails-proof/"
+          NAME = "Guardrails proof LLM"
+          MODEL = "fixture-chat"
+          
+          # The same native LLM proxy, keyless plan and OpenAI-compatible shape used by Hotels,
+          # reduced to one local model with no external accounts.
+          EXPORT = {
+              "api": {
+                  "name": NAME, "apiVersion": "1.0", "definitionVersion": "V4", "type": "LLM_PROXY",
+                  "description": "Disposable Lab validation", "visibility": "PRIVATE", "state": "STARTED",
+                  "lifecycleState": "PUBLISHED", "analytics": {"enabled": False},
+                  "flowExecution": {"mode": "DEFAULT", "matchRequired": False}, "flows": [],
+                  "listeners": [{"type": "HTTP", "paths": [{"path": CONTEXT, "overrideAccess": False}],
+                                 "entrypoints": [{"type": "llm-proxy", "qos": "NONE", "configuration": {"enforceUsage": True}}]}],
+                  "endpointGroups": [{
+                      "name": "Fixture models", "type": "llm-proxy", "loadBalancer": {"type": "ROUND_ROBIN"},
+                      "sharedConfiguration": json.dumps({"http": {"version": "HTTP_1_1"}, "ssl": {"trustAll": False}}),
+                      "endpoints": [{"name": "Synthetic model", "type": "llm-proxy", "weight": 1, "inheritConfiguration": True,
+                                     "configuration": {"provider": "OPEN_AI_COMPATIBLE", "target": "${FIXTURE_MODEL_URL}/v1",
+                                                       "authentication": {"type": "NONE"},
+                                                       "models": [{"name": MODEL, "inputPrice": 0.1, "outputPrice": 1}]}}],
+                  }],
+              },
+              "plans": [{"name": "Open", "description": "Disposable fixture only", "definitionVersion": "V4",
+                         "type": "API", "mode": "STANDARD", "status": "PUBLISHED", "security": {"type": "KEY_LESS", "configuration": {}},
+                         "validation": "MANUAL", "flows": []}],
+          }
+          
+          TRACE = '''
+          import runpy
+          from urllib.parse import urlsplit
+          import requests
+          original = requests.Session.request
+          def trace(self, method, url, *args, **kwargs):
+              print(f"TRACE {method.upper()} {urlsplit(url).path}", flush=True)
+              return original(self, method, url, *args, **kwargs)
+          requests.Session.request = trace
+          runpy.run_path("seeder/seed.py", run_name="__main__")
+          '''
+          
+          def guardrail(name, phase, pattern):
+              return {"name": name, "phase": phase, "apiTypes": ["llm-proxy"], "proxies": [NAME],
+                      "policies": [{"name": "Block the fixture marker", "policy": "guardrail-llm-rule",
+                                    "configuration": {"pattern": pattern, "action": "BLOCK"}}]}
+          
+          def put_file(root, path, spec):
+              p = root / "seed" / path
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+          
+          def seed(root, *args):
+              env = {**os.environ, "SEED_DIR": str(root / "seed"), "STATE_DIR": str(root / "state"),
+                     "APIM_MANAGEMENT_URL": MANAGEMENT, "APIM_USERNAME": "admin", "APIM_PASSWORD": "admin",
+                     "FIXTURE_MODEL_URL": "http://guardrail-model:8099", "SEED_WORKERS": "1"}
+              proc = subprocess.run([sys.executable, "-c", TRACE, *args], env=env, check=False,
+                                    text=True, capture_output=True, timeout=185)
+              print(proc.stdout, end="", flush=True)
+              if proc.stderr:
+                  print(proc.stderr, end="", flush=True)
+              assert proc.returncode == 0, proc.returncode
+              if not args:
+                  assert f"API Management {os.environ['APIM_VERSION']}: a release" in proc.stdout
+                  assert "Playground ready" in proc.stdout
+              return [line.split()[1:] for line in proc.stdout.splitlines() if line.startswith("TRACE ")]
+          
+          def post(prompt):
+              return requests.post(GATEWAY + CONTEXT + "chat/completions",
+                                   json={"model": MODEL, "messages": [{"role": "user", "content": prompt}]}, timeout=25)
+          
+          def wait_for_reply(prompt, wanted):
+              until = monotonic() + 55
+              while True:
+                  response = post(prompt)
+                  if response.status_code == wanted or monotonic() >= until:
+                      return response
+                  sleep(2)
+          
+          def model_count():
+              res = requests.get(MODEL_FIXTURE + "/count", timeout=12)
+              res.raise_for_status()
+              return res.json()["count"]
+          
+          session = requests.Session()
+          session.auth = ("admin", "admin")
+          
+          def get(path):
+              return session.get(MANAGEMENT + path, timeout=15)
+          
+          client = compat.Client(8083, compat.basic("admin", "admin"))
+          shape = compat.secure_guardrails(client)
+          print("Compatibility probe:", shape.measured, shape.notes, flush=True)
+          assert shape.measured == "served", shape
+          
+          with TemporaryDirectory(prefix="guardrails-live-") as folder:
+              root = Path(folder)
+              put_file(root, "apim/apis/guardrails-proof.json", EXPORT)
+              put_file(root, "aim/guardrails/prompt.yml", guardrail("Hotels-style prompt check", "REQUEST", "FIXTURE_REQUEST_BLOCK"))
+              put_file(root, "aim/guardrails/reply.yml", guardrail("Hotels-style reply check", "RESPONSE", "FIXTURE_RESPONSE_BLOCK"))
+          
+              print("First seed with request and response Guardrails", flush=True)
+              seed(root)
+              state = root / "state" / "created.json"
+              original = state.read_bytes()
+              records = json.loads(original)
+              [api] = [x["id"] for x in records if x["kind"] == "api"]
+              rails = {x["name"]: x["id"] for x in records if x["kind"] == "guardrail"}
+              assert len(records) == 3 and len(rails) == 2, records
+          
+              attachments = get(f"{AIM}/llm-proxies/{api}/guardrails")
+              attachments.raise_for_status()
+              sequence = attachments.json()
+              for phase, name in (("request", "Hotels-style prompt check"), ("response", "Hotels-style reply check")):
+                  assert [x["guardrailId"] for x in sequence.get(phase, [])] == [rails[name]], sequence
+                  live = get(f"{BASE}/guardrails/{rails[name]}")
+                  live.raise_for_status()
+                  assert live.json().get("lifecycleState") == "DEPLOYED"
+              print("Both Guardrails are deployed and attached in their declared phase.", flush=True)
+          
+              allowed = wait_for_reply("ordinary fixture prompt", 200)
+              print("Allowed prompt:", allowed.status_code, allowed.text[:240], flush=True)
+              assert allowed.status_code == 200 and "fixture safe reply" in allowed.text
+              before = model_count()
+              denied = post("FIXTURE_REQUEST_BLOCK")
+              print("Request Guardrail:", denied.status_code, denied.text[:240], flush=True)
+              assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
+              assert model_count() == before, "The denied input reached the model"
+              denied = post("send a flagged fixture reply")
+              print("Response Guardrail:", denied.status_code, denied.text[:240], flush=True)
+              assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
+              assert "FIXTURE_RESPONSE_BLOCK" not in denied.text and model_count() == before + 1
+          
+              print("Unchanged reseed", flush=True)
+              calls = seed(root)
+              writes = [item for item in calls if item[0] in ("POST", "PUT", "PATCH", "DELETE")]
+              assert writes == [] and state.read_bytes() == original, writes
+              print(f"Unchanged reseed made {len(calls)} management requests and zero writes.", flush=True)
+          
+              print("Removal", flush=True)
+              seed(root, "--remove")
+              assert json.loads(state.read_bytes()) == []
+              for item in rails.values():
+                  assert get(f"{BASE}/guardrails/{item}").status_code == 404
+              assert get(f"{APIS}/{api}").status_code == 404
+              print("Both Guardrails and the LLM proxy are gone. The seed record is empty.", flush=True)
+          PY
+      - name: Run read-only Lab UI smoke
+        if: ${{ matrix.apim == '4.14.4' }}
+        run: make smoke
+      - name: Remove fixture containers, volumes, and networks
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/guardrail-fixture.yml" down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=gravitee)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=gravitee)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=gravitee)"
