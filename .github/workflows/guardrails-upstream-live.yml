@@ -246,16 +246,27 @@ jobs:
               allowed, active_model = wait_for_reply("ordinary fixture prompt", names)
               print("Allowed prompt:", allowed.status_code, allowed.text[:240], flush=True)
               assert allowed.status_code == 200 and "fixture safe reply" in allowed.text
-              before = model_count()
-              denied = post("FIXTURE_REQUEST_BLOCK", active_model)
-              print("Request Guardrail:", denied.status_code, denied.text[:240], flush=True)
-              assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
-              assert model_count() == before, "The denied input reached the model"
-              denied = post("send a flagged fixture reply", active_model)
-              print("Response Guardrail:", denied.status_code, denied.text[:240], flush=True)
-              assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
-              assert "FIXTURE_RESPONSE_BLOCK" not in denied.text and model_count() == before + 1
-          
+              # Management writes can finish ahead of gateway synchronization.
+              until = monotonic() + 55
+              request_ok = response_ok = False
+              while monotonic() < until and not (request_ok and response_ok):
+                  if not request_ok:
+                      before = model_count()
+                      denied = post("FIXTURE_REQUEST_BLOCK", active_model)
+                      request_ok = denied.status_code == 400 and "guardrail_blocked" in denied.text
+                      if request_ok:
+                          assert model_count() == before, "The denied input reached the model"
+                      print("Request Guardrail:", denied.status_code, "blocked" if request_ok else "not blocked", flush=True)
+                  if not response_ok:
+                      before = model_count()
+                      denied = post("send a flagged fixture reply", active_model)
+                      response_ok = denied.status_code == 400 and "guardrail_blocked" in denied.text
+                      if response_ok:
+                          assert "FIXTURE_RESPONSE_BLOCK" not in denied.text and model_count() == before + 1
+                      print("Response Guardrail:", denied.status_code, "blocked" if response_ok else "not blocked", flush=True)
+                  if not (request_ok and response_ok):
+                      sleep(3)
+
               print("Unchanged reseed", flush=True)
               calls = seed(root)
               writes = [item for item in calls if item[0] in ("POST", "PUT", "PATCH", "DELETE")]
@@ -269,9 +280,10 @@ jobs:
                   assert get(f"{BASE}/guardrails/{item}").status_code == 404
               assert get(f"{APIS}/{api}").status_code == 404
               print("Both Guardrails and the LLM proxy are gone. The seed record is empty.", flush=True)
+              assert request_ok and response_ok, f"Gateway enforcement after sync: request={request_ok}, response={response_ok}"
           PY
       - name: Run read-only Lab UI smoke
-        if: ${{ matrix.apim == '4.14.4' }}
+        if: ${{ !cancelled() && matrix.apim == '4.14.4' }}
         run: make smoke
       - name: Remove fixture containers, volumes, and networks
         if: always()
