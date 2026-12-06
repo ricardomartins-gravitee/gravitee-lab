@@ -37,16 +37,6 @@ GAMMA = ("aim",)
 ORDER = ["workspace", "workspace-user"]
 
 
-def workspace_fields(spec, where):
-    """Optional workspace fields checked before any workspace is changed."""
-    if not isinstance(spec, dict):
-        raise SeedError(f"{where}: seed file is an object")
-    if "tags" in spec and (not isinstance(spec["tags"], list)
-                           or not all(isinstance(tag, str) and tag.strip() for tag in spec["tags"])
-                           or len(set(spec["tags"])) != len(spec["tags"])):
-        raise SeedError(f"{where}: tags is a list of distinct, nonempty strings")
-
-
 def budget_body(spec):
     """Budgets are kept in millionths of a dollar: 5 dollars are 5,000,000."""
     return {"costBudget": round(float(spec["dollars"]) * 1_000_000), "period": spec["period"],
@@ -108,18 +98,16 @@ class AiWorkspaces:
         found = next((w for w in self.aim.rows("/ai-workspaces", gamma.WORKSPACES, q=name) if w["name"] == name), None)
         if found and not recorded(SECTION, "workspace", found["id"]) and not adopted(SECTION, "workspace", name, found["id"]):
             raise SeedError(f"AI workspace {name} exists and the seed did not create it")
-        missing = found is None
-        if missing:
+        if found is None:
             body = {"name": name, "version": version, "defaultBudget": budget_body(spec["budgets"][0]), **described}
             with making(SECTION, "workspace", "AI workspaces", name, missing=True):
                 found = self.aim.post("/ai-workspaces", json=body).json()
                 record(SECTION, "workspace", "AI workspaces", name, found["id"])
             controls.touched()
             log(SECTION, f"✓ AI workspace created: {name}")
-        if ((not missing and (found.get("version"), found.get("description")) != (version, description))
-                or ("tags" in spec and set(found.get("tags") or []) != set(spec["tags"]))):
-            self.aim.put(f"/ai-workspaces/{found['id']}", json={
-                "name": name, "version": version, "tags": spec.get("tags", found.get("tags", [])), **described})
+        elif (found.get("version"), found.get("description")) != (version, description):
+            self.aim.put(f"/ai-workspaces/{found['id']}",
+                         json={"name": name, "version": version, "tags": found.get("tags", []), **described})
             controls.touched()
             log(SECTION, f"✓ AI workspace updated: {name}")
         return found
@@ -334,13 +322,10 @@ class AiWorkspaces:
 def seed():
     if not has_seed(*FOLDERS):
         return   # before any setting is read or any connection made: a playground that does not seed this is untouched
-    asked = [(path, load(path)) for path in files("aim", "workspaces")]
-    for path, spec in asked:
-        workspace_fields(spec, str(path))
     workspaces = AiWorkspaces()
     workspaces.connect()
-    for _, spec in asked:
-        workspaces.apply(spec)
+    for path in files("aim", "workspaces"):
+        workspaces.apply(load(path))
 
 
 def remove(records):

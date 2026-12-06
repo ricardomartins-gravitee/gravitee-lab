@@ -744,13 +744,6 @@ upstreamAuth:
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
 ```
 
-Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,
-or set `tags: []` to clear them:
-
-```yaml
-tags: [demo, support]
-```
-
 Configure Edge Management with `seed/edge/configuration.yaml`, in the same shape the Edge configuration API reads.
 A first save gives `gatewayUrl`, `reactorUrl`, `proxy`, and `shadowAi`. Later seeds merge only the fields the file gives
 onto the live configuration and save only when something differs. Set the addresses with variables and create the
