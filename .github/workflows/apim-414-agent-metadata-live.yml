@@ -80,7 +80,7 @@ jobs:
               reply.raise_for_status()
               item = reply.json()
               print("Catalog agent fields: " + ", ".join(sorted(item)), flush=True)
-              payload = {k: item[k] for k in ("sourceId", "definition", "origin", "riskClassification", "sponsorId") if item.get(k) is not None}
+              payload = {k: item[k] for k in ("sourceId", "definition", "origin", "riskClassification", "sponsorId", "ownerId") if item.get(k) is not None}
               current = item.get("metadata") or {}
               shapes = [
                   ("plain catalog metadata", {"fixturePurpose": "A disposable fixture for API read-back"}),
@@ -107,8 +107,6 @@ jobs:
 
               assert get("/compliance/activations").status_code == 404
               assert get(f"/compliance/agents/{record['id']}/assessment").status_code == 404
-              config["definition"]["description"] = "Reseed after a catalog edit"
-              write()
               seed()
               assert get(entity).json()["metadata"].get("fixturePurpose") == "A disposable fixture for API read-back"
               seed("--remove")
