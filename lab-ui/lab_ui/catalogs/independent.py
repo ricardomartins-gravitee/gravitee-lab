@@ -237,6 +237,23 @@ def _gateway_url(config):
     return f"http://apim-gateway:{target}" if target else None
 
 
+def _studio_portal(config):
+    """The browser address of the gateway's HTTP listener, only when the sandbox remapped its port."""
+    services = config["services"]
+    management = (services.get("apim-management-api") or {}).get("environment") or {}
+    address = urlsplit(management.get("gravitee_portal_entrypoint") or "")
+    if address.scheme != "http" or address.hostname not in ("localhost", "127.0.0.1"):
+        return None
+    published = str(address.port)
+    gateway = services.get("apim-gateway") or {}
+    for port in gateway.get("ports") or []:
+        target = port.get("target")
+        if (target and port.get("protocol", "tcp") == "tcp" and published == str(port.get("published"))
+                and published != str(target)):
+            return f"{address.scheme}://{address.netloc}", f"http://apim-gateway:{target}"
+    return None
+
+
 def rewrite(value, ports):
     if isinstance(value, dict):
         # These commands run inside the container, where the original ports remain.
@@ -453,14 +470,15 @@ def _config(pid, gathered, previous, dry_run=False, snapshot=None):
             if updated != text:
                 file.write_text(updated, encoding="utf-8")
     config = rewrite(config, ports)
-    # The portal entrypoint stays on the host port a browser opens. Gravitee copies it into an API-backed
-    # tool target, which the gateway then calls from inside the runtime, so the seed is given the internal address.
     internal = _gateway_url(config)
     seed_environment = (config["services"].get(gathered["unit"].get("seed")) or {}).get("environment")
     if internal and isinstance(seed_environment, dict):
         current = seed_environment.get("GATEWAY_INTERNAL_URL")
         if not current or _loopback(current):
             seed_environment["GATEWAY_INTERNAL_URL"] = internal
+        if route := _studio_portal(config):
+            # Gamma copies the advertised host port into API-backed tools, which run inside the gateway.
+            seed_environment["SANDBOX_STUDIO_PORTAL_URL"], seed_environment["SANDBOX_STUDIO_GATEWAY_URL"] = route
     # A seed must address its private platform, never a shared or remote management API.
     aliases = set(config["services"])
     for service in config["services"].values():

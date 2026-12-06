@@ -262,6 +262,14 @@ class FreshApiStudioDocker(GammaAmCloneDocker):
         self.current = "fresh"
         print("Start a fresh runtime and call its API-backed tool", flush=True)
         self.job(f"/api/playgrounds/{self.instances['fresh']}/start", {})
+        port = urllib.parse.urlsplit(self.endpoint("apim-gateway", 8082)).port
+        self.assertNotEqual(port, 8082)
+        command = self.runtime_command("fresh")
+        rendered = json.loads(Path(command[command.index("-f") + 1]).read_text())["services"]
+        portal = f"http://localhost:{port}"
+        self.assertEqual(rendered["apim-management-api"]["environment"]["gravitee_portal_entrypoint"], portal)
+        self.assertEqual(rendered["a-seed"]["environment"]["SANDBOX_STUDIO_PORTAL_URL"], portal)
+        print(f"Portal keeps its published port {port}, while API-backed tools use port 8082 inside the sandbox", flush=True)
         records = self.records("fresh")
         studio = next(row["id"] for row in records if row["kind"] == "studio")
         subscription = next(row for row in records if row["product"] == "aim-proxies" and row["kind"] == "subscription")

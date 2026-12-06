@@ -745,7 +745,9 @@ upstreamAuth:
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
 ```
 
-The seed service's `GATEWAY_INTERNAL_URL` corrects a loopback tool target, preserving its API path and query.
+In a playground sandbox, the launcher tells the seed which gateway port it published for the browser. The seed corrects
+only API-backed studio tool targets at that address so the tools call the sandbox's gateway internally, keeping the API
+path and query. Gamma can regenerate the target when you edit the studio's tools. Re-seed the sandbox to restore it.
 Both studio shapes get this target correction after saving the specification.
 
 Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,

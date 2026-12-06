@@ -952,7 +952,8 @@ class PlainStudioToolSetup(Seed):
         self.platform.add(self.world.routes())
         self.platform.add({("POST", AIM + "/mcp-studios"): self.create,
                            ("PUT", re.compile(AIM + "/mcp-studios/[^/]+/specification")): self.specification})
-        self.env(GATEWAY_INTERNAL_URL="http://gateway:8082/")
+        self.env(GATEWAY_INTERNAL_URL="http://gateway:8082", SANDBOX_STUDIO_PORTAL_URL=None,
+                 SANDBOX_STUDIO_GATEWAY_URL=None)
         self.file(upstreamAuth=[self.KEY], flows=self.FLOWS)
 
     def file(self, **extra):
@@ -999,36 +1000,43 @@ class PlainStudioToolSetup(Seed):
         self.assertEqual(rewritten.json["upstreamAuth"], expected)
         self.assertEqual(list(self.world.studios), ["studio-1"])
 
-    def test_flows_follow_the_corrected_target_and_deploy_once_after_a_specification_save(self):
+    def test_flows_and_the_sandbox_tool_target_are_written_together_after_specification_saves(self):
+        self.env(SANDBOX_STUDIO_PORTAL_URL="http://localhost:43182", SANDBOX_STUDIO_GATEWAY_URL="http://sandbox:8082")
         self.seed()
         self.assertEqual(self.platform.changes(), [("POST", AIM + "/mcp-studios"), ("PUT", V2 + "/apis/studio-1"),
-                                                  ("PUT", V2 + "/apis/studio-1"),
                                                   ("POST", V2 + "/apis/studio-1/deployments")])
         self.rewrite_tools()
         self.assertEqual(self.platform.changes(), [("PUT", AIM + "/mcp-studios/studio-1/specification"),
-                                                  ("PUT", V2 + "/apis/studio-1"), ("PUT", V2 + "/apis/studio-1"),
+                                                  ("PUT", V2 + "/apis/studio-1"),
                                                   ("POST", V2 + "/apis/studio-1/deployments")])
-        routed, flowed = self.platform.sent("PUT", V2 + "/apis/studio-1")
-        self.assertEqual(routed.json["flows"], [])
+        [flowed] = self.platform.sent("PUT", V2 + "/apis/studio-1")
         self.assertEqual(flowed.json["flows"], [aim_proxies.custom_flow(flow) for flow in self.FLOWS])
-        for call in (routed, flowed):
-            self.assertEqual(call.json["endpointGroups"][0]["endpoints"][0]["configuration"]["target"],
-                             "http://gateway:8082/customers?region=eu")
-            self.assertEqual(call.json["endpointGroups"][0]["endpoints"][1]["configuration"]["target"],
-                             "https://tools.example.test/remote")
-            self.assertTrue(set(call.json).isdisjoint(aim_proxies.STUDIO_API_READ_ONLY))
-            self.assertEqual((call.json["visibility"], call.json["lifecycleState"]), ("PUBLIC", "STARTED"))
+        endpoints = flowed.json["endpointGroups"][0]["endpoints"]
+        self.assertEqual(endpoints[0]["configuration"]["target"], "http://sandbox:8082/customers?region=eu")
+        self.assertEqual(endpoints[1]["configuration"]["target"], "https://tools.example.test/remote")
+        self.assertTrue(set(flowed.json).isdisjoint(aim_proxies.STUDIO_API_READ_ONLY))
+        self.assertEqual((flowed.json["visibility"], flowed.json["lifecycleState"]), ("PUBLIC", "STARTED"))
         self.platform.calls.clear()
         self.seed()
         self.assertEqual(self.platform.changes(), [])
 
-    def test_loopback_hosts_keep_the_path_and_query_and_other_targets_stay_unchanged(self):
-        for target in ("http://localhost:43182/customers?region=eu", "http://127.0.0.1:8082/customers?region=eu"):
-            with self.subTest(target=target):
-                self.assertEqual(aim_proxies.gateway_target(target, "http://gateway:8082/"),
-                                 "http://gateway:8082/customers?region=eu")
-        for target in ("https://tools.example.test/remote", "http://gateway:8082/customers"):
-            self.assertEqual(aim_proxies.gateway_target(target, "http://gateway:8082"), target)
+    def test_shared_studio_keeps_the_generated_target_even_with_a_gateway_setting(self):
+        self.file()
+        self.seed()
+        self.assertEqual(self.api()["endpointGroups"][0]["endpoints"][0]["configuration"]["target"], self.TARGET)
+        self.assertEqual(self.platform.sent("PUT", V2 + "/apis/studio-1"), [])
+
+    def test_other_loopback_ports_and_non_tool_endpoints_stay_unchanged(self):
+        self.env(SANDBOX_STUDIO_PORTAL_URL="http://localhost:43182", SANDBOX_STUDIO_GATEWAY_URL="http://sandbox:8082")
+        self.seed()
+        groups = self.api()["endpointGroups"]
+        groups[0]["endpoints"].append({"configuration": {"target": "http://localhost:8082/other"}})
+        groups.append({"type": "http-proxy", "endpoints": [{"configuration": {"target": self.TARGET}}]})
+        self.platform.calls.clear()
+        self.seed()
+        self.assertEqual(self.platform.changes(), [])
+        self.assertEqual(groups[0]["endpoints"][-1]["configuration"]["target"], "http://localhost:8082/other")
+        self.assertEqual(groups[1]["endpoints"][0]["configuration"]["target"], self.TARGET)
 
     def test_a_second_run_makes_no_write_when_the_key_flows_and_target_match(self):
         self.seed()
@@ -1074,9 +1082,10 @@ class PlainStudioToolSetup(Seed):
     def test_the_access_path_routes_its_target_too_and_the_next_run_writes_nothing(self):
         self.seed_files({"aim/studios/tools.yaml": studio_test.STUDIO})
         self.env(**studio_test.SETTINGS)
+        self.env(SANDBOX_STUDIO_PORTAL_URL="http://localhost:43182", SANDBOX_STUDIO_GATEWAY_URL="http://sandbox:8082")
         self.seed()
         self.assertEqual(self.api()["endpointGroups"][0]["endpoints"][0]["configuration"]["target"],
-                         "http://gateway:8082/customers?region=eu")
+                         "http://sandbox:8082/customers?region=eu")
         self.platform.calls.clear()
         self.seed()
         self.assertEqual(self.platform.changes(), [])

@@ -182,8 +182,18 @@ class Independent(Case):
         published = prepared["services"]["apim-gateway"]["ports"][0]["published"]
         self.assertEqual(prepared["services"]["apim-management-api"]["environment"]["gravitee_portal_entrypoint"],
                          "http://localhost:" + published)
-        self.assertEqual(prepared["services"]["a-seed"]["environment"]["GATEWAY_INTERNAL_URL"], "http://apim-gateway:8082")
+        env = prepared["services"]["a-seed"]["environment"]
+        self.assertEqual(env["GATEWAY_INTERNAL_URL"], "http://apim-gateway:8082")
+        self.assertEqual(env["SANDBOX_STUDIO_PORTAL_URL"], "http://localhost:" + published)
+        self.assertEqual(env["SANDBOX_STUDIO_GATEWAY_URL"], "http://apim-gateway:8082")
         self.assertNotEqual(published, "8082")
+
+    def test_only_the_sandbox_gateway_host_port_is_given_to_the_studio_seed(self):
+        for host in ("http://localhost:8082", "http://localhost:8090", "https://gateway.example.test:43182"):
+            with self.subTest(host=host):
+                config = {"services": {"apim-gateway": {"ports": [{"target": 8082, "published": "43182"}]},
+                           "apim-management-api": {"environment": {"gravitee_portal_entrypoint": host}}}}
+                self.assertIsNone(independent._studio_portal(config))
 
     def test_projects_ports_volumes_networks_built_images_and_mutable_binds_are_private(self):
         a, b = self.prepare("local/a"), self.prepare("local/b")
