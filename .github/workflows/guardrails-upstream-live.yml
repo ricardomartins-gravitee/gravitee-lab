@@ -46,7 +46,10 @@ jobs:
                   self.wfile.write(data)
 
               def do_GET(self):
-                  self.answer({"count": type(self).count})
+                  if self.path.endswith("/models"):
+                      self.answer({"object": "list", "data": [{"id": "fixture-chat", "object": "model"}]})
+                  else:
+                      self.answer({"count": type(self).count})
 
               def do_POST(self):
                   type(self).count += 1
@@ -102,6 +105,7 @@ jobs:
           CONTEXT = "/guardrails-proof/"
           NAME = "Guardrails proof LLM"
           MODEL = "fixture-chat"
+          SOURCE = "Fixture"
           
           # The same native LLM proxy, keyless plan and OpenAI-compatible shape used by Hotels,
           # reduced to one local model with no external accounts.
@@ -164,16 +168,24 @@ jobs:
                   assert "Playground ready" in proc.stdout
               return [line.split()[1:] for line in proc.stdout.splitlines() if line.startswith("TRACE ")]
           
-          def post(prompt):
+          def post(prompt, model):
               return requests.post(GATEWAY + CONTEXT + "chat/completions",
-                                   json={"model": MODEL, "messages": [{"role": "user", "content": prompt}]}, timeout=25)
+                                   json={"model": model, "messages": [{"role": "user", "content": prompt}]}, timeout=25)
           
-          def wait_for_reply(prompt, wanted):
+          def wait_for_reply(prompt, candidates):
               until = monotonic() + 55
               while True:
-                  response = post(prompt)
-                  if response.status_code == wanted or monotonic() >= until:
-                      return response
+                  listing = requests.get(GATEWAY + CONTEXT + "models", timeout=15)
+                  if listing.ok:
+                      models = listing.json().get("data") or []
+                      candidates = tuple(dict.fromkeys([*(m["id"] for m in models if "id" in m), *candidates]))
+                  for name in candidates:
+                      response = post(prompt, name)
+                      if response.status_code == 200:
+                          return response, name
+                  if monotonic() >= until:
+                      print("Gateway model list:", listing.status_code, listing.text[:400], flush=True)
+                      return response, name
                   sleep(2)
           
           def model_count():
@@ -195,6 +207,14 @@ jobs:
           with TemporaryDirectory(prefix="guardrails-live-") as folder:
               root = Path(folder)
               put_file(root, "apim/apis/guardrails-proof.json", EXPORT)
+              put_file(root, "aim/model-sources/fixture.yml", {"name": SOURCE, "kind": "custom",
+                       "baseUrl": "${FIXTURE_MODEL_URL}/v1", "format": "OPEN_AI_COMPATIBLE", "auth": {"type": "NONE"}})
+              put_file(root, "aim/models/fixture-chat.yml", {"entityId": MODEL, "source": SOURCE,
+                       "definition": {"name": "Fixture chat", "queryName": MODEL, "family": "fixture",
+                                      "contextWindow": 32768, "capabilities": ["text"],
+                                      "pricing": {"inputPer1M": 1, "outputPer1M": 1, "currency": "USD"}}})
+              put_file(root, "aim/llm-proxies/fixture.yml", {"api": NAME, "providers": [
+                       {"source": SOURCE, "models": [{"model": MODEL}]}]})
               put_file(root, "aim/guardrails/prompt.yml", guardrail("Hotels-style prompt check", "REQUEST", "FIXTURE_REQUEST_BLOCK"))
               put_file(root, "aim/guardrails/reply.yml", guardrail("Hotels-style reply check", "RESPONSE", "FIXTURE_RESPONSE_BLOCK"))
           
@@ -205,7 +225,7 @@ jobs:
               records = json.loads(original)
               [api] = [x["id"] for x in records if x["kind"] == "api"]
               rails = {x["name"]: x["id"] for x in records if x["kind"] == "guardrail"}
-              assert len(records) == 3 and len(rails) == 2, records
+              assert len(rails) == 2 and any(x["kind"] == "model" for x in records), records
           
               attachments = get(f"{AIM}/llm-proxies/{api}/guardrails")
               attachments.raise_for_status()
@@ -217,15 +237,21 @@ jobs:
                   assert live.json().get("lifecycleState") == "DEPLOYED"
               print("Both Guardrails are deployed and attached in their declared phase.", flush=True)
           
-              allowed = wait_for_reply("ordinary fixture prompt", 200)
+              held = get(f"{APIS}/{api}")
+              held.raise_for_status()
+              endpoints = [(ep["name"], ep.get("configuration", {}).get("models"))
+                           for group in held.json()["endpointGroups"] for ep in group.get("endpoints", [])]
+              print("Published endpoint model names:", endpoints, flush=True)
+              names = tuple(dict.fromkeys([MODEL, *(model["name"] for _, models in endpoints for model in models or [])]))
+              allowed, active_model = wait_for_reply("ordinary fixture prompt", names)
               print("Allowed prompt:", allowed.status_code, allowed.text[:240], flush=True)
               assert allowed.status_code == 200 and "fixture safe reply" in allowed.text
               before = model_count()
-              denied = post("FIXTURE_REQUEST_BLOCK")
+              denied = post("FIXTURE_REQUEST_BLOCK", active_model)
               print("Request Guardrail:", denied.status_code, denied.text[:240], flush=True)
               assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
               assert model_count() == before, "The denied input reached the model"
-              denied = post("send a flagged fixture reply")
+              denied = post("send a flagged fixture reply", active_model)
               print("Response Guardrail:", denied.status_code, denied.text[:240], flush=True)
               assert denied.status_code == 400 and "guardrail_blocked" in denied.text, denied.text
               assert "FIXTURE_RESPONSE_BLOCK" not in denied.text and model_count() == before + 1
