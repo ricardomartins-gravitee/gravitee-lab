@@ -275,6 +275,7 @@ their meaning and defaults in [Settings](playgrounds.md#settings):
 | Gamma | `AIM_GAMMA_URL`, `AIM_AUTOMATION_URL` |
 | OpenFGA | `OPENFGA_API_URL` |
 | The gateway | `GATEWAY_INTERNAL_URL`, `SEED_WAIT_GATEWAY`, `GATEWAY_READY_TIMEOUT`, `GATEWAY_SYNC_SECONDS`, `LLM_PROBE_KEY` |
+| Sandbox Studio tool routing | `SANDBOX_STUDIO_PORTAL_URL`, `SANDBOX_STUDIO_GATEWAY_URL` (set by the sandbox launcher) |
 | Kubernetes | `KUBECONFIG` |
 | Redis, for refills | `REDIS_URL`, `REDIS_PASSWORD` |
 | The run | `SEED_PROTECTIONS`, `READY_TIMEOUT`, `SEED_WORKERS`, `SEED_DIR`, `STATE_DIR` |

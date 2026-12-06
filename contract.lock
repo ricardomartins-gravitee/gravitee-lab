@@ -1,4 +1,4 @@
-contract 13
+contract 14
 contract_min 1
 core.service alert-engine health=yes networks=internal since=1
 core.service am-gateway port=8092 health=yes networks=edge,internal since=1
@@ -170,6 +170,8 @@ seed.setting OPENFGA_API_URL since=1
 seed.setting READY_TIMEOUT since=1
 seed.setting REDIS_PASSWORD since=1
 seed.setting REDIS_URL since=1
+seed.setting SANDBOX_STUDIO_GATEWAY_URL since=14
+seed.setting SANDBOX_STUDIO_PORTAL_URL since=14
 seed.setting SEED_DIR since=1
 seed.setting SEED_PROTECTIONS since=1
 seed.setting SEED_WAIT_GATEWAY since=1
