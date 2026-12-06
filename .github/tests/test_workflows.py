@@ -126,7 +126,16 @@ class E2ETest(unittest.TestCase):
 
     def test_the_commit_is_checked_by_the_same_step_where_it_holds_the_license_as_where_the_shell_tests_run_it(self):
         marker = "The change is the one that was read"
-        self.assertEqual(*(re.sub(r"(?m)^\s*#.*\n", "", step_with(self.jobs[name], marker)) for name in ("plan", "e2e")))
+        runners = ("plan", "manifests", "e2e")   # every job that runs the change's code
+        texts = {re.sub(r"(?m)^\s*#.*\n", "", step_with(self.jobs[name], marker)) for name in runners}
+        self.assertEqual(len(texts), 1, "the same step in each")
+        for name in runners:
+            with self.subTest(job=name):
+                found = steps(self.jobs[name])
+                check = next(i for i, one in enumerate(found) if marker in one)
+                first = next(i for i, one in enumerate(found)
+                             if re.search(r"lab/|working-directory: lab\b", one) and "actions/checkout@" not in one)
+                self.assertLess(check, first, "the commit is checked before any of its code runs")
 
     def test_only_the_night_may_write(self):
         writers = [name for name, body in self.jobs.items() if re.search(r"(?m)^\s+[a-z-]+: write$", body)]
@@ -135,6 +144,13 @@ class E2ETest(unittest.TestCase):
 
     def test_an_engine_without_a_catalog_to_try_says_so_and_runs_nothing(self):
         self.assertIn("if: needs.prepare.outputs.skip != 'true'", self.jobs["plan"])
+
+    def test_the_night_is_reported_when_it_failed_or_passed_with_something_tried(self):
+        body = self.jobs["nightly"]
+        self.assertIn("needs: [prepare, result]", body)
+        self.assertIn("github.event_name == 'schedule'", body)
+        self.assertIn("(needs.result.result == 'failure' || (needs.result.result == 'success' && needs.prepare.outputs.skip != 'true'))",
+                      " ".join(body.split()), "a cancelled night says nothing, and one with no catalog closes nothing")
 
     def test_the_check_to_require_is_named_as_it_always_was_and_waits_for_everything(self):
         """The name that the documentation, a ruleset and the audit of the settings ask for, which always reports."""
@@ -161,9 +177,10 @@ class ShellTest(unittest.TestCase):
         self.output.write_text("", encoding="utf-8")
         self.bin = self.folder / "bin"
         self.bin.mkdir()
-        # python3 is a program that says how it was called, and ends as it is told to
+        # python3 is a program that says how it was called, prints STUB_SAY, and ends as it is told to
         stub = self.bin / "python3"
-        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\nexit "${STUB_EXIT:-0}"\n', encoding="utf-8")
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\n[ -z "$STUB_SAY" ] || printf "%s\\n" "$STUB_SAY"\n'
+                        'exit "${STUB_EXIT:-0}"\n', encoding="utf-8")
         stub.chmod(0o755)
         self.log = self.folder / "called"
 
@@ -264,14 +281,18 @@ class StepsShellTest(ShellTest):
 
     def test_not_tried_is_a_warning_and_a_failure_is_one(self):
         text = self.step("e2e", "Try it")
-        for code, wanted in ((0, 0), (1, 1), (2, 0), (3, 3), (130, 130)):
-            with self.subTest(code=code):
-                done = self.execute(text, {"ITEM": "playground:x", "TESTED": ""}, stub_exit=code)
+        warned = "::warning title=playground:x not tried::It needs a license"
+        # 2 with no warning is argparse refusing the command line, or a script Python cannot open
+        for code, said, wanted in ((0, "", 0), (1, "", 1), (2, warned, 0), (2, "", 2), (2, f"a log line {warned}", 2), (3, "", 3),
+                                   (130, "", 130)):
+            with self.subTest(code=code, said=said):
+                done = self.execute(text, {"ITEM": "playground:x", "TESTED": "", "STUB_SAY": said}, stub_exit=code)
                 self.assertEqual(done.returncode, wanted)
+                self.assertIn(said, done.stdout)
         self.execute(text, {"ITEM": "playground:@hub/x", "TESTED": "1"})
-        self.assertEqual(self.called(), ["-I", "lab-ui/server.py", "--e2e", "playground:@hub/x", "--tested", "1"])
+        self.assertEqual(self.called(), ["-I", "-u", "lab-ui/server.py", "--e2e", "playground:@hub/x", "--tested", "1"])
         self.execute(text, {"ITEM": "playground:x", "TESTED": ""})
-        self.assertEqual(self.called(), ["-I", "lab-ui/server.py", "--e2e", "playground:x"], "no set: the defaults of the core")
+        self.assertEqual(self.called(), ["-I", "-u", "lab-ui/server.py", "--e2e", "playground:x"], "no set: the defaults of the core")
 
     def test_the_commit_that_was_read_is_the_one_that_is_tried(self):
         if not shutil.which("git"):
@@ -303,6 +324,31 @@ class StepsShellTest(ShellTest):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.folder / "lab" / ".env").read_text(encoding="utf-8"), "\nGRAVITEE_LICENSE=s3cr3t-value\n")
         self.assertNotIn("s3cr3t-value", done.stdout + done.stderr)
+
+    def test_a_night_that_fails_opens_or_adds_to_the_issue_and_one_that_passes_closes_it_with_its_run(self):
+        text = self.step("nightly", "Open, update or close the issue")
+        gh = self.bin / "gh"   # says how it was called; `issue list` answers the open issue it is given
+        gh.write_text('#!/bin/sh\nprintf "%s|" "$@" >> "$GH_LOG"; echo >> "$GH_LOG"\n'
+                      '[ "$1 $2" != "issue list" ] || printf "%s" "$GH_OPEN"\n', encoding="utf-8")
+        gh.chmod(0o755)
+        run = "https://github.com/acme/lab/actions/runs/7"
+        for result, open_issue, wanted in (("failure", "", "issue|create|"), ("failure", "103", "issue|comment|103|"),
+                                           ("success", "103", "issue|close|103|"), ("success", "", None)):
+            with self.subTest(result=result, open=open_issue):
+                log = self.folder / f"gh-{result}-{open_issue}"
+                done = self.execute(text, {"RESULT": result, "RUN": run, "GH_OPEN": open_issue, "GH_LOG": str(log),
+                                           "GITHUB_REPOSITORY": "acme/lab"})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                calls = log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual([call.split("|")[:2] for call in calls[:2]], [["label", "create"], ["issue", "list"]])
+                acted = calls[2:]
+                if wanted is None:
+                    self.assertEqual(acted, [], "a night that passes with no issue open writes nothing")
+                    continue
+                self.assertEqual(len(acted), 1)
+                self.assertTrue(acted[0].startswith(wanted), acted[0])
+                self.assertIn(run, acted[0], "the issue links the run")
+                self.assertIn("passed" if result == "success" else "failed", acted[0])
 
     def test_the_result_passes_when_nothing_had_to_run_and_fails_when_a_job_that_had_to_run_did_not(self):
         text = self.step("result", "needs.plan.result")
@@ -514,7 +560,7 @@ class ComposeTest(unittest.TestCase):
 
     def test_the_compose_ci_installs_is_the_oldest_the_lab_accepts(self):
         pinned = re.search(r"default:\s*v(\d+)\.(\d+)\.\d+", (ROOT / ".github/actions/compose/action.yml").read_text())
-        minimum = re.search(r"^COMPOSE_MIN = \((\d+), (\d+)\)", (ROOT / "lab-ui/lab_ui/library/machine.py").read_text(), re.M)
+        minimum = re.search(r"^COMPOSE_MIN = \((\d+), (\d+)\)", (ROOT / "lab-ui/lab_ui/docker/compose.py").read_text(), re.M)
         self.assertTrue(pinned and minimum)
         self.assertEqual(pinned.groups(), minimum.groups(), "the release CI installs is the Lab's minimum")
 

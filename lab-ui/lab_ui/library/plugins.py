@@ -431,7 +431,7 @@ def up(job, project, names, files=()):
         for name in sorted((name for name in names if name in product["services"]), key=order.get, reverse=True):
             (together if all(name in depends[other] for other in together) else alone).append(name)
     started = set()
-    for name in sorted(alone, key=order.get):
+    for name in sorted(set(alone), key=order.get):   # once each: a service may load the plugins of two products
         group = sorted(({name} | depends[name]) - started)
         started.update(group)
         job.exec([*command, *group])

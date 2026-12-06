@@ -176,6 +176,11 @@ pull requests:
 | `nightly.yml` | Every night, on `main` | The Lab's `main`, ahead of its next release, still reads the catalog (an early warning), the standard files are the newest Lab's, the links of the guides answer, the rules of `main` are still the standard's, and the published images have no fixable critical flaw. A run that fails opens an issue, or adds to the one that is open |
 | `publish.yml` | A push to `main` and a release tag | Builds and publishes the images that changed, and a GitHub release on a tag. It exists only once `catalog.yml` sets `images`: until then nothing is published |
 
+`publish.yml` signs in to the registry with the job's own token, which any workflow of the repository can be given. The hardened
+option leaves the package to the environment `publish` alone: in the settings of the package, *Manage Actions access*, remove the
+repository, then store a token that writes the package as `REGISTRY_TOKEN`, a secret of the environment `publish` only, never of the
+repository. `make settings` lists the first step (`packages.actions_access`).
+
 ### The scan of the images
 
 The scanner the Lab pins (Trivy, by digest, in `lab-ui/lab_ui/catalogs/ci/tools/Dockerfile` of the Lab) reads every image twice. A pull
@@ -199,9 +204,10 @@ workflows in as a reviewed pull request.
 ### Gravitee versions
 
 Every 30 minutes `versions.yml` tries each playground on the releases of Gravitee it does not say it was tested with yet: the newest
-release of each of the five newest minor versions, and a pre-release above them all. A version below what the playground requires
-(`requires.images`) is never tried, nor a set it has already, nor a playground whose sets are builds of its own (`amp-demo-latest`,
-a registry other than Docker Hub's). Each one starts on a machine with no lab, with the license, as the end-to-end run does.
+release of each of the five newest minor versions, and a pre-release above them all, once every image that version starts has it
+(Gravitee publishes the images of a release one after the other). A version below what the playground requires (`requires.images`)
+is never tried, nor a set it has already, nor a playground whose sets are builds of its own (`amp-demo-latest`, a registry other
+than Docker Hub's). Each one starts on a machine with no lab, with the license, as the end-to-end run does.
 
 What works is written in the playground's `tested`: a newer release replaces the set of its minor version, a minor version that
 falls out of the five newest goes, and a pre-release goes once a release of its minor version is there. The workflow commits that to
@@ -212,7 +218,8 @@ the date and, for a set that fails, its run. A set that fails opens an issue lab
 Gravitee (*Northwind Travel does not work on Gravitee 4.14*), or comments on the one that is open, and a set of that minor version that works
 closes it. A set that failed is not tried again while the playground's folder and the Lab are the ones it failed on: change the
 playground, or move the catalog to a newer Lab, and the next run tries it again. A run whose plan or record fails, on the network for
-instance, opens the issue *The workflow Gravitee versions did not finish*, and the next run that finishes closes it.
+instance, opens the issue *The workflow Gravitee versions did not finish*, besides those of the sets that failed, and the next run that
+finishes closes it.
 
 The commit and the tag go past the rules of `main` and of the tags with a deploy key: the rulesets of the standard let a deploy key
 through, and two more, `history.json` and `tag-history.json`, which no deploy key passes, keep it from deleting or rewriting `main`
@@ -290,8 +297,9 @@ The Lab pins the standard's files by commit in `.github/standard.json`; when the
 python3 lab-ui/catalog.py upgrade .
 ```
 
-prints the plan (`--write` writes it in place, for you to commit), and `upgrade --fleet OWNER --lab-ref COMMIT` opens one pull request per
-catalog of an owner. A managed file that someone edited by hand is reported (`SD02`) and never overwritten silently.
+prints the plan (`--write` writes it in place, for you to commit), and `upgrade --fleet OWNER --lab-ref COMMIT` (or `latest`)
+opens one pull request per catalog of an owner. A managed file that someone edited by hand is reported (`SD02`) and never
+overwritten silently.
 
 The pin, `lab.ref`, is the commit of a release of the Lab (a tag `vX.Y.Z` or `vX.Y.Z-rev.N` on its `main`), and CI refuses any
 other (`SD11`): a catalog is checked with a Lab that people run, so what passes its CI works on that release and every later one. To use what a

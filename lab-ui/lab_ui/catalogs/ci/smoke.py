@@ -11,20 +11,21 @@ For each unit the trust policy judged OK (`ci.load`, the same reading the build 
    of another unit (also `links`, `volumes_from` and `service:` modes), then a service that runs once for services that are all left
    out (they wait for it with `service_completed_successfully`): alone it would only exit. That is standard Compose and no new label:
    in a bank, the MCP server with no dependency is started and the agent that needs both gateways is left to the end-to-end run.
-2. A unit that needs settings (Compose cannot read it without a setting that has no default), a license
-   (`x-gravitee.requires.license`) or a remote platform (`x-gravitee.gateway`: it runs the gateway of a platform, and works only
-   with that platform's token) is **not tried**: said (SM03, a warning) and never taken for a pass, the convention of the
-   engine's `e2e.py`, whose exit code 2 is "not tried".
+2. A unit that needs settings (Compose cannot read it without a setting that has no default, or it requires a `${NAME}`, which
+   the smoke never gives), a license (`x-gravitee.requires.license`) or a remote platform (`x-gravitee.gateway`: it runs the
+   gateway of a platform, and works only with that platform's token) is **not tried**: said (SM03, a warning) and never taken for a
+   pass, the convention of the engine's `e2e.py`, whose exit code 2 is "not tried".
 3. The bind directories the unit keeps its state in (`.state/` inside its own folder) are made, mode 777, as the Lab's `make init`
    did, then `docker compose -p catalog-smoke-<unit> -f docker-compose.yml -f on.yml up -d --wait --wait-timeout 240 --no-build
    --pull missing --no-deps <services>` runs in a temporary project of this process in which the catalog is linked (the way `check`
    reads a folder: nothing is linked into the Lab and nothing of it is written), with the build environment of 5.5. The services
    start in waves, one for each level of `depends_on` among them, so that a service never starts before what it waits for. A unit
-   with no dependency among its services is one wave, and one command.
+   with no dependency among its services is one wave, and one command. A service that builds and has no image starts from the
+   image `ci build` built and tested (`build.local_tag`), tagged first with the name Compose looks for (`<project>-<service>`).
 4. `--wait` ends when the services are healthy (or running, when they have none); any exit is a failure. They are looked at again
    after a few seconds, so a service that dies right after it started is found too. On failure the last 60 lines of the log of each
    container that is not up are printed (between `::stop-commands::` and its token: they are a stranger's program's words).
-5. Always `down -v --remove-orphans`, whatever happened.
+5. Always `down -v --remove-orphans`, whatever happened, and the names given to the images of step 3 removed (`down` leaves them).
 
     SM01  {service} was not healthy after 240 s        an error
     SM02  {service} exited with {code}                 an error
@@ -40,17 +41,20 @@ import hashlib
 import json
 import os
 import re
+import stat
 import time
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from ...library import check
+from ...library.project import LICENSE_LABEL
 from ...docker import compose, testlab
 from ... import paths
 from .. import report
 from ..report import Problem
-from . import (Loaded, Refused, Unavailable, conclude, docker_ready, entry, fence, load, parse_units, parsed, parser, problem,
-               refusals, run_docker, seconds, tail)
+from . import (COMPOSE_GONE, DOCKER_DOWN_FIX, Loaded, Refused, Unavailable, catalog_of, conclude, docker_ready, entry, fence, load,
+               parse_units, parsed, parser, problem, refusals, run_docker, seconds, tail)
+from .build import local_tag
 
 WAIT = 240          # seconds `up --wait` gives the services of a wave to become healthy
 SETTLE = 5          # seconds a started wave is given before it is looked at again
@@ -58,7 +62,6 @@ UP_TIMEOUT = 900    # seconds for one `up`: the wait, and what is pulled before 
 LOG_LINES = 60      # lines of the log of a container that is not up
 SEED = "seed"
 ROLE = "io.gravitee.role"
-LICENSE_LABEL = "io.gravitee.license"
 STATE = ".state"
 STATE_FOLDERS = 100   # the most state folders a unit has made for it: a handful is what a unit names
 PROJECT = "catalog-smoke"
@@ -199,6 +202,14 @@ def select(unit: Loaded) -> Selection:
     return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
 
 
+def nameless(unit: Loaded, services: Sequence[str]) -> List[str]:
+    """The services among these that build and have no image: Compose starts them from the image `<project>-<service>`, which
+    `ci build` did not make (it built them as `local_tag`)."""
+    config = (unit.config.get("services") if isinstance(unit.config, dict) else None) or {}
+    return [name for name in services
+            if isinstance(config.get(name), dict) and config[name].get("build") is not None and not config[name].get("image")]
+
+
 def project_name(unit: Loaded) -> str:
     """The Compose project of the smoke of a unit: `catalog-smoke-<kind>-<name>`, or, for a name too long for a container name,
     the first twelve characters of its hash."""
@@ -252,7 +263,7 @@ def make_state(unit: Loaded, wanted: Sequence[str]) -> List[str]:
                 continue
             except OSError:
                 break
-            if not os.path.isdir(here) or os.path.islink(here) or info.st_mode & 0o170000 == 0o120000:
+            if not stat.S_ISDIR(info.st_mode):   # (lstat: a link is not a folder, whatever it points to)
                 break
     return made
 
@@ -274,17 +285,7 @@ def project_session(folder: str):
     """The default session: the folder is linked into a temporary copy of the Lab's project (`check.temporary_link`) for the length
     of the block, as `check` reads it, so the units' relative paths (the seeder, a sibling's folder) are what the Lab sees and
     nothing is linked into the Lab or written to it. The catalogs the unit includes from have to be the Lab's own."""
-    from .. import defaults, registry
-    summary = check.folder_summary(folder)
-    ns = summary.get("id")
-    if not isinstance(ns, str) or not re.fullmatch(paths.NS, ns):
-        raise Unavailable("catalog.yml gives no id this machine can use, so its units were not started: make check says why")
-    try:
-        registry.check_namespace(ns, listed=[one["id"] for one in defaults.read()])
-        needs = sorted(summary.get("requires_catalogs") or {})
-        check.needs_here(ns, needs, registry.inputs())
-    except (registry.CatalogError, check.Unavailable) as error:
-        raise Unavailable(str(getattr(error, "message", None) or error)) from None
+    ns, needs = catalog_of(folder, "started")
     with check.temporary_link(folder, ns, needs) as linked:
         configs = {}
         def files(unit: Loaded) -> List[str]:
@@ -367,6 +368,32 @@ class Docker:
     def __init__(self, project: str, session: Session, runner: Optional[Callable]):
         self.project, self.session, self.runner = project, session, runner
         self.prepared = False
+        self.aliases = {}
+
+    def image_id(self, name):
+        code, out, _ = run_docker(["docker", "image", "ls", "--no-trunc", "--filter", f"reference={name}",
+                                  "--format", "{{.ID}}"], timeout=60, runner=self.runner)
+        if code:
+            raise Unavailable("Docker could not verify ownership of a smoke test image")
+        return out.strip()
+
+    def tag(self, unit, service):
+        alias = f"{self.project}-{service}"
+        if self.session.guard and self.image_id(alias):
+            raise Unavailable(f"The smoke test would replace an existing image tag, {alias}")
+        code, _, _ = run_docker(["docker", "image", "tag", local_tag(unit.key, service), alias], timeout=60, runner=self.runner)
+        if code:
+            raise Unavailable("the image of " + report.printable(unit.key) + " " + report.printable(service)
+                              + " is not here: build it first (catalog.py ci build)")
+        self.aliases[alias] = self.image_id(alias) if self.session.guard else None
+
+    def untag(self):
+        for alias, expected in self.aliases.items():
+            if self.session.guard and (not expected or self.image_id(alias) != expected):
+                raise Unavailable(f"The smoke test image tag changed, {alias}")
+            code, _, _ = run_docker(["docker", "image", "rm", alias], timeout=60, runner=self.runner)
+            if code:
+                raise Unavailable(f"The smoke test could not remove its image tag, {alias}")
 
     def compose(self, unit: Loaded, *words: str, timeout: float = 120) -> Tuple[int, str, str]:
         files = self.session.files(unit)
@@ -410,12 +437,14 @@ def start_unit(unit: Loaded, selection: Selection, docker: Docker, sleep: Callab
     logs: Dict[str, List[str]] = {}
     started: List[str] = []
     for wave in selection.waves:
+        for name in nameless(unit, wave):
+            docker.tag(unit, name)
         code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
         text = said + "\n" + out
         if code == 127 or compose.missing(text):
-            raise Unavailable("Docker Compose 5 was not found: " + compose.NO_COMPOSE)
+            raise Unavailable(COMPOSE_GONE)
         if compose.unreachable(text):
-            raise Unavailable("Docker is not running: start Docker Desktop (or the docker service), then run it again")
+            raise Unavailable(DOCKER_DOWN_FIX)
         if code == 0:
             sleep(SETTLE)   # (a service with no health check is "running" the moment it starts: it may still die)
         states = state_of(docker.ps(unit), wave)
@@ -484,8 +513,8 @@ def main(argv, out, err, **seams) -> int:
     outcomes: List[Outcome] = []
     for each in loading.refused:
         if needs_settings(each):
-            problems.append(problem("SM03", each.file, unit=f"{each.kind}:{each.name}"))
-            outcomes.append(Outcome(f"{each.kind}:{each.name}", "not_tried", (), 0.0, "it needs settings or a license"))
+            problems.append(problem("SM03", each.file, unit=each.key))
+            outcomes.append(Outcome(each.key, "not_tried", (), 0.0, "it needs settings or a license"))
         else:
             problems += refusals([each], "tried")
     logs: Dict[str, List[str]] = {}
@@ -494,11 +523,11 @@ def main(argv, out, err, **seams) -> int:
         if unit.kind == "setup":   # (it only includes: its units are the ones that start, when they are touched)
             outcomes.append(Outcome(unit.key, "nothing", (), 0.0, "it only includes other units"))
             continue
-        selection = select(unit)
         if unit.needs_credentials:
             problems.append(problem("SM03", unit.file, unit=unit.key))
             outcomes.append(Outcome(unit.key, "not_tried", (), 0.0, "it needs settings or a license"))
             continue
+        selection = select(unit)
         if not selection.waves:
             why = "; ".join(f"{report.printable(name)}: {why}" for name, why in selection.left[:3]) or "it has no service of its own"
             outcomes.append(Outcome(unit.key, "nothing", (), 0.0, why))
@@ -517,8 +546,9 @@ def main(argv, out, err, **seams) -> int:
                     stuck = docker.down(unit)   # whatever happened, nothing is left running
                     if stuck:
                         raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
+                    docker.untag()
         except check.ComposeGone:
-            raise Unavailable("Docker Compose 5 was not found: " + compose.NO_COMPOSE) from None
+            raise Unavailable(COMPOSE_GONE) from None
         spent = time.monotonic() - started_at
         problems += result.problems
         logs.update({f"{unit.key} {name}": lines for name, lines in result.logs.items()})
