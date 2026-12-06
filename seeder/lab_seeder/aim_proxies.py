@@ -468,7 +468,8 @@ def check_studio_flows(spec, path):
         raise SeedError(f"{path}: studio flow names must be unique")
     if any(flow["name"] in (FGA_FLOW, APPROVAL_FLOW) or flow_uses(flow, APPROVAL) for flow in flows):
         raise SeedError(f"{path}: configure the studio's authorization and human approval through their settings")
-    if any(flow_uses(flow, PEP) for flow in flows) and ("access" in spec or spec.get("fga") is not False):
+    if any(flow_uses(flow, PEP) for flow in flows) and (
+            "access" in spec or not isinstance(spec.get("plan"), dict) or spec.get("fga") is not False):
         raise SeedError(f"{path}: a custom {PEP} flow requires a studio with a plan and fga: false")
 
 
