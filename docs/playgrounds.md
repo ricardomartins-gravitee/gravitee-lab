@@ -744,9 +744,6 @@ upstreamAuth:
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
 ```
 
-The seed service's `GATEWAY_INTERNAL_URL` corrects a loopback tool target, preserving its API path and query.
-Both studio shapes get this target correction after saving the specification.
-
 Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,
 or set `tags: []` to clear them:
 

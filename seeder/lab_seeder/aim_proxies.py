@@ -57,7 +57,6 @@ seed/apim/subscriptions is: the kill switch of an agent reaches its tools too.
 import copy
 import json
 import os
-from urllib.parse import urlsplit
 
 from . import controls
 from . import gamma
@@ -101,17 +100,6 @@ VERSION_KEYS = ("supportedProtocolVersions", "protocolVersion")
 PROXY_VERSION_KEYS = ("supportedProtocolVersions", "endpointProtocolVersions")   # of an MCP proxy file
 # What a subscription of a studio's file may say
 SUBSCRIPTION_KEYS = ("application", "plan", "apiKey")
-
-
-def gateway_target(target, internal):
-    """The tools-http address the gateway can call, keeping the API path when Gravitee copied a loopback portal port."""
-    url = urlsplit(target)
-    if url.hostname not in ("localhost", "127.0.0.1"):
-        return target
-    suffix = url.path or ""
-    if url.query:
-        suffix += "?" + url.query
-    return internal.rstrip("/") + suffix
 
 
 def check_upstream_auth(spec, where):
@@ -718,7 +706,7 @@ class McpProxies:
                 record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
         api_id = found["id"]
-        changed = self.checks(api_id, name, spec, bool(spec.get("fga")), route=True)
+        changed = self.checks(api_id, name, spec, bool(spec.get("fga")))
         self.deploy(api_id, changed or recomposed)
         self.subscribe(api_id, name, subscriptions)
         return api_id
@@ -788,28 +776,6 @@ class McpProxies:
         return [{"catalogSourceId": self.api_source(entry["api"]),
                  "upstreamAuth": {key: value for key, value in entry.items() if key != "api"}}
                 for entry in spec.get("upstreamAuth") or []]
-
-    def route_http_backends(self, api_id):
-        """Correct loopback tool targets after the specification save derives them from the portal entrypoint."""
-        internal = os.getenv("GATEWAY_INTERNAL_URL", "").strip()
-        if not internal:
-            return False
-        api = self.g.v2.get(f"/apis/{api_id}").json()
-        changed = False
-        for group in api.get("endpointGroups") or []:
-            for endpoint in group.get("endpoints") or []:
-                configuration = endpoint.get("configuration")
-                if not isinstance(configuration, dict) or not isinstance(configuration.get("target"), str):
-                    continue
-                updated = gateway_target(configuration["target"], internal)
-                if updated != configuration["target"]:
-                    configuration["target"] = updated
-                    changed = True
-        if not changed:
-            return False
-        self.g.v2.put(f"/apis/{api_id}", json={key: value for key, value in api.items() if key not in STUDIO_API_READ_ONLY})
-        log(SECTION, "  ✓ API tools call this runtime's gateway")
-        return True
 
     def subscribe(self, api_id, name, subscriptions, kind="MCP studio"):
         """Subscribes each application of the file to its plan of the studio or the proxy (`kind`), unless it holds a
@@ -882,7 +848,6 @@ class McpProxies:
             log(SECTION, f"✓ MCP studio created: {name}")
             changed = True
         api_id = found["id"]
-        changed = self.route_http_backends(api_id) or changed
         changed = self.access(api_id, access) or changed
         authorization = spec.get("authorization")
         check = None if authorization is None else bool(authorization.get("enabled", True))
@@ -922,7 +887,7 @@ class McpProxies:
             changed = True
         return changed
 
-    def checks(self, api_id, studio, spec, check, *, route=False):
+    def checks(self, api_id, studio, spec, check):
         """The switches of the studio, then the flows they wrote, the file's `responseTemplates` (what a client reads when
         the check refuses, GAPL_AUTHZ), its `analytics`, its `categories` and its custom `flows`, each written whole. `check`
         is how the authorization check must be, None to leave it as it is. A switch is turned only when it is not as the file
@@ -939,8 +904,6 @@ class McpProxies:
             log(SECTION, f"  ✓ Authorization check {'on' if check else 'off'}")
             changed = True
         if self.switch_approval(api_id, state, hold):
-            changed = True
-        if route and self.route_http_backends(api_id):
             changed = True
         templates = response_templates(spec, f"MCP studio {spec.get('name')}")
         analytics = read_analytics(spec, f"MCP studio {spec.get('name')}")
