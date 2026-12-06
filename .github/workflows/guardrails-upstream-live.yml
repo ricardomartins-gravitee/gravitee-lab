@@ -23,6 +23,8 @@ jobs:
         with:
           ref: 816be617a021a9f9aaa992217d045e32157d8e4d
           persist-credentials: false
+      - name: Install the Compose release the Lab pins
+        uses: ./.github/actions/compose
       - name: Prepare a fresh Lab and synthetic model
         run: |
           docker --version
@@ -284,7 +286,9 @@ jobs:
           PY
       - name: Run read-only Lab UI smoke
         if: ${{ !cancelled() && matrix.apim == '4.14.4' }}
-        run: make smoke
+        run: |
+          docker compose -f docker-compose.yml -f "$RUNNER_TEMP/guardrail-fixture.yml" rm --stop --force guardrail-model
+          make smoke
       - name: Remove fixture containers, volumes, and networks
         if: always()
         run: |
