@@ -193,6 +193,12 @@ These are the `io.gravitee` labels the Lab UI reads from a service.
 | `io.gravitee.image.tags` | The Docker Hub repository that lists the image's tags, when its own registry lists them badly |
 | `io.gravitee.role` | `seed` marks the service of a playground that creates its data in Gravitee |
 | `io.gravitee.license` | `required` marks a service that exits without a usable license |
+| `io.gravitee.snapshot.flush` | JSON array of arguments for a command inside this container that flushes buffered persistent writes before a sandbox clone |
+
+A snapshot flush command runs after application writers pause and before its datastore pauses. It must return a nonzero
+status when flushing fails. The source resumes if a flush or copy fails. Commands run inside the verified container;
+their arguments are never host shell commands. The core declares flush commands for MongoDB, Elasticsearch and Redis.
+See [playground sandboxes](lab-ui.md#playground-sandboxes) for creation, scope and storage behavior.
 
 A label whose value the Lab acts on takes the values of this table, and a published catalog that gives it another needs a newer
 Gravitee Lab:
@@ -219,7 +225,6 @@ returns before it reads a setting or connects.
 | `apim` | API Management |
 | `apim/settings.yaml` | Environment settings |
 | `apim/apis` | API exports, `.json` |
-| `apim/shared-policy-groups` | Shared policy group exports, `.json`, deployed before their APIs |
 | `apim/applications` | Applications |
 | `apim/categories` | API Management categories of the platform's own environment |
 | `apim/shared-policy-groups` | Shared policy groups, `.json`, deployed before their APIs |
@@ -256,8 +261,6 @@ returns before it reads a setting or connects.
 | `authz/schema.yaml` | The schema, in one file |
 | `controls.yaml` | The protections a lesson switches on |
 | `refills.yaml` | What a lesson spends, given back on every run |
-| `edge` | Edge Management, in Gamma |
-| `edge/configuration.yaml` | Shared Edge Management configuration, in Gamma |
 | `environments` | Environments: a folder per environment, `environments/<id>/`, that holds `environment.yaml`, `settings.yaml`, `users.yaml` and the folders `groups`, `shared-policy-groups`, `apis`, `applications`, `subscriptions` and `portal`, as `apim` does |
 | `k8s` | Kubernetes |
 
@@ -272,6 +275,7 @@ their meaning and defaults in [Settings](playgrounds.md#settings):
 | Gamma | `AIM_GAMMA_URL`, `AIM_AUTOMATION_URL` |
 | OpenFGA | `OPENFGA_API_URL` |
 | The gateway | `GATEWAY_INTERNAL_URL`, `SEED_WAIT_GATEWAY`, `GATEWAY_READY_TIMEOUT`, `GATEWAY_SYNC_SECONDS`, `LLM_PROBE_KEY` |
+| Sandbox Studio tool routing | `SANDBOX_STUDIO_PORTAL_URL`, `SANDBOX_STUDIO_GATEWAY_URL` (set by the sandbox launcher) |
 | Kubernetes | `KUBECONFIG` |
 | Redis, for refills | `REDIS_URL`, `REDIS_PASSWORD` |
 | The run | `SEED_PROTECTIONS`, `READY_TIMEOUT`, `SEED_WORKERS`, `SEED_DIR`, `STATE_DIR` |

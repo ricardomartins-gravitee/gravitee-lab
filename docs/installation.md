@@ -179,11 +179,26 @@ Run `make init` once before a `docker compose` command that you type yourself: `
 ## Stop, update, remove
 
 - **Stop the Lab UI**: press Ctrl+C in its terminal. The containers keep running.
-- **Stop the containers**: run `gravitee-lab stop` (`make stop` in the clone), or click **Stop** on the Containers page. The
-  data stays.
+- **Stop Shared Lab**: run `gravitee-lab stop` (`make stop` in the clone), or click **Stop** in the Shared Lab view
+  of Containers. The data stays. Stop private instances separately in **Monitor > Sandboxes**.
 - **Update**: click **Update** in the menu when a newer version is out ([Versions of the Lab](lab-ui.md#versions-of-the-lab)). From a terminal, or for a clone with changes of its own: stop the platform with `make stop`, run `make update` (a fast-forward `git pull`, then the download of the catalogs), then `gravitee-lab`. **Update** on the Containers page pulls newer images of the versions you chose.
-- **Remove**: run `gravitee-lab uninstall` to take the command off your `PATH` (the link and the line of your profile that
-  the installer added). Then run `make reset` in the clone to delete the containers, the data volumes and what the seeds recorded (a seed is a one-time job that creates a playground's sample APIs and users; `make reset` asks first), then delete the folder. To start clean and keep the folder, run `make reset` and start again, or use **Reset** in the Containers page's menu, which also turns off the playground that is on. On Linux, containers can leave files that your user cannot delete (in `plugins/` and in the `.state/` folders of the installed playgrounds): if `rm` says "Permission denied", use `sudo rm -rf`. To free the disk, `docker image prune -a` removes every image that no container uses, also those of other projects. On Windows, run `make reset` in the distribution, delete `~/gravitee-lab` there and **Gravitee Lab** from the Start menu; `install.ps1` leaves WSL, the distribution and Docker Desktop, which you may use for other things: remove them from Windows' Settings > Apps if you do not.
+- **Remove the command only**: run `gravitee-lab uninstall` to take it off your `PATH`. This does not delete the
+  checkout or Docker data.
+
+### Remove the Lab and its data
+
+1. While the Lab UI is still available, open **Monitor > Sandboxes**. Stop each sandbox you intend to discard, choose
+   **Delete sandbox and data**, and review the preview. This removes only that sandbox's data and leaves its source
+   playground and linked catalogs intact. If you want to keep a sandbox, keep the Lab folder with its `.lab` metadata
+   as well as its Docker volumes. See [Sandbox data](configuration.md#sandbox-data).
+2. To discard Shared Lab data, run `make reset` in the Lab or choose **Reset** in the Shared Lab view of Containers.
+   This deletes the Shared containers, volumes and seed records. It does not remove sandboxes. To start Shared clean
+   without uninstalling, stop here and start it again.
+3. Stop the Lab UI, run `gravitee-lab uninstall` if it is still installed, and delete the checkout only once you no
+   longer need its files. Leave linked catalog repositories in place if you want to keep them. On Linux, files
+   left by containers in `plugins/` or `.state/` can require elevated permissions to remove. On Windows, perform
+   cleanup in the WSL distribution, then remove **Gravitee Lab** from the Start menu. Keep WSL and Docker Desktop if
+   other projects use them.
 
 ## Help
 

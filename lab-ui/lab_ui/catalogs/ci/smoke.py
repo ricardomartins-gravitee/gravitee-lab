@@ -43,11 +43,12 @@ import os
 import re
 import stat
 import time
+from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from ...library import check
 from ...library.project import LICENSE_LABEL
-from ...docker import compose
+from ...docker import compose, testlab
 from ... import paths
 from .. import report
 from ..report import Problem
@@ -276,6 +277,7 @@ class Session(NamedTuple):
     unit as the Lab does."""
     root: str
     files: Callable
+    guard: Optional[Callable] = None
 
 
 @contextlib.contextmanager
@@ -285,9 +287,33 @@ def project_session(folder: str):
     nothing is linked into the Lab or written to it. The catalogs the unit includes from have to be the Lab's own."""
     ns, needs = catalog_of(folder, "started")
     with check.temporary_link(folder, ns, needs) as linked:
+        configs = {}
         def files(unit: Loaded) -> List[str]:
-            return compose.all_files([paths.CATALOG_FILES[unit.kind].format(ns=ns, name=unit.name)])
-        yield Session(str(linked.root), files)
+            if unit.key not in configs:
+                value = compose.config_json(["-p", project_name(unit), *compose.all_files([
+                    paths.CATALOG_FILES[unit.kind].format(ns=ns, name=unit.name)])], environ=compose.build_environment())
+                selected = {name for wave in select(unit).waves for name in wave}
+                value["services"] = {name: service for name, service in value["services"].items() if name in selected}
+                for service_name, service in value["services"].items():
+                    service.pop("container_name", None)
+                    for index, mount in enumerate(service.get("volumes", [])):
+                        if mount.get("type") == "bind" and not mount.get("read_only"):
+                            # A smoke starts fresh; never give it the catalog's existing .state.
+                            rest = f".state/{unit.kind}-{unit.name}/{service_name}-{index}"
+                            make_state(unit._replace(folder=str(linked.root)), [rest])
+                            mount["source"] = str(Path(linked.root) / rest)
+                target = Path(linked.root) / ("smoke-" + unit.kind + "-" + unit.name + ".json")
+                paths.write_atomic(target, json.dumps(value))
+                configs[unit.key] = value, target
+            return ["-f", str(configs[unit.key][1])]
+
+        def guard(unit, project, run, fresh):
+            files(unit)
+            try:
+                testlab.resources(json.loads(configs[unit.key][1].read_text()), project, (linked.root, folder), run, fresh=fresh)
+            except AssertionError as error:
+                raise Unavailable(str(error)) from None
+        yield Session(str(linked.root), files, guard)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -341,9 +367,45 @@ class Docker:
 
     def __init__(self, project: str, session: Session, runner: Optional[Callable]):
         self.project, self.session, self.runner = project, session, runner
+        self.prepared = False
+        self.aliases = {}
+
+    def image_id(self, name):
+        code, out, _ = run_docker(["docker", "image", "ls", "--no-trunc", "--filter", f"reference={name}",
+                                  "--format", "{{.ID}}"], timeout=60, runner=self.runner)
+        if code:
+            raise Unavailable("Docker could not verify ownership of a smoke test image")
+        return out.strip()
+
+    def tag(self, unit, service):
+        alias = f"{self.project}-{service}"
+        if self.session.guard and self.image_id(alias):
+            raise Unavailable(f"The smoke test would replace an existing image tag, {alias}")
+        code, _, _ = run_docker(["docker", "image", "tag", local_tag(unit.key, service), alias], timeout=60, runner=self.runner)
+        if code:
+            raise Unavailable("the image of " + report.printable(unit.key) + " " + report.printable(service)
+                              + " is not here: build it first (catalog.py ci build)")
+        self.aliases[alias] = self.image_id(alias) if self.session.guard else None
+
+    def untag(self):
+        for alias, expected in self.aliases.items():
+            if self.session.guard and (not expected or self.image_id(alias) != expected):
+                raise Unavailable(f"The smoke test image tag changed, {alias}")
+            code, _, _ = run_docker(["docker", "image", "rm", alias], timeout=60, runner=self.runner)
+            if code:
+                raise Unavailable(f"The smoke test could not remove its image tag, {alias}")
 
     def compose(self, unit: Loaded, *words: str, timeout: float = 120) -> Tuple[int, str, str]:
-        return run_docker([*compose.COMPOSE, "-p", self.project, *self.session.files(unit), *words], timeout=timeout,
+        files = self.session.files(unit)
+        if self.session.guard:
+            def read(command):
+                rc, out, err = run_docker(command, timeout=60, cwd=self.session.root, runner=self.runner)
+                if rc:
+                    raise Unavailable("Docker could not verify test ownership: " + (err or out).strip())
+                return out
+            self.session.guard(unit, self.project, read, not self.prepared)
+            self.prepared = True
+        return run_docker([*compose.COMPOSE, "-p", self.project, *files, *words], timeout=timeout,
                           cwd=self.session.root, runner=self.runner)
 
     def ps(self, unit: Loaded) -> List[dict]:
@@ -356,6 +418,8 @@ class Docker:
 
     def down(self, unit: Loaded) -> str:
         """Removes the project with its volumes and orphans. Answers "" or why it could not."""
+        if self.session.guard and not self.prepared:
+            return ""
         code, out, said = self.compose(unit, "down", "-v", "--remove-orphans", timeout=300)
         return "" if code == 0 else " ".join(report.printable(line) for line in tail(said or out, 2))
 
@@ -374,10 +438,7 @@ def start_unit(unit: Loaded, selection: Selection, docker: Docker, sleep: Callab
     started: List[str] = []
     for wave in selection.waves:
         for name in nameless(unit, wave):
-            if run_docker(["docker", "image", "tag", local_tag(unit.key, name), f"{docker.project}-{name}"], timeout=60,
-                          runner=docker.runner)[0] != 0:
-                raise Unavailable("the image of " + report.printable(unit.key) + " " + report.printable(name) + " is not here: build "
-                                  "it first (catalog.py ci build)")
+            docker.tag(unit, name)
         code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
         text = said + "\n" + out
         if code == 127 or compose.missing(text):
@@ -480,14 +541,12 @@ def main(argv, out, err, **seams) -> int:
             with session(root) as opened:
                 docker = Docker(project, opened, runner)
                 try:
-                    make_state(unit, state_folders(unit, [name for wave in selection.waves for name in wave]))
                     result = start_unit(unit, selection, docker, sleep)
                 finally:
                     stuck = docker.down(unit)   # whatever happened, nothing is left running
-                    for name in nameless(unit, [name for wave in selection.waves for name in wave]):
-                        run_docker(["docker", "image", "rm", f"{project}-{name}"], timeout=60, runner=runner)
                     if stuck:
-                        print(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}", file=err)
+                        raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
+                    docker.untag()
         except check.ComposeGone:
             raise Unavailable(COMPOSE_GONE) from None
         spent = time.monotonic() - started_at

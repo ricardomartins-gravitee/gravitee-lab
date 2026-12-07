@@ -460,9 +460,10 @@ is safe. [`seeder/README.md`](../seeder/README.md) describes the engine.
   Containers page. A command that names no service (`make all`, `make start`, `make restart`, a plain
   `docker compose up`) runs it again, which is why running it twice must be safe.
 - **Published seeder**. When the Lab provides a published seeder, Start and Re-seed pull the image built from the same
-  seeder sources before running the seed. This works with existing playgrounds that build the Lab's seeder. If there is
-  no matching image, the UI uses the playground's configured build. Direct Docker Compose commands use the catalog's
-  Compose file as written.
+  seeder sources before running the seed in Shared Lab or a sandbox created from scratch. This works with existing
+  playgrounds that build the Lab's seeder. If there is no matching image, the UI uses the playground's configured
+  build. A sandbox cloned from a running playground captures the source's seed image. Direct Docker Compose commands
+  use the catalog's Compose file as written.
 - **Endpoints, never container names.** A seed talks to endpoints. Its files hold no address and no container name: they
   use `${VAR}`, and the seed service sets each one, to a container name in the lab. The seeder reads every endpoint
   from its settings, so the same files can seed another platform. The *Seed files* job of a catalog's CI (`seedlint.py`) fails on a variable no
@@ -740,6 +741,11 @@ upstreamAuth:
     apiKey: '${ACME_CUSTOMERS_TOOL_KEY}'
 ```
 
+In a playground sandbox, the launcher tells the seed which gateway port it published for the browser. The seed corrects
+only API-backed studio tool targets at that address so the tools call the sandbox's gateway internally, keeping the API
+path and query. Gamma can regenerate the target when you edit the studio's tools. Re-seed the sandbox to restore it.
+Both studio shapes get this target correction after saving the specification.
+
 Configure Edge Management with `seed/edge/configuration.yaml`, in the same shape the Edge configuration API reads.
 A first save gives `gatewayUrl`, `reactorUrl`, `proxy`, and `shadowAi`. Later seeds merge only the fields the file gives
 onto the live configuration and save only when something differs. Set the addresses with variables and create the
@@ -958,6 +964,7 @@ not set`, and a variable a seed file uses with no value stops it with the file's
 | `AM_GATEWAY_URL` | The AM gateway, as the API gateway and the seed reach it. Used by seed files, and the seed ends once it serves the domain and knows each application that has a `clientSecret`: a service that starts after the seed signs in at once. One that signs in with a key is not waited for, since only its key can sign in | Unset: no wait |
 | `APIM_GATEWAY_URL` | The API gateway, as a user reaches it. Used by seed files | |
 | `GATEWAY_INTERNAL_URL` | The API gateway, as the seed reaches it. With `SEED_WAIT_GATEWAY=1` the seed waits until it serves what was imported, in every environment; without it, it only uses it to wait for a replaced API to leave it | Unset: no wait |
+| `SANDBOX_STUDIO_PORTAL_URL`, `SANDBOX_STUDIO_GATEWAY_URL` | Set by the sandbox launcher. The published gateway origin for the browser and the corresponding gateway origin inside the sandbox. Only API-backed studio targets at the published origin are corrected | Unset: keep the targets Gamma generated |
 | `SEED_WAIT_GATEWAY` | `1` makes the seed wait for the gateway to take what it deployed: every API served, the protections and the budgets in force, a chat through every LLM proxy (`LLM_PROBE_KEY`). By default it does not: the seed ends when the management API holds everything, and the gateway takes it within seconds (an AI model downloads at its first deployment, which takes longer) | `0` |
 | `GATEWAY_READY_TIMEOUT` | Seconds the seed waits for the gateway when it waits: one deadline for all the APIs of API Management, as long again for a replaced API to leave the gateway (counted from its deletion), and as long again for each MCP proxy, MCP studio and workspace of Agent Management. The AI models of an LLM proxy download at its first deployment | `300` |
 | `LLM_PROBE_KEY` | An API key of the plan whose LLM proxies have a semantic cache. The seed chats through every LLM proxy it imported, asks the same question again, and ends with an error unless the proxy answers it from its cache. Leave it unset when no LLM proxy caches | Unset: no probe |

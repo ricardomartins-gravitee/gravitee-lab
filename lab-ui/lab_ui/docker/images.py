@@ -443,7 +443,7 @@ def tags(project, component, registry=None):
     if c is None:
         raise paths.NotFound(f"No such component: {component}")
     if not c["registry_key"]:   # another image is listed in one place, where it is pulled from or where a label says
-        return _listed(c["host"], c["repository"])
+        return repository_tags(c["host"], c["repository"])
     registry = _registry(project, c, registry)
     places = dict.fromkeys((*where, "", "") for where in _places(project, c, registry))
     for other in found:
@@ -453,7 +453,7 @@ def tags(project, component, registry=None):
                 theirs = registry if "registry" in follow else _registry(project, other)
                 places.update(dict.fromkeys((*where, before, after) for where in _places(project, other, theirs)))
     with ThreadPoolExecutor(max_workers=8) as pool:   # one registry's list after the other would keep the page waiting
-        return shared(list(pool.map(lambda place: unwrapped(_listed(*place[:2]), *place[2:]), places)))
+        return shared(list(pool.map(lambda place: unwrapped(repository_tags(*place[:2]), *place[2:]), places)))
 
 
 def _registry(project, c, registry=None):
@@ -487,7 +487,7 @@ def shared(listings):
     return [tag for tag in first if every is None or tag["name"] in every]
 
 
-def _listed(host, repository):
+def repository_tags(host, repository):
     """The tags of one repository, kept ten minutes."""
     def ask():
         try:
@@ -512,6 +512,14 @@ def _split(image):
         return name, digest
     slash, colon = image.rfind("/"), image.rfind(":")
     return (image[:colon], image[colon + 1:]) if colon > slash else (image, "latest")
+
+
+def tagged(image):
+    """A repository and tag that can select another version, or None for a digest or unresolved reference."""
+    if not image or "@" in image or "$" in image:
+        return None
+    repository, tag = _split(image)
+    return (repository, tag) if TAG.fullmatch(tag) else None
 
 
 def _status(url, token=None):

@@ -1108,3 +1108,61 @@ dialog .pairs .snippet { flex: 1; }
   input:is([type="checkbox"], [type="radio"]) { width: 20px; height: 20px; }
   .more-options > summary { min-height: var(--h-control); }
 }
+
+/* A runtime keeps its source and captured storage visible after its containers are removed. */
+.runtime-overview { margin-bottom: var(--sp-4); }
+.runtime-overview .sub { display: block; }
+.runtime-toolbar { flex-wrap: nowrap; }
+.runtime-refresh-status { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-refresh-status .loading { display: inline; }
+.runtime-refresh-status .spinner { margin-inline-end: var(--sp-2); vertical-align: middle; }
+.runtime-overview [data-runtime-row] > td { height: var(--h-row-2); }
+.runtime-overview td .page-actions { flex-wrap: nowrap; }
+.runtime-name { min-width: 0; }
+.runtime-overview .runtime-playground > th { padding: 0; background: var(--surface-2); }
+.runtime-children + .runtime-children .runtime-playground > th { border-top: 1px solid var(--border); }
+.runtime-playground h2 { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.runtime-playground h2 .pill { flex: none; }
+.runtime-playground h2 .text-link { color: inherit; font: inherit; }
+.runtime-playground h2 .text-link:hover { color: var(--accent-ink); }
+.runtime-children { --sandbox-branch: 50%; }
+.runtime-children .runtime-name { padding-inline-start: var(--sp-5); overflow-wrap: anywhere; }
+.runtime-children [data-runtime-row] > td:first-child { position: relative; }
+.runtime-children [data-runtime-row] > td:first-child::before,
+.runtime-children [data-runtime-row] > td:first-child::after {
+  content: ""; position: absolute; inset-inline-start: var(--pad); pointer-events: none;
+}
+.runtime-children [data-runtime-row] > td:first-child::before {
+  inset-block: -1px; border-inline-start: 1px solid var(--border-strong);
+}
+.runtime-children [data-runtime-row]:last-child > td:first-child::before {
+  inset-block-end: calc(100% - var(--sandbox-branch) - 1px);
+}
+.runtime-children [data-runtime-row] > td:first-child::after {
+  inset-block-start: var(--sandbox-branch); inline-size: var(--sp-3); border-block-start: 1px solid var(--border-strong);
+}
+.runtime-summary { padding: 0 var(--pad) var(--sp-3); }
+
+/* The playground's inventory stays in its More dialog; Containers retains the full overview. */
+.runtime-dialog { --pad: var(--sp-4); width: min(1120px, 96vw); max-width: none; max-height: calc(100dvh - 48px); padding: 0; overflow: hidden; }
+.runtime-dialog[open] { display: flex; flex-direction: column; }
+.runtime-dialog-body { overflow: auto; min-height: 0; }
+.runtime-dialog .runtime-overview { border: 0; margin: 0; }
+.runtime-summary:empty { display: none; }
+@container (max-width: 640px) {
+  .runtime-overview { --sandbox-row-padding: var(--sp-2); }
+  .runtime-overview :is(table, tbody) { display: block; width: 100%; }
+  .runtime-overview thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .runtime-overview tr[data-runtime-row] { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: var(--sandbox-row-padding) var(--pad); border-top: 1px solid var(--border); }
+  .runtime-overview .runtime-playground + [data-runtime-row] { border-top: 0; }
+  .runtime-overview tr[data-runtime-row] > td { height: auto; border: 0; padding: var(--sp-1) 0; }
+  .runtime-overview tr[data-runtime-row] > td:is(:first-child, :last-child) { grid-column: 1 / -1; }
+  /* Draw the connector across the whole grid row, including its wrapped actions. */
+  .runtime-children { --sandbox-branch: calc(var(--sandbox-row-padding) + var(--sp-1) + .5lh); }
+  .runtime-children [data-runtime-row] { position: relative; }
+  .runtime-children [data-runtime-row] > td:first-child { position: static; }
+  .runtime-children [data-runtime-row] > td:is(:nth-child(2), :last-child) { padding-inline-start: var(--sp-2); }
+  .runtime-overview td .page-actions { flex-wrap: wrap; }
+  .runtime-overview tr:not([data-runtime-row]), .runtime-overview tr:not([data-runtime-row]) > :is(th, td) { display: block; }
+  .runtime-overview .runtime-playground > th { height: auto; }
+}

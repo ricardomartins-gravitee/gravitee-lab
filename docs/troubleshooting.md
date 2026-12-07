@@ -116,6 +116,20 @@ playground's *Before you start* says it on its *Ports* line).
 MongoDB, Redis, Elasticsearch or Kafka often holds one. Free the port rather than move the lab's: the consoles call
 each other at these addresses. [Ports](configuration.md#ports) lists every port.
 
+### Docker has no subnet left for a sandbox
+
+**Symptom:** Start fails to create a sandbox network and Docker says `all predefined address pools have been fully subnetted`.
+
+**Cause:** Docker could not allocate a subnet from its default address pools. Every sandbox has its own networks,
+and stopped Compose projects can still have networks allocated. This is a Docker networking limit, not a host port conflict.
+
+**Fix:** In **Monitor > Sandboxes**, find a stopped sandbox that you do not need to run now. Use
+**Delete containers, keep data** and review the preview to remove only that sandbox's containers and networks. Its
+volumes and private files stay. Retry **Start** on the sandbox you wanted to run. `docker network ls` lists Docker
+networks without changing them. Do not prune all networks or reset Shared Lab to recover space for one sandbox.
+If you regularly need more networks at once, review [Docker's default address pools](https://docs.docker.com/engine/network/#subnet-allocation).
+Pool changes affect the whole Docker daemon and must avoid the host's existing network ranges.
+
 ### Port 9000 is taken, or the Lab UI is already running
 
 **Symptom:** `gravitee-lab` (or `make ui`) prints one of:
@@ -135,7 +149,7 @@ one started before you updated the Lab) holds the port, or `UI_PORT` holds somet
 
 **Fix:** for the second message, use the Lab UI that runs: one Lab UI serves a clone, whatever port you start it on, and
 the message gives its address. For the third, stop the other Lab UI, then start this one: see
-[A second clone collides with the first](#a-second-clone-collides-with-the-first). For the first, free port 9000 if you
+[A second Lab checkout collides with the first](#a-second-lab-checkout-collides-with-the-first). For the first, free port 9000 if you
 can. With `UI_PORT=9001 make ui` the Lab UI works, but the UIs of a playground show as refused beside the guide, because
 the platform's UIs and the apps let only port 9000 frame them. For the last, set `UI_PORT` to a number from 1 to 65535,
 or leave it empty.
@@ -212,9 +226,28 @@ runs AI models through the gateway can also download them, the first time it dep
 components start in order: the databases, then the Management API, then the gateways and the UIs, which wait until
 their API is healthy.
 
-**Fix:** wait. Follow the phases on the page, the Activity drawer, or the Logs page. `make pull` fetches the images
-ahead of time. If the seed of a playground ends with a timeout while waiting for the gateway, raise its
+**Fix:** wait. Follow the phases on the page, the Activity drawer, or the Logs page. For Shared Lab, `make pull` fetches
+the images ahead of time. If the seed of a playground ends with a timeout while waiting for the gateway, raise its
 `<ID>_GATEWAY_READY_TIMEOUT` setting, in seconds, when the playground has one.
+
+### A sandbox start does not finish
+
+**Symptom:** Start fails or is canceled, but some containers still run. The seed may even have finished successfully
+while an application failed its health check.
+
+**Cause:** A fresh sandbox is initialized only after the whole Start job succeeds. **Running** in the Sandboxes list
+means containers are running, not that the seed and every service are ready.
+
+**Fix:** Open **Show output** on the failed job to see the reason. From **Monitor > Sandboxes**, choose **Containers**
+beside that sandbox, check the failed service or seed and open its logs. Use that sandbox's ports when checking its
+consoles. Fix the dependency or configuration named in the logs, then use **Stop** on the sandbox row and **Start**
+again. Stop keeps its data. A retry before successful initialization can run the seed again. After initialization,
+normal Start resumes without re-seeding. Do not delete data or reset Shared to retry a sandbox.
+
+If a first Start failed with a problem in the prepared configuration, the sandbox may not yet accept
+**Use Lab and playground settings**. You can keep that sandbox for inspection and try the corrected source in a
+new **Fresh from playground** sandbox. If **Clone sandbox** is unavailable, first start the source successfully
+and wait until its containers are stable.
 
 ### Start is disabled
 
@@ -238,7 +271,10 @@ component.
 
 **Cause:** a version switch on existing data can fail on migrations.
 
-**Fix:** `make reset` starts clean. It deletes all data.
+**Fix:** first check whether the version supports the data's migration path. In a sandbox, inspect that sandbox's
+logs and stop it while you investigate. If the data can be discarded, **Delete data, keep sandbox** clears only that
+copy. It is not required for a normal retry. In Shared Lab, `make reset` starts clean and deletes Shared data. It does
+not repair a private sandbox.
 
 ### A seed stops on an API it did not create
 
@@ -341,17 +377,19 @@ On Linux and WSL 2, make Ollama listen where the containers reach it:
 If Ollama runs elsewhere, set `OLLAMA_URL` in the settings of the playground. On Windows, see
 [Windows and WSL 2](#windows-and-wsl-2).
 
-### A second clone collides with the first
+<a id="a-second-clone-collides-with-the-first"></a>
+
+### A second Lab checkout collides with the first
 
 **Symptom:** a second copy of the lab replaces the containers of the first, or fails on ports.
 
-**Cause:** one lab runs per machine. Every clone uses the Compose project `gravitee`, the container names `gio-*`, the
-volumes `gravitee_*` and the same host ports.
+**Cause:** each checkout's Shared Lab uses the Compose project `gravitee`, the container names `gio-*`, the volumes
+`gravitee_*` and the same host ports. This is about separate checkouts of the Lab, not about
+[playground sandboxes](lab-ui.md#playground-sandboxes), which have their own Compose projects, volumes and ports.
 
-**Fix:** use one clone at a time. Run `make stop` in the first, and stop its Lab UI with Ctrl+C in its terminal, before you
-start the second. They share the data volumes, but each clone keeps its own record of what its seeds created (`.lab/catalogs/<catalog>/playgrounds/<id>/.state/`). To start the second
-clean, run `make reset` in it: it deletes the shared volumes and empties that clone's records. The first clone's records
-then no longer match the volumes, so run `make reset` there too before you use it again.
+**Fix:** use one Shared checkout at a time. Run `make stop` in the first, and stop its Lab UI with Ctrl+C in its
+terminal, before you start the second. This does not separate their data. They share the same Docker volumes, but
+each keeps its own seed records. Only run `make reset` if you mean to discard the Shared data both checkouts use.
 
 ### Windows and WSL 2
 

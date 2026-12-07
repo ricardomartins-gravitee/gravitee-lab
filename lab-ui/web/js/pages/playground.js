@@ -8,6 +8,8 @@ import { effectsDialog, paintLinks, platformLinks, progressBar, dockerDown, stat
   actionButton, paintActions, planRows, accepted, itemLink, openButton, noteHtml, LICENSE_FORM, starButton, toggleStar, pluginWords,
   GAP, applyBadge, TURNS, fileButtons, settingsButton } from "../components/ui.js";
 import { runJob, busy, showOutput, cancelJob, jobTitle } from "../activity/jobs.js";
+import { runtimeActionEntries, independentAction } from "../dialogs/runtimes.js";
+import { runtimeManagerEntry } from "../dialogs/runtime-manager.js";
 import { openFile, openSettings } from "../dialogs/editor.js";
 import { share } from "../dialogs/create.js";
 import { addCatalog, tryAgain } from "../dialogs/catalog.js";
@@ -189,7 +191,9 @@ export const itemEntries = (x) => [exportable(x) && exportEntry(x), x.kind === "
   copyable(x) && copyEntry(x), x.personal && shareEntry(x)];
 
 // The menu of a playground's head: those, then Delete for one of this machine
-const menuOf = (x) => [...itemEntries(x), ...(x.personal ? [{ separator: true }, deleteEntry(x)] : [])].filter(Boolean);
+const menuOf = (x) => x.runtime?.parent ? [runtimeManagerEntry(x), ...runtimeActionEntries(x)]
+  : [runtimeManagerEntry(x), ...(x.runtime?.mode === "independent" ? runtimeActionEntries(x) : []), ...itemEntries(x),
+    ...(x.personal ? [{ separator: true }, deleteEntry(x)] : [])].filter(Boolean);
 
 // A file the server made, as base64, saved where the browser saves downloads
 function save(name, data) {
@@ -283,7 +287,7 @@ function seedButton(item) {
 // platforms, each with what it lacks. A place that lacks something can be chosen, its Before you start offers the way out; one
 // the playground cannot go to, and a platform that cannot be used, are options that cannot be chosen, each with its reason.
 function picker(item) {
-  if (!registered()) return "";
+  if (!registered() || item.runtime?.parent) return "";
   const held = holding(item), text = `Deploy to ${chosenPlace(item)?.name || THIS_MACHINE.name}`;
   return `<button class="combo-btn" data-place data-busy ${held ? 'aria-disabled="true" data-why="Loading"' : `data-tip="${esc(text)}"`} aria-haspopup="dialog"
     ><span class="value">${held ? loading("Loading") : esc(text)}</span>${icon("chevron")}</button>`;
@@ -768,7 +772,8 @@ export const maybeComing = (state, id) => state.content?.key === "downloading" &
 function missing(state) {
   if (!maybeComing(state, shown)) return router.replace("#/playgrounds");
   Workspace.leave(root);
-  for (const id of ["#pg-title", "#pg-star", "#pg-actions"]) setHTML($(id, root), "");
+  for (const id of ["#pg-title", "#pg-parent", "#pg-star", "#pg-actions"]) setHTML($(id, root), "");
+  $("#pg-parent", root).hidden = true;
   setHTML($("#pg-view", root), `<div class="empty">${loading("Loading")}</div>`);
 }
 
@@ -787,9 +792,15 @@ function render(state) {
   }
   const job = shownJob(item, state), live = living(item, state);
   setHTML($("#pg-title", root), esc(item.name));
-  setHTML($("#pg-star", root), starButton(item));
+  const parent = $("#pg-parent", root);
+  parent.hidden = !item.runtime?.parent;
+  setHTML(parent, item.runtime?.parent
+    ? `<a class="crumb" href="#/playgrounds/${esc(item.runtime.parent)}" data-tip="${esc(item.runtime.parent_name || "Source playground")}">${esc(item.runtime.parent_name || "Source playground")}</a><span class="crumb-sep" aria-hidden="true">/</span>` : "");
+  setHTML($("#pg-star", root), item.runtime?.parent
+    ? '<span class="pill">Sandbox</span>'
+    : `${item.runtime?.mode === "shared" ? '<span class="pill">Shared</span> ' : ""}${starButton(item)}`);
   // Its file is within reach in every state, as on its row in the list
-  setHTML($("#pg-actions", root), `${live ? actions(item, job) : picker(item)}<span class="row-icons">${fileButtons(item, false)}${
+  setHTML($("#pg-actions", root), `${live ? actions(item, job) : picker(item)}<span class="row-icons">${item.runtime?.parent ? "" : fileButtons(item, false)}${
     menuOf(item).length ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(`More for ${item.name}`)}" aria-haspopup="true">${icon("more")}</button>` : ""}</span>`);
   if (live) session(item, job, state);
   else details(item);
@@ -806,6 +817,7 @@ function render(state) {
 // that cannot be reached. What else it starts, stops, turns off, keeps or restarts is said first. The list of playgrounds
 // stops one the same way.
 export async function stopPlayground(item) {
+  if (item.runtime?.mode === "independent") return independentAction(item, "stop");
   const action = stopOf(item), label = action?.label || "Stop", plan = action?.dialog || item.stop;
   const choice = keepOrDelete(item, plan);
   const deletes = await effectsDialog({
@@ -860,7 +872,7 @@ export const playgroundPage = {
     root = section;
     root.innerHTML = `
       <div class="page-head">
-        <div class="page-title pg-heading"><nav class="crumbs" aria-label="Breadcrumb"><a class="crumb" href="#/playgrounds">Playgrounds</a><span class="crumb-sep" aria-hidden="true">/</span></nav><h1 id="pg-title"></h1><span id="pg-star"></span></div>
+        <div class="page-title pg-heading"><nav class="crumbs" aria-label="Breadcrumb"><a class="crumb" href="#/playgrounds">Playgrounds</a><span class="crumb-sep" aria-hidden="true">/</span><span id="pg-parent" hidden></span></nav><div class="pg-name"><h1 id="pg-title"></h1><span id="pg-star"></span></div></div>
         <div class="page-actions" id="pg-actions"></div>
       </div>
       <div id="pg-view"><div class="empty">${loading("Loading")}</div></div>`;

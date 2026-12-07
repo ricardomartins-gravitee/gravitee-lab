@@ -1,4 +1,4 @@
-"""Conventions of the core's Compose file that need no running stack: what the gateway mounts, that its keystore opens with the
+"""Conventions of the core's Compose file that need no running stack: persistent data, what the gateway mounts, that its keystore opens with the
 password Compose gives it, and what the health checks run. The file is read as text. The conventions of the items are tested
 by the catalog that brings them."""
 
@@ -53,6 +53,16 @@ class GatewayMountsTest(unittest.TestCase):
                 opened = subprocess.run(["openssl", "pkcs12", "-in", "server.p12", "-passin", f"pass:{password}", "-noout"],
                                         cwd=certs, capture_output=True, text=True, timeout=60)
                 self.assertEqual(opened.returncode, 0, opened.stderr)
+
+
+class MongoVolumesTest(unittest.TestCase):
+    def test_both_mongodb_data_paths_keep_their_named_storage_across_recreation(self):
+        text = (ROOT / "docker-compose.yml").read_text()
+        mounts = dict(re.findall(r"^\s+- ([\w-]+):(/data/\w+)", service_block(text, "mongodb"), re.M))
+        self.assertEqual(mounts, {"data-mongo": "/data/db", "data-mongo-config": "/data/configdb"})
+        volumes = text.split("\nvolumes:\n", 1)[1].split("\nnetworks:", 1)[0]
+        for name in mounts:
+            self.assertRegex(volumes, rf"(?m)^  {name}:$")
 
 
 class HealthChecksTest(unittest.TestCase):

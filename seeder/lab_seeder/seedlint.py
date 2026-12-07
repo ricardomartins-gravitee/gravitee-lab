@@ -682,10 +682,13 @@ def studio_problems(spec):
     if found:
         return found
     if "access" in spec:
-        plans = {_mapping(_mapping(spec["access"]).get("agents")).get("name"): "JWT"}
+        plan_name, security = _mapping(_mapping(spec["access"]).get("agents")).get("name"), "JWT"
     else:
         plan = _mapping(spec.get("plan"))
-        plans = {plan.get("name"): _mapping(plan.get("security")).get("type")}
+        plan_name, security = plan.get("name"), _mapping(plan.get("security")).get("type")
+    if not isinstance(plan_name, str) or not plan_name.strip():
+        return ["subscriptions: the plan must have a name"]
+    plans = {plan_name: security}
     for sub in listed:
         where = f"subscriptions: {_brief(sub['application'])}"
         name = sub.get("plan", next(iter(plans)))

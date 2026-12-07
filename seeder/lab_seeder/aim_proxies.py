@@ -57,6 +57,7 @@ seed/apim/subscriptions is: the kill switch of an agent reaches its tools too.
 import copy
 import json
 import os
+from urllib.parse import urlsplit, urlunsplit
 
 from . import controls
 from . import gamma
@@ -100,6 +101,24 @@ VERSION_KEYS = ("supportedProtocolVersions", "protocolVersion")
 PROXY_VERSION_KEYS = ("supportedProtocolVersions", "endpointProtocolVersions")   # of an MCP proxy file
 # What a subscription of a studio's file may say
 SUBSCRIPTION_KEYS = ("application", "plan", "apiKey")
+
+
+def route_sandbox_tools(api, portal, gateway):
+    """Route API-backed tools that name this sandbox's published gateway origin, and no other endpoints."""
+    source, destination = urlsplit(portal), urlsplit(gateway)
+    changed = False
+    for group in api.get("endpointGroups") or []:
+        if group.get("type") != "tools-http":
+            continue
+        for endpoint in group.get("endpoints") or []:
+            configuration = endpoint.get("configuration")
+            if not isinstance(configuration, dict) or not isinstance(configuration.get("target"), str):
+                continue
+            url = urlsplit(configuration["target"])
+            if (url.scheme, url.netloc) == (source.scheme, source.netloc):
+                configuration["target"] = urlunsplit((destination.scheme, destination.netloc, *url[2:]))
+                changed = True
+    return changed
 
 
 def check_upstream_auth(spec, where):
@@ -892,7 +911,7 @@ class McpProxies:
         the check refuses, GAPL_AUTHZ), its `analytics`, its `categories` and its custom `flows`, each written whole. `check`
         is how the authorization check must be, None to leave it as it is. A switch is turned only when it is not as the file
         says: turning the authorization check on again erases what was written on its flow. The switches can rewrite the
-        API, so it is read after them, and the flows, the templates, the analytics and the categories are written in one update
+        API, so it is read after them, and any sandbox routing, flows, templates, analytics and categories are written in one update
         of it, as it was read, so that nothing else of it is lost; a custom flow the seed wrote that the file renames or drops
         is removed in it, and the record of the custom flows follows, even when nothing is written (`save_studio_api`)."""
         authorization, approval, changed = spec.get("authorization"), spec.get("humanApproval"), False
@@ -910,10 +929,13 @@ class McpProxies:
         categories = spec.get("categories")
         flows, mine = spec.get("flows") or [], written_flows(api_id)
         authorize = check and authorization is not None
+        portal, gateway = os.getenv("SANDBOX_STUDIO_PORTAL_URL"), os.getenv("SANDBOX_STUDIO_GATEWAY_URL")
+        route = portal and gateway
         if not (authorize or window is not None or (check and hold) or templates or analytics or categories is not None
-                or flows or mine):
+                or flows or mine or route):
             return changed
         api = self.g.v2.get(f"/apis/{api_id}").json()
+        routed = route and route_sandbox_tools(api, portal, gateway)
         recording, categorized = with_analytics(api, analytics), self.with_categories(api, categories)
         flowed = [with_templates(api, templates)]
         if authorize:
@@ -923,8 +945,10 @@ class McpProxies:
         flowed.append(with_studio_flows(api, flows, mine))
         if check and hold:
             flowed.append(authorize_before_approving(api))   # last, on the flows as they are written
-        written = recording or categorized or any(flowed)
+        written = routed or recording or categorized or any(flowed)
         self.save_studio_api(api_id, api, written, mine, flows)
+        if routed:
+            log(SECTION, "  ✓ API tools call this sandbox's gateway")
         if recording:
             log(SECTION, "  ✓ What the gateway records written")
         if categorized:
