@@ -257,9 +257,8 @@ def seed_credentials(aim):
             record(SECTION, "credential", LABELS["credential"], name, found["id"], digest=digest)
             say("credential", "updated", name)
             continue
-        body = {"name": name, "strategy": secret["type"].upper().replace("-", "_"), "credentials": secret, **service}
-        if versions.variant("credential-usage-surfaces") == "required":
-            body["allowedUsageSurfaces"] = USAGE_SURFACES
+        body = {"name": name, "strategy": secret["type"].upper().replace("-", "_"), "credentials": secret,
+                "allowedUsageSurfaces": USAGE_SURFACES, **service}
         with common.making(SECTION, "credential", LABELS["credential"], name, missing=True):
             created = aim.post(PATHS["credential"], json=body).json()
             record(SECTION, "credential", LABELS["credential"], name, created["id"], digest=digest)
@@ -1165,10 +1164,8 @@ def workflow_credential(aim, name, source):
     if found:
         aim.delete(f"{PATHS['workflow-credential']}/{found['id']}")
         common.forget(ours)
-    body = {"name": name, "strategy": "API_KEY", "origin": "SYSTEM",
+    body = {"name": name, "strategy": "API_KEY", "origin": "SYSTEM", "allowedUsageSurfaces": ["WORKFLOW_TOOL"],
             "credentials": {"type": "api-key", "headerName": source["headerName"], "value": source["apiKey"]}}
-    if versions.variant("credential-usage-surfaces") == "required":
-        body["allowedUsageSurfaces"] = ["WORKFLOW_TOOL"]
     with common.making(SECTION, "workflow-credential", LABELS["workflow-credential"], name, missing=True):
         made = aim.post(PATHS["workflow-credential"], json=body).json()
         record(SECTION, "workflow-credential", LABELS["workflow-credential"], name, made["id"])

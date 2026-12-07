@@ -56,11 +56,6 @@ class Build:
 # What changed from one release to the next. Add a row when a release changes something a seed makes, with the first
 # release that has the new variant, and keep the old variant for the releases before it.
 RELEASES = {
-    "credential-usage-surfaces": Behavior(
-        APIM, "The usage surfaces of an AI credential",
-        {"4.13.0": "absent"},
-        {"absent": "The seed omits allowedUsageSurfaces, which the release API removed",
-         "required": "The seed sends the legacy allowedUsageSurfaces the build requires"}),
     "gamma-modules": Behavior(
         APIM, "The Gamma modules the seeder fills: AI Management, Authorization Management",
         {"4.12.0": "early", "4.13.0": "served"},
@@ -139,7 +134,7 @@ RELEASES = {
 BUILDS = {
     (APIM, "4.13.0-amp-demo-SNAPSHOT"): Build(
         "The amp-demo build of API Management", "4.13.0",
-        {"credential-usage-surfaces": "required", "mcp-protocol-versions": "single", "agent-application": "served", "dashboard-module": "none",
+        {"mcp-protocol-versions": "single", "agent-application": "served", "dashboard-module": "none",
          "authz-schema-documents": "one", "governance": "served", "studio-human-approval": "served"},
         "The models of an AI workspace are a component with an endpoint of its own (`target`, a price on each model)"),
     (APIM, "4.14.0-alpha.1"): Build("The first preview of API Management 4.14.0", "4.13.6",
