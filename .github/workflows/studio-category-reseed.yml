@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5c953474950cb94e87d3f02437a4d39e4734797e
+          ref: 081b44dbb652d796c00fce5c6de5f4aa21a63e36
           persist-credentials: false
       - uses: ./.github/actions/compose
       - name: Start disposable API Management
@@ -54,6 +54,7 @@ jobs:
           API = "Studio redeploy fixture API"
           STUDIO = "Studio redeploy fixture"
           CATEGORY = "Studio redeploy fixture category"
+          READ_POST = ("POST", "/gamma" + SUFFIX + "/modules/aim/catalog/api-tools/_generateCapabilities")
           TRACE = '''
           import os
           import runpy
@@ -130,12 +131,6 @@ jobs:
                         "plan": {"name": "Fixture tools", "security": {"type": "KEYLESS", "configuration": {}}}}
               save(root, "aim/studios/fixture.yaml", studio)
           
-              module = Path("seeder/lab_seeder/aim_proxies.py")
-              before = module.read_text()
-              fork = 'return changed or written or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")'
-              assert before.count(fork) == 1
-              module.write_text(before.replace(fork, "return changed or written"))
-          
               print("First seed with upstream deployment behavior", flush=True)
               seed(root)
               record = root / "state" / "created.json"
@@ -159,7 +154,7 @@ jobs:
           
               print("Re-seed using only the shared deployment-state fallback", flush=True)
               sent = seed(root)
-              writes = [item for item in sent if item[0] in ("POST", "PUT", "PATCH", "DELETE")]
+              writes = [item for item in sent if item[0] in ("POST", "PUT", "PATCH", "DELETE") and item != READ_POST]
               assert writes == ([("POST", deploy)] if pending == "NEED_REDEPLOY" else []), writes
               deployed = get(studio_path)
               assert deployed["deploymentState"] == "DEPLOYED" and deployed["categories"] == [category]
@@ -167,14 +162,18 @@ jobs:
               print("Recovery kept the studio ID and category; deploys retried:", len(writes), flush=True)
           
               sent = seed(root)
-              assert all(method == "GET" for method, _ in sent), sent
-              print("Unchanged re-seed made zero writes", flush=True)
+              assert all(item[0] == "GET" or item == READ_POST for item in sent), sent
+              assert json.loads(record.read_text()) == existing
+              print("Unchanged re-seed made no mutations; the catalog preview is read-only", flush=True)
               seed(root, "--remove")
               assert json.loads(record.read_text()) == []
               assert session.get(BASE + studio_path, timeout=30).status_code == 404
               assert not any(row["name"] == CATEGORY for row in get(V1 + "/configuration/categories"))
               print("Removal cleared all fixture records, the studio and its category", flush=True)
           PY
+      - name: Read-only Lab smoke test on the release default
+        if: ${{ matrix.apim == '4.14.4' }}
+        run: make smoke
       - name: Remove disposable containers, volumes and networks
         if: always()
         run: |
