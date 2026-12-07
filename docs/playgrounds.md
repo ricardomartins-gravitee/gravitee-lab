@@ -518,10 +518,6 @@ ids. In a studio file (`seed/aim/studios/`, either shape) it is `primaryOwner`:
 primaryOwner: {user: payments.lead, source: memory}
 ```
 
-For catalogs written for the fork, the seeder also reads the older `{source: SOURCE, sourceId: NAME}` in a studio's
-`primaryOwner` or an API export's `x-gravitee.primaryOwner`. For a new export, use `api.primaryOwner` as above.
-
-
 The user is one of the organization, not archived: one that has signed in once, or one that the files of the API's own
 environment make (`seed/apim/` for an API of `seed/apim/apis/`): a group that names it, whatever its source, or `users.yaml`
 for a user of the source `gravitee`, which the platform registers without an identity provider. A memory user has no provider
@@ -749,13 +745,6 @@ In a playground sandbox, the launcher tells the seed which gateway port it publi
 only API-backed studio tool targets at that address so the tools call the sandbox's gateway internally, keeping the API
 path and query. Gamma can regenerate the target when you edit the studio's tools. Re-seed the sandbox to restore it.
 Both studio shapes get this target correction after saving the specification.
-
-Add `tags` to an `aim/workspaces/*.yaml` file to set its workspace tags. Leave the key out to preserve existing tags,
-or set `tags: []` to clear them:
-
-```yaml
-tags: [demo, support]
-```
 
 Configure Edge Management with `seed/edge/configuration.yaml`, in the same shape the Edge configuration API reads.
 A first save gives `gatewayUrl`, `reactorUrl`, `proxy`, and `shadowAi`. Later seeds merge only the fields the file gives
@@ -1467,7 +1456,6 @@ between the two (from 4.13.1 to 4.13.5), which a test holds; a change that does 
 
 | What differs | Product | From | Variant | What the seed does |
 |---|---|---|---|---|
-| The usage surfaces of an AI credential | API Management | 4.13.0 | absent | The seed omits allowedUsageSurfaces, which the release API removed |
 | The Gamma modules the seeder fills: AI Management, Authorization Management | API Management | 4.12.0 | early | The platform ships versions 1 of both, whose routes the seeder does not fill (AI Management has no AI providers): a playground that seeds `aim/` or `authz/` stops before anything is asked of Gamma |
 | The Gamma modules the seeder fills: AI Management, Authorization Management | API Management | 4.13.0 | served | The seed asks the platform which modules it serves |
 | Reusable Secure Guardrails (`seed/aim/guardrails/`) | API Management | 4.12.0 | absent | A playground that seeds guardrails stops before any change |
@@ -1481,14 +1469,12 @@ between the two (from 4.13.1 to 4.13.5), which a test holds; a change that does 
 | Named schema documents of Authorization Management (`seed/authz/schemas/`) | API Management | 4.13.0 | several | Each file of `seed/authz/schemas/` is a document of its own |
 | Approvals and compliance of Agent Management (`seed/aim/governance/`) | API Management | 4.13.0 | absent | A playground that seeds them stops before any change, with where they are served |
 | Approvals and compliance of Agent Management (`seed/aim/governance/`) | API Management | 4.14.0 | rules | The seed writes the approval rules, each with its approvers, the time they have to decide and the time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a playground that gives approval settings or compliance stops before any change, and so does a rule that gives `ttlSeconds`, `onExpiry` or `cost` |
-| Run time on approval rule creation | API Management | 4.13.0 | omitted | The platform allows a rule to be created without a run time |
-| Run time on approval rule creation | API Management | 4.14.0 | required | The platform requires a run time when creating a rule |
 | Human approval on a studio (`humanApproval` of a studio file) | API Management | 4.13.0 | absent | A studio file that gives it stops the seed before any change, with where it is served |
 | Human approval on a studio (`humanApproval` of a studio file) | API Management | 4.14.0 | switch | The seed switches it, and reads it, through its own route: the step is in a flow of the platform's that the API does not show, so a studio file that gives `holdWindowMs` stops the seed before any change |
 
 | Build | Product | Seeded like | Where it differs | What its seed files write |
 |---|---|---|---|---|
-| `4.13.0-amp-demo-SNAPSHOT`: The amp-demo build of API Management | API Management | 4.13.0 | The usage surfaces of an AI credential: required, the seed sends the legacy allowedUsageSurfaces the build requires; The MCP protocol versions of a studio and of an MCP proxy: single, a studio is made with `protocolVersion`, the one value its file gives, and the lists of an MCP proxy file are skipped with a warning: this build sets no protocol versions on an MCP proxy; The application of an agent of the AI catalog (`identity` and `access` of an agent file): served, the seed makes the application and subscribes it; an Agent Identity Provider stops the seed before any change; The module of a dashboard: none, a dashboard is created with no module; Named schema documents of Authorization Management (`seed/authz/schemas/`): one, the files of `seed/authz/schemas/` are skipped with a warning: `seed/authz/schema.yaml` is the one document; Approvals and compliance of Agent Management (`seed/aim/governance/`): served, the seed writes the approval settings and rules, and the compliance answers; Human approval on a studio (`humanApproval` of a studio file): served, the seed switches it and writes the hold window of its flow | The models of an AI workspace are a component with an endpoint of its own (`target`, a price on each model) |
+| `4.13.0-amp-demo-SNAPSHOT`: The amp-demo build of API Management | API Management | 4.13.0 | The MCP protocol versions of a studio and of an MCP proxy: single, a studio is made with `protocolVersion`, the one value its file gives, and the lists of an MCP proxy file are skipped with a warning: this build sets no protocol versions on an MCP proxy; The application of an agent of the AI catalog (`identity` and `access` of an agent file): served, the seed makes the application and subscribes it; an Agent Identity Provider stops the seed before any change; The module of a dashboard: none, a dashboard is created with no module; Named schema documents of Authorization Management (`seed/authz/schemas/`): one, the files of `seed/authz/schemas/` are skipped with a warning: `seed/authz/schema.yaml` is the one document; Approvals and compliance of Agent Management (`seed/aim/governance/`): served, the seed writes the approval settings and rules, and the compliance answers; Human approval on a studio (`humanApproval` of a studio file): served, the seed switches it and writes the hold window of its flow | The models of an AI workspace are a component with an endpoint of its own (`target`, a price on each model) |
 | `4.14.0-alpha.1`: The first preview of API Management 4.14.0 | API Management | 4.13.6 | Human approval on a studio (`humanApproval` of a studio file): switch, the seed switches it, and reads it, through its own route: the step is in a flow of the platform's that the API does not show, so a studio file that gives `holdWindowMs` stops the seed before any change; How an agent of the AI catalog is registered (`seed/aim/agents/`): card, the platform reads the card itself (`_parseCard`) and the agent is registered from it, as Add agent > From agent card does, with the `riskClassification` of the file's `metadata` as a field of its own. An agent file may also name its `sponsor`, a user, or give its `definition` in place of a card: an entry made by hand, origin CUSTOM, as Add agent > Custom makes it. The sponsor and the entry by hand were read on 4.14.0-alpha.1 only; Approvals and compliance of Agent Management (`seed/aim/governance/`): rules, the seed writes the approval rules, each with its approvers, the time they have to decide and the time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a playground that gives approval settings or compliance stops before any change, and so does a rule that gives `ttlSeconds`, `onExpiry` or `cost`; The application of an agent of the AI catalog (`identity` and `access` of an agent file): identity, the seed links the agent to the AM application of its client id, which makes the agent's application, and subscribes it; Re-seed resumes a subscription that was paused. An agent file that gives `access` gives an `identity` too, or the seed stops before any change. An identity may be the client id of an Agent Identity Provider (`seed/aim/agent-identity-providers/`), which the seed registers and associates with the agent; read on 4.14.0-alpha.1 only | As on a release |
 | `4.14.0-SNAPSHOT`: A master build of Access Management, before 4.14.0 | Access Management | 4.13.6 | Nowhere | As on a release |
 
@@ -1517,7 +1503,7 @@ to, and list where it differs. Read each row on the platform itself, never from 
 Some answers come in more than one shape, depending on the list, the release or the build, and the seeder reads each shape
 it meets, from the answer itself: no row of a version decides them. `make compat` checks on each image the shape of each row
 it has a probe for (`READS` in `seeder/compat.py`); the TLS row was read on imports into API Management 4.12. Measured on
-the images of API Management 4.13.0 to 4.13.5, 4.14.3 and amp-demo (4.12 has no Gamma the seeder fills), and of Access
+the images of API Management 4.13.0 to 4.13.5, 4.14.3, 4.14.4 and amp-demo (4.12 has no Gamma the seeder fills), and of Access
 Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6, 4.14.0, 4.14.1 and master:
 
 | What comes in more than one shape | What the seed file writes | What the seeder does |

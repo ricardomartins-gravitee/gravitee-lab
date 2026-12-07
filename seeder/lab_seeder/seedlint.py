@@ -49,7 +49,7 @@ from pathlib import Path
 import yaml
 
 try:
-    from . import aim_agents, aim_guardrails, aim_proxies, aim_workspaces, apim, common
+    from . import aim_agents, aim_guardrails, aim_proxies, apim, common
 except ImportError as e:
     raise ImportError("seedlint reads the seed as the seeder does and needs its requirements: pip install -r "
                       "seeder/requirements.txt (Python 3.10 or later), or run make setup") from e
@@ -80,7 +80,7 @@ Problem = namedtuple("Problem", "check path line message")
 Report = namedtuple("Report", "problems playgrounds files")   # the playgrounds that have a seed, the seed files read
 TITLES = {"variable": "Seed variable", "read": "Seed file", "parse": "Seed file",
           "environment": "Seed environment", "playground": "Seed service", "studio": "Seed studio",
-          "owner": "Seed primary owner", "fields": "Seed fields", "agent": "Seed agent"}
+          "fields": "Seed fields", "agent": "Seed agent"}
 
 
 class Unreadable(common.SeedError):
@@ -634,14 +634,14 @@ def studio_problems(spec):
     plan each names, which its file holds: the `plan` of a studio made in one go, or the plan of the agents (JWT) of one
     built in steps (`access`), whose registration plan is closed."""
     if not isinstance(spec, dict):
-        return ["MCP studio: seed file is an object"]
+        return []
     given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
     found = [] if len(given) == 1 else [f"it gives {' or '.join(aim_proxies.VERSION_KEYS)}, one of the two"]
     if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
         found.append("a protocol version is text: quote it")
     if "primaryOwner" in spec:
         try:
-            apim.owner_named(spec["primaryOwner"], "MCP studio", legacy=True)
+            apim.owner_named(spec["primaryOwner"], "MCP studio")
         except common.SeedError as e:
             found.append(str(e))
     try:
@@ -778,19 +778,13 @@ def _lint(folder):
                 aim_agents.agent_fields(spec, path.name)
             except common.SeedError as e:
                 out.append(Problem("agent", str(path), 0, _short(_flat(e))))
-        if not blocked:
-            validators = {
-                folder / "seed" / "aim" / "guardrails": aim_guardrails.definition,
-                folder / "seed" / "aim" / "workspaces": aim_workspaces.workspace_fields,
-            }
-            validator = validators.get(path.parent) if path.suffix in (".yaml", ".yml") else None
-            if validator:
-                try:
-                    if not isinstance(spec, dict):
-                        raise common.SeedError("seed fields need an object")
-                    validator(spec, str(path.name))
-                except Exception as e:  # noqa: BLE001 - malformed seed fields are findings, never a crash
-                    out.append(Problem("fields", str(path), 0, _short(_flat(e))))
+        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "guardrails":
+            try:
+                if not isinstance(spec, dict):
+                    raise common.SeedError("seed fields need an object")
+                aim_guardrails.definition(spec, str(path.name))
+            except Exception as e:  # noqa: BLE001 - malformed seed fields are findings, never a crash
+                out.append(Problem("fields", str(path), 0, _short(_flat(e))))
     # The files of an environment agree with one another only once each of them can be read: the platform's own, then the others
     checked, environments = [(folder / "seed" / "apim", _own_findings)], folder / "seed" / "environments"
     if environments.is_dir() and not environments.is_symlink():

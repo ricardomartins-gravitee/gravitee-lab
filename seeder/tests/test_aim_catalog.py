@@ -65,7 +65,6 @@ class World:
 
     def __init__(self):
         self.ids = itertools.count(1)
-        self.legacy_surfaces = False
         self.credentials, self.secrets, self.providers, self.sources, self.items = {}, {}, {}, {}, {}
         self.apis = {}   # id -> {"name": ..., "operations": [...], "errors": [...]}
         self.workflows = {}
@@ -110,10 +109,6 @@ class World:
     # --- Credentials and providers -------------------------------------------------------------
 
     def create_credential(self, call):
-        if not self.legacy_surfaces and "allowedUsageSurfaces" in call.json:
-            return 400, {"message": "Unknown field: allowedUsageSurfaces"}
-        if self.legacy_surfaces and not call.json.get("allowedUsageSurfaces"):   # the demo build requires it
-            return 400, {"message": "must not be empty", "path": "create.arg0.allowedUsageSurfaces"}
         credential = {"id": self.new(), **{k: call.json.get(k) for k in ("name", "strategy", "serviceId")}}
         self.credentials[credential["id"]] = credential
         self.secrets[credential["id"]] = call.json["credentials"]
@@ -672,6 +667,8 @@ class Credentials(Catalog):
 
     def test_a_credential_is_created_with_its_secret_and_recorded(self):
         self.assertEqual(self.run_seed(), [("POST", "/auth-profiles")])
+        [sent] = self.platform.sent("POST", SCOPE + "/auth-profiles")
+        self.assertEqual(sent.json["allowedUsageSurfaces"], aim_catalog.USAGE_SURFACES)
         [credential] = self.world.credentials.values()
         self.assertEqual((credential["name"], credential["strategy"], credential["serviceId"]),
                          ("Gemini key", "API_KEY", "google"))
@@ -680,16 +677,8 @@ class Credentials(Catalog):
         self.assertEqual([(x["kind"], x["label"], x["name"]) for x in self.records()],
                          [("credential", "credentials", "Gemini key")])
 
-    def test_a_release_does_not_receive_the_removed_usage_surfaces_field(self):
-        versions.note(versions.APIM, ["4.13.0"])
-        self.world.legacy_surfaces = False
-        self.run_seed()
-        [call] = self.platform.sent("POST", SCOPE + "/auth-profiles")
-        self.assertNotIn("allowedUsageSurfaces", call.json)
-
     def test_the_demo_build_keeps_its_required_usage_surfaces(self):
         versions.note(versions.APIM, ["4.13.0-amp-demo-SNAPSHOT"])
-        self.world.legacy_surfaces = True
         self.run_seed()
         [call] = self.platform.sent("POST", SCOPE + "/auth-profiles")
         self.assertEqual(call.json["allowedUsageSurfaces"], aim_catalog.USAGE_SURFACES)
@@ -1411,6 +1400,8 @@ class WorkflowTools(Catalog):
         changes = self.run_seed()
         self.assertEqual(changes, [("POST", "/workflow-tools/validate"), ("POST", "/auth-profiles"),
                                    ("POST", "/workflow-tools"), ("POST", f"/workflow-tools/{self.made()['id']}/publish")])
+        [sent] = self.platform.sent("POST", SCOPE + "/auth-profiles")
+        self.assertEqual((sent.json["origin"], sent.json["allowedUsageSurfaces"]), ("SYSTEM", ["WORKFLOW_TOOL"]))
         [credential] = self.world.credentials.values()
         self.assertEqual((credential["name"], credential["strategy"]), ("order_cake · bakery", "API_KEY"))
         self.assertEqual(self.world.secrets[credential["id"]], {"type": "api-key", "headerName": "X-Gravitee-Api-Key", "value": "bakery-key"})

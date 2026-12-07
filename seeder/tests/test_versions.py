@@ -79,12 +79,12 @@ class Reading(Seed):
     def test_a_build_of_builds_is_seeded_like_its_release_except_where_it_differs(self):
         for text, what, like, wanted in (
                 (AMP_DEMO, "The amp-demo build of API Management", "4.13.0",
-                 {"credential-usage-surfaces": "required", "gamma-modules": "served", "secure-guardrails": "absent",
+                 {"gamma-modules": "served", "secure-guardrails": "absent",
                   "mcp-protocol-versions": "single", "agent-registration": "fields",
                   "agent-application": "served", "dashboard-module": "none", "authz-schema-documents": "one",
                   "governance": "served", "studio-human-approval": "served"}),
                 (PREVIEW, "The first preview of API Management 4.14.0", "4.13.6",
-                 {"credential-usage-surfaces": "absent", "gamma-modules": "served", "secure-guardrails": "absent",
+                 {"gamma-modules": "served", "secure-guardrails": "absent",
                   "mcp-protocol-versions": "list", "agent-registration": "card",
                   "agent-application": "identity", "dashboard-module": "required", "authz-schema-documents": "several",
                   "governance": "rules", "studio-human-approval": "switch"})):
@@ -92,7 +92,6 @@ class Reading(Seed):
                 self.seed_files({"apim/settings.yaml": "{}"})
                 self.platform.add({INSTANCES: gateways((text, "STARTED"))})
                 versions.read()
-                wanted["approval-rule-create-run-time"] = "omitted"
                 self.assertEqual({name: versions.variant(name) for name in versions.RELEASES}, wanted)
                 self.assertIn(f"[versions] API Management {text}: {what}, seeded like {like}", self.output())
 

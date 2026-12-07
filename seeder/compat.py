@@ -34,7 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "seeder"), str(ROOT / "lab-ui")]
-from lab_seeder import aim_catalog, aim_proxies, gamma, versions  # noqa: E402
+from lab_seeder import aim_proxies, gamma, versions  # noqa: E402
 from lab_ui.docker import envfiles  # noqa: E402
 
 MONGO = "mongo:8.3.11"
@@ -218,19 +218,6 @@ def agent_registration(api):
     return by_routes(api, "agent-registration", "card", "fields")
 
 
-@probe(versions.APIM, "credential-usage-surfaces")
-def credential_usage_surfaces(api):
-    """Whether credential creation needs the legacy usage surfaces. Delete each successful probe immediately."""
-    body = {"name": "Compat credential probe", "strategy": "API_KEY",
-            "credentials": {"type": "api-key", "headerName": "x-api-key", "value": "compat-placeholder"}}
-    for variant, extra in (("absent", {}), ("required", {"allowedUsageSurfaces": aim_catalog.USAGE_SURFACES})):
-        answer = api.call("POST", f"{AIM}/auth-profiles", {**body, **extra})
-        if answer[0] < 300:
-            api.call("DELETE", f"{AIM}/auth-profiles/{answer[1]['id']}")
-            return Found(variant)
-    return Found(refusal(answer))
-
-
 @probe(versions.APIM, "governance")
 def governance(api):
     """Rules where the approval rules alone are served, as on 4.14.0-alpha.1: the seed writes them, and a playground
@@ -240,31 +227,6 @@ def governance(api):
     if not found.measured.startswith("partly served"):
         return found
     return Found("absent" if "approval-rules" in found.measured else "rules", found.measured)
-
-
-@probe(versions.APIM, "approval-rule-create-run-time")
-def approval_rule_run_time(api):
-    """Try the rules-only create without a run time, and remove the disabled rule if it was accepted."""
-    if governance(api).measured != "rules":
-        return Found("omitted")
-    status, users = api.call("GET", "/management/organizations/DEFAULT/users?q=admin&page=1&size=100")
-    if status != 200 or not isinstance(users, dict):
-        return Found(f"cannot read approvers: HTTP {status}")
-    admin = next((user["id"] for user in users.get("data", []) if user.get("sourceId") == "admin"), None)
-    if not admin:
-        return Found("no admin approver")
-    path = f"{AIM}/approval-rules"
-    body = {"name": "Compat run time probe", "toolPattern": "compat_tool", "enabled": False,
-            "argumentConditions": [], "approvers": [{"type": "USER", "id": admin}],
-            "priority": 0, "timeToDecideSeconds": 60}
-    answer = api.call("POST", path, body)
-    status, made = answer
-    if status in (400, 422) and "timeToRunSeconds" in str(made):
-        return Found("required")
-    if status in (200, 201) and isinstance(made, dict) and made.get("id"):
-        deleted = api.call("DELETE", f"{path}/{made['id']}")
-        return Found("omitted" if deleted[0] < 300 else f"cannot remove probe rule: {refusal(deleted)}")
-    return Found(f"cannot measure rule creation: {refusal(answer)}")
 
 
 @probe(versions.APIM, "studio-human-approval")

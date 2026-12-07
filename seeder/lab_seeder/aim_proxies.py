@@ -691,7 +691,7 @@ class McpProxies:
         for spec in studios:
             if "primaryOwner" in spec:
                 self.owners[spec["name"]] = user_id(self.g.org_v1, *owner_named(
-                    spec["primaryOwner"], f"MCP studio {spec['name']}", legacy=True))
+                    spec["primaryOwner"], f"MCP studio {spec['name']}"))
         if self.owners:
             require_organization_admin(self.g.org_v1, "/user", "MCP studios: a studio file")
 
@@ -955,7 +955,7 @@ class McpProxies:
             log(SECTION, "  ✓ Categories written")
         if any(flowed):
             log(SECTION, "  ✓ Flows written")
-        return changed or written or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")
+        return changed or written
 
     def switch_approval(self, api_id, state, enabled):
         if enabled is None or self.approval_of(api_id, state) == enabled:
@@ -998,7 +998,7 @@ def check():
     for path in files("aim", "studios"):
         spec = load(path)
         if "primaryOwner" in spec:
-            owner_named(spec["primaryOwner"], str(path), legacy=True)
+            owner_named(spec["primaryOwner"], str(path))
         check_upstream_auth(spec, str(path))
         protocol_versions(spec)
         check_category_keys(spec)
@@ -1015,13 +1015,9 @@ def check():
 def seed():
     if not has_seed(*FOLDERS):
         return   # before any setting is read or any connection made: a playground that does not seed this is untouched
-    studios = [(path, load(path)) for path in files("aim", "studios")]
-    for path, spec in studios:
-        if "primaryOwner" in spec:
-            owner_named(spec["primaryOwner"], str(path), legacy=True)
     proxies = McpProxies()
     proxies.connect()
-    studios = [spec for _, spec in studios]
+    studios = [load(path) for path in files("aim", "studios")]
     proxies.find_owners(studios)
     for path in files("aim", "mcp-proxies"):
         proxies.proxy(load(path))
