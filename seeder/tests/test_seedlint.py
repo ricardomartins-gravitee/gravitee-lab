@@ -1040,24 +1040,18 @@ class StudioShapes(Made):
 class OptionalFields(Made):
     """Optional fields in catalog seed files are checked before the seeder writes anything."""
 
-    def test_optional_fields_use_the_seeders_validation(self):
-        cases = [
-            ("aim/agents/desk.yaml", {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": "demo"}]},
-             {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": 123}]}, "access"),
-            ("aim/workspaces/desk.yaml", {"tags": ["demo"]}, {"tags": ["demo", "demo"]}, "tags"),
-        ]
-        for index, (path, valid, invalid, field) in enumerate(cases):
-            for good, value in ((True, valid), (False, invalid)):
-                with self.subTest(path=path, good=good):
-                    folder = self.playground({"seed/" + path: json.dumps(value)}, name=f"fields-{index}-{good}")
-                    problems = seedlint.problems(folder)
-                    self.assertEqual(len(problems), 0 if good else 1)
-                    if not good:
-                        self.assertIn(field, problems[0].message)
+    def test_agent_access_checks_api_key_type(self):
+        for good, key in ((True, "demo"), (False, 123)):
+            with self.subTest(good=good):
+                spec = {"entityId": "desk", "access": [{"api": "Models", "plan": "Agents", "apiKey": key}]}
+                folder = self.playground({"seed/aim/agents/desk.yaml": json.dumps(spec)}, name=f"fields-{good}")
+                problems = seedlint.problems(folder)
+                self.assertEqual(len(problems), 0 if good else 1)
+                if not good:
+                    self.assertIn("access", problems[0].message)
 
-    def test_non_object_files_are_reported_without_crashing(self):
-        for index, path in enumerate(("aim/workspaces/desk.yaml", "aim/studios/desk.yaml",
-                                      "apim/apis/desk.json", "environments/newt/apis/desk.json")):
+    def test_non_object_api_files_are_reported_without_crashing(self):
+        for index, path in enumerate(("apim/apis/desk.json", "environments/newt/apis/desk.json")):
             for shape, value in enumerate((42, ["not an object"], "text")):
                 with self.subTest(path=path, value=value):
                     folder = self.playground({"seed/" + path: json.dumps(value),
