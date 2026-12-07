@@ -1,0 +1,34 @@
+# APIM only, in a disposable namespace. MongoDB is a separate object in the proof.
+apim:
+  managedServiceAccount: false
+mongodb:
+  enabled: false
+mongo:
+  uri: mongodb://mongo:27017/gravitee
+elasticsearch:
+  enabled: false
+es:
+  endpoints: [http://elasticsearch:9200]
+ui:
+  enabled: false
+portal:
+  enabled: false
+gammaUi:
+  enabled: false
+gateway:
+  autoscaling:
+    enabled: false
+  ingress:
+    enabled: false
+  service:
+    type: ClusterIP
+api:
+  autoscaling:
+    enabled: false
+  ingress:
+    management:
+      enabled: false
+    portal:
+      enabled: false
+  service:
+    type: ClusterIP

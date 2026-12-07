@@ -1,0 +1,45 @@
+services:
+  mongo:
+    image: mongo:8.0.34
+    volumes:
+      - mongo:/data/db
+  backend:
+    image: busybox:1.37.0
+    command: [sh, -c, "printf 'runtime provider proof' > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms256m -Xmx256m
+  api:
+    image: graviteeio/apim-management-api:4.14.4-debian
+    environment:
+      gravitee_management_mongodb_uri: mongodb://mongo:27017/gravitee
+      gravitee_ratelimit_mongodb_uri: mongodb://mongo:27017/gravitee
+      gravitee_analytics_elasticsearch_endpoints_0: http://elasticsearch:9200
+      JAVA_OPTS: -Xms256m -Xmx512m
+    depends_on: [mongo, elasticsearch]
+  gateway:
+    image: graviteeio/apim-gateway:4.14.4-debian
+    environment:
+      gravitee_management_mongodb_uri: mongodb://mongo:27017/gravitee
+      gravitee_ratelimit_mongodb_uri: mongodb://mongo:27017/gravitee
+      gravitee_reporters_elasticsearch_endpoints_0: http://elasticsearch:9200
+      JAVA_OPTS: -Xms256m -Xmx512m
+    depends_on: [mongo, elasticsearch, backend]
+    ports:
+      - "127.0.0.1::8082"
+  seed:
+    image: python:3.12-alpine
+    command: [python, -B, /input.py]
+    environment:
+      PROOF_MANAGEMENT: http://api:8083
+      PROOF_GATEWAY: http://gateway:8082
+      PROOF_BACKEND: http://backend:8080
+      PROOF_ADMIN_PASSWORD: ${PROOF_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./seed.py:/input.py:ro
+    depends_on: [api, gateway]
+volumes:
+  mongo:

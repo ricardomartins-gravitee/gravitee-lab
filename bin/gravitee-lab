@@ -37,7 +37,15 @@ uninstall() {
 case ${1:-ui} in
     help | -h | --help)
         echo 'Usage: gravitee-lab [command]   With no command, it opens the Lab UI.'
+        echo '       gravitee-lab runtime --help   Manage opt-in runtime deployments.'
         exec make -C "$lab" --no-print-directory help
+        ;;
+    runtime)
+        shift
+        if [ -x "$lab/.venv/bin/python" ]; then
+            exec "$lab/.venv/bin/python" "$lab/lab-ui/runtime.py" "$@"
+        fi
+        exec python3 "$lab/lab-ui/runtime.py" "$@"
         ;;
     uninstall)
         uninstall

@@ -23,6 +23,8 @@ Keep port 9000. The platform's consoles and the playground apps let only that ad
 9000, `make ui` says so and names `UI_PORT`:
 [Port 9000 is taken](troubleshooting.md#port-9000-is-taken-or-the-lab-ui-is-already-running).
 
+For opt-in deployments to a separate Docker or Kubernetes target, see [Runtime providers](runtimes.md).
+
 <a id="independent-playgrounds"></a>
 
 ## Playground sandboxes

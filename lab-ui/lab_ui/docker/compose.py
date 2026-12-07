@@ -23,8 +23,9 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from ..paths import CATALOGS_DIR, COMPOSE_FILE, CORE_FILE, ON_FILE, ROOT, write_atomic
+from .command import compose_command
 
-COMPOSE = ["docker", "compose", "--progress", "plain"]
+COMPOSE = compose_command()
 
 # How long after its last start a container that Docker restarted still counts as restarting, in seconds: one that has run
 # longer since is stable (Docker's own back-off starts again after 10 s of uptime), however often it restarted while what it
