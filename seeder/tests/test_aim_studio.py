@@ -1387,6 +1387,9 @@ class Analytics(Studios):
         self.the_api()["categories"].reverse()
         self.again()
         self.assertEqual(self.changes(), [])
+        self.the_api()["deploymentState"] = "NEED_REDEPLOY"
+        self.again()
+        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/deployments")])
         self.file(shape + ANALYTICS + "categories: []\n")
         self.again()
         self.assertEqual(self.the_api()["categories"], [])

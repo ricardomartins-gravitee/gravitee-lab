@@ -92,7 +92,6 @@ class Reading(Seed):
                 self.seed_files({"apim/settings.yaml": "{}"})
                 self.platform.add({INSTANCES: gateways((text, "STARTED"))})
                 versions.read()
-                wanted["approval-rule-create-run-time"] = "omitted"
                 self.assertEqual({name: versions.variant(name) for name in versions.RELEASES}, wanted)
                 self.assertIn(f"[versions] API Management {text}: {what}, seeded like {like}", self.output())
 
