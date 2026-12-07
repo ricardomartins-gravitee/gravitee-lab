@@ -50,7 +50,7 @@ jobs:
           state.mkdir()
           category = seed / "apim/categories/bench.yaml"
           category.parent.mkdir(parents=True)
-          category.write_text("name: Image benchmark category\nkey: image-bench\n")
+          category.write_text("name: Image benchmark category\ndescription: Disposable category for the Lab seeder benchmark\n")
           fixture = root / "seed-bench.json"
           service = "bench-seed"
           old = "ghcr.io/gravitee-io-labs/gravitee-lab/seeder:latest"
@@ -60,7 +60,7 @@ jobs:
           fixture.write_text(json.dumps({"services": {service: {
               "image": old, "build": "./seeder", "pull_policy": "build", "restart": "no",
               "environment": {"APIM_MANAGEMENT_URL": "http://apim-management-api:8083",
-                              "APIM_USERNAME": "admin", "APIM_PASSWORD": "admin"},
+                              "APIM_USERNAME": "admin", "APIM_PASSWORD": "${APIM_PASSWORD:-admin}"},
               "volumes": [f"{seed}:/seed:ro", f"{state}:/state"],
               "networks": ["internal"], "labels": {"io.gravitee.role": "seed"}
           }}}))
