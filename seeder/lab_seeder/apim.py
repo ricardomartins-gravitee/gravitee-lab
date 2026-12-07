@@ -173,11 +173,9 @@ def user_id(api, name, source=None, path="/users", folder="the seed", made=()):
     return found[0]["id"]
 
 
-def owner_named(value, where, *, legacy=False):
-    """(name, source) of an explicit owner. Catalogs written for the fork may still use sourceId with a source."""
-    if legacy and isinstance(value, dict) and set(value) == {"sourceId", "source"} and all(
-            isinstance(item, str) and item.strip() for item in value.values()):
-        return value["sourceId"], value["source"]
+def owner_named(value, where):
+    """(name, source) of the primary owner a seed file names, `{user: NAME}` with its `source` where two have that name, as
+    an agent's sponsor is named."""
     found = user_of(value)
     if found is None:
         raise SeedError(f"{where}: its primaryOwner is {{user: NAME}} or {{user: NAME, source: SOURCE}}")
@@ -191,15 +189,9 @@ def export_owner(definition, where):
     owner, or the seed's login where no user has that id (ImportDefinitionCreateDomainService.create)."""
     api = definition.get("api") if isinstance(definition, dict) else None
     owner = api.get("primaryOwner") if isinstance(api, dict) else None
-    native = isinstance(owner, dict) and "id" in owner and "user" not in owner
-    legacy = definition.get("x-gravitee", {}) if isinstance(definition, dict) else {}
-    if not isinstance(legacy, dict) or set(legacy) - {"primaryOwner"}:
-        raise SeedError(f"{where}: x-gravitee takes only primaryOwner")
-    if "primaryOwner" in legacy:
-        if owner is not None and not native:
-            raise SeedError(f"{where}: write primaryOwner in api or x-gravitee, not both")
-        return owner_named(legacy["primaryOwner"], where, legacy=True)
-    return None if owner is None or native else owner_named(owner, where)
+    if owner is None or isinstance(owner, dict) and "id" in owner and "user" not in owner:
+        return None
+    return owner_named(owner, where)
 
 
 def require_organization_admin(api, path, what):
@@ -771,10 +763,9 @@ class ApiManagement:
         instead. Its id is the one find_owners() found, or for one the environment makes, the one it has once the users and
         the groups of the environment are written."""
         wanted = export_owner(definition, file_name)
-        definition = {key: value for key, value in definition.items() if key != "x-gravitee"}
         if wanted is None:
             return definition, None
-        api = {key: value for key, value in definition.get("api", {}).items() if key != "primaryOwner"}
+        api = {key: value for key, value in definition["api"].items() if key != "primaryOwner"}
         return {**definition, "api": api}, self.owners.get(wanted) or user_id(
             self.api, *wanted, path=f"{self.org_v1}/users", folder=self.folder())
 

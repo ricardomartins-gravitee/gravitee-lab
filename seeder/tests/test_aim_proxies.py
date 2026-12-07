@@ -1267,7 +1267,7 @@ class PlainStudioOwners(StudioOwnerCases, WithStudio):
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_changed_owner_transfers_without_replacing_the_studio_or_changing_its_digest(self):
-        self.owner_file({"source": "memory", "sourceId": "api1"})
+        self.owner_file({"user": "api1", "source": "memory"})
         self.seed()
         [api_id] = self.world.studios
         digest = next(x["digest"] for x in common.created() if x["kind"] == "studio")
