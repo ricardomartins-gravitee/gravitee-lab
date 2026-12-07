@@ -1462,8 +1462,6 @@ between the two (from 4.13.1 to 4.13.5), which a test holds; a change that does 
 | Named schema documents of Authorization Management (`seed/authz/schemas/`) | API Management | 4.13.0 | several | Each file of `seed/authz/schemas/` is a document of its own |
 | Approvals and compliance of Agent Management (`seed/aim/governance/`) | API Management | 4.13.0 | absent | A playground that seeds them stops before any change, with where they are served |
 | Approvals and compliance of Agent Management (`seed/aim/governance/`) | API Management | 4.14.0 | rules | The seed writes the approval rules, each with its approvers, the time they have to decide and the time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a playground that gives approval settings or compliance stops before any change, and so does a rule that gives `ttlSeconds`, `onExpiry` or `cost` |
-| Run time on approval rule creation | API Management | 4.13.0 | omitted | The platform allows a rule to be created without a run time |
-| Run time on approval rule creation | API Management | 4.14.0 | required | The platform requires a run time when creating a rule |
 | Human approval on a studio (`humanApproval` of a studio file) | API Management | 4.13.0 | absent | A studio file that gives it stops the seed before any change, with where it is served |
 | Human approval on a studio (`humanApproval` of a studio file) | API Management | 4.14.0 | switch | The seed switches it, and reads it, through its own route: the step is in a flow of the platform's that the API does not show, so a studio file that gives `holdWindowMs` stops the seed before any change |
 

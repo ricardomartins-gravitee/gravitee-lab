@@ -65,22 +65,6 @@ class Platform:
 
 
 class Probes(unittest.TestCase):
-    def test_approval_rule_create_run_time_is_measured_without_leaving_a_rule(self):
-        class RulesOnly(Platform):
-            def call(self, method, path, body=None):
-                if "/organizations/DEFAULT/users?" in path:
-                    return 200, {"data": [{"id": "admin-id", "sourceId": "admin"}]}
-                if method == "POST" and path.endswith("/approval-rules") and body:
-                    return self.creation
-                return super().call(method, path, body)
-
-        api = RulesOnly(lambda path: "approval-rules" in path)
-        api.creation = 201, {"id": "probe-id"}
-        self.assertEqual(compat.approval_rule_run_time(api).measured, "omitted")
-        self.assertEqual(api.sent[-1][0:2], ("DELETE", compat.AIM + "/approval-rules/probe-id"))
-        api.creation = 400, {"path": "create.arg1.timeToRunSeconds"}
-        self.assertEqual(compat.approval_rule_run_time(api).measured, "required")
-
     def test_governance_is_rules_where_the_approval_rules_alone_are_served_and_absent_where_another_part_is(self):
         rules = {path for _, path, name in compat.routes_of(compat.BEHAVIOR_ROUTES["governance"]) if "approval-rules" in name}
         for served, wanted in ((lambda path: True, "served"), (lambda path: False, "absent"), (lambda path: path in rules, "rules"),

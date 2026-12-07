@@ -115,11 +115,6 @@ RELEASES = {
                   "time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a "
                   "playground that gives approval settings or compliance stops before any change, and so does a rule "
                   "that gives `ttlSeconds`, `onExpiry` or `cost`"}),
-    "approval-rule-create-run-time": Behavior(
-        APIM, "Run time on approval rule creation",
-        {"4.13.0": "omitted", "4.14.0": "required"},
-        {"omitted": "The platform allows a rule to be created without a run time",
-         "required": "The platform requires a run time when creating a rule"}),
     "studio-human-approval": Behavior(
         APIM, "Human approval on a studio (`humanApproval` of a studio file)",
         {"4.13.0": "absent", "4.14.0": "switch"},
