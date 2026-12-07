@@ -34,7 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "seeder"), str(ROOT / "lab-ui")]
-from lab_seeder import aim_catalog, aim_proxies, gamma, versions  # noqa: E402
+from lab_seeder import aim_proxies, gamma, versions  # noqa: E402
 from lab_ui.docker import envfiles  # noqa: E402
 
 MONGO = "mongo:8.3.11"
@@ -216,19 +216,6 @@ def agent_registration(api):
     """Card where the platform reads a card itself (_parseCard). What rides on it, a sponsor and an entry made by hand, was read
     on 4.14.0-alpha.1 (versions.RELEASES)."""
     return by_routes(api, "agent-registration", "card", "fields")
-
-
-@probe(versions.APIM, "credential-usage-surfaces")
-def credential_usage_surfaces(api):
-    """Whether credential creation needs the legacy usage surfaces. Delete each successful probe immediately."""
-    body = {"name": "Compat credential probe", "strategy": "API_KEY",
-            "credentials": {"type": "api-key", "headerName": "x-api-key", "value": "compat-placeholder"}}
-    for variant, extra in (("absent", {}), ("required", {"allowedUsageSurfaces": aim_catalog.USAGE_SURFACES})):
-        answer = api.call("POST", f"{AIM}/auth-profiles", {**body, **extra})
-        if answer[0] < 300:
-            api.call("DELETE", f"{AIM}/auth-profiles/{answer[1]['id']}")
-            return Found(variant)
-    return Found(refusal(answer))
 
 
 @probe(versions.APIM, "governance")
