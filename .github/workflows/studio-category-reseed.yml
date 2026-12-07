@@ -1,0 +1,184 @@
+name: Verify Studio recovery after a category save
+on:
+  push:
+    branches: [validation/studio-category-reseed]
+    paths: [.github/workflows/studio-category-reseed.yml]
+permissions:
+  contents: read
+jobs:
+  studio:
+    if: ${{ github.repository == 'ricardomartins-gravitee/gravitee-lab' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        apim: ["4.14.0", "4.14.4"]
+    env:
+      APIM_VERSION: ${{ matrix.apim }}
+      COMPOSE_PROJECT_NAME: gravitee
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5c953474950cb94e87d3f02437a4d39e4734797e
+          persist-credentials: false
+      - uses: ./.github/actions/compose
+      - name: Start disposable API Management
+        env:
+          GRAVITEE_LICENSE: ${{ secrets.GRAVITEE_LICENSE }}
+        run: |
+          test -n "$GRAVITEE_LICENSE"
+          docker --version
+          docker compose version
+          make init
+          python3 -m venv "$RUNNER_TEMP/studio-seed"
+          "$RUNNER_TEMP/studio-seed/bin/pip" install --quiet -r seeder/requirements.txt
+          docker compose up -d --wait --wait-timeout 420 apim-management-api apim-gateway
+      - name: Verify first seed, interrupted deployment, recovery, no-op and removal
+        run: |
+          "$RUNNER_TEMP/studio-seed/bin/python" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from tempfile import TemporaryDirectory
+          
+          import requests
+          
+          BASE = "http://127.0.0.1:8083"
+          SUFFIX = "/organizations/DEFAULT/environments/DEFAULT"
+          V2 = "/management/v2" + SUFFIX
+          V1 = "/management" + SUFFIX
+          API = "Studio redeploy fixture API"
+          STUDIO = "Studio redeploy fixture"
+          CATEGORY = "Studio redeploy fixture category"
+          TRACE = '''
+          import os
+          import runpy
+          from urllib.parse import urlsplit
+          import requests
+          request = requests.Session.request
+          def trace(self, method, url, *a, **kw):
+              path = urlsplit(url).path
+              print(f"TRACE {method.upper()} {path}", flush=True)
+              if method.upper() == "POST" and path == os.environ.get("STOP_BEFORE_DEPLOY"):
+                  ans = requests.Response()
+                  ans.url, ans.status_code = url, 409
+                  ans.headers["Content-Type"] = "application/json"
+                  ans._content = b'{"message":"disposable test stopped before deploying the studio"}'
+                  return ans
+              return request(self, method, url, *a, **kw)
+          requests.Session.request = trace
+          runpy.run_path("seeder/seed.py", run_name="__main__")
+          '''
+          
+          
+          def save(root, name, data):
+              path = root / "seed" / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          
+          
+          def seed(root, *args, fail_path=None):
+              env = {**os.environ, "STATE_DIR": str(root / "state"), "SEED_DIR": str(root / "seed"),
+                     "APIM_MANAGEMENT_URL": BASE, "APIM_USERNAME": "admin", "APIM_PASSWORD": "admin", "SEED_WORKERS": "1"}
+              if fail_path:
+                  env["STOP_BEFORE_DEPLOY"] = fail_path
+              done = subprocess.run([sys.executable, "-c", TRACE, *args], env=env, check=False,
+                                    text=True, capture_output=True, timeout=185)
+              print(done.stdout, end="", flush=True)
+              if done.stderr:
+                  print(done.stderr, end="", flush=True)
+              if fail_path:
+                  assert done.returncode == 1 and "disposable test stopped" in done.stdout, done.returncode
+              else:
+                  assert done.returncode == 0, done.returncode
+                  if not args:
+                      assert f"API Management {os.environ['APIM_VERSION']}: a release" in done.stdout
+                      assert "Playground ready" in done.stdout
+              return [tuple(line.split()[1:]) for line in done.stdout.splitlines() if line.startswith("TRACE ")]
+          
+          
+          session = requests.Session()
+          session.auth = ("admin", "admin")
+          
+          
+          def get(path):
+              result = session.get(BASE + path, timeout=30)
+              result.raise_for_status()
+              return result.json()
+          
+          
+          with TemporaryDirectory(prefix="studio-redeploy-") as folder:
+              root = Path(folder)
+              template = Path("lab-ui/tests/data/local/playgrounds/sandbox/seed/apim/apis/sandbox.json")
+              definition = json.loads(template.read_text())
+              definition["api"].update(name=API, crossId="studio-redeploy-fixture", description="Disposable verification API")
+              definition["api"]["listeners"][0]["paths"][0]["path"] = "/studio-redeploy-fixture/"
+              definition["api"]["endpointGroups"][0]["sharedConfiguration"] = {}
+              definition["api"]["endpointGroups"][0]["endpoints"][0]["configuration"]["target"] = "http://apim-management-api:8083"
+              definition["pages"] = [{"name": "OpenAPI", "type": "SWAGGER", "published": True, "content": json.dumps({
+                  "openapi": "3.0.3", "info": {"title": "Studio redeploy fixture", "version": "1"},
+                  "paths": {"/": {"get": {"operationId": "sample", "responses": {"200": {"description": "Sample"}}}}}})}]
+              save(root, "apim/apis/fixture.json", definition)
+              save(root, "apim/categories/fixture.yaml", {"name": CATEGORY})
+              save(root, "aim/api-tools/fixture.yaml", {"api": API})
+              studio = {"name": STUDIO, "contextPath": "/studio-redeploy-tools/", "supportedProtocolVersions": ["2025-06-18"],
+                        "tools": [{"api": API, "tool": "sample"}],
+                        "plan": {"name": "Fixture tools", "security": {"type": "KEYLESS", "configuration": {}}}}
+              save(root, "aim/studios/fixture.yaml", studio)
+          
+              module = Path("seeder/lab_seeder/aim_proxies.py")
+              before = module.read_text()
+              fork = 'return changed or written or (categories is not None and api.get("deploymentState") == "NEED_REDEPLOY")'
+              assert before.count(fork) == 1
+              module.write_text(before.replace(fork, "return changed or written"))
+          
+              print("First seed with upstream deployment behavior", flush=True)
+              seed(root)
+              record = root / "state" / "created.json"
+              existing = json.loads(record.read_text())
+              [sid] = [row["id"] for row in existing if row["kind"] == "studio"]
+              [category] = [row["key"] for row in get(V1 + "/configuration/categories") if row["name"] == CATEGORY]
+              studio_path = f"{V2}/apis/{sid}"
+              deploy = studio_path + "/deployments"
+              assert get(studio_path)["deploymentState"] == "DEPLOYED"
+          
+              studio["categories"] = [category]
+              save(root, "aim/studios/fixture.yaml", studio)
+              print("Persist the category, then deliberately stop before the studio's deployment", flush=True)
+              sent = seed(root, fail_path=deploy)
+              assert ("PUT", studio_path) in sent and ("POST", deploy) in sent, sent
+              saved = get(studio_path)
+              assert saved["categories"] == [category], saved["categories"]
+              pending = saved["deploymentState"]
+              assert pending in ("NEED_REDEPLOY", "DEPLOYED"), pending
+              print(f"Platform state after the interrupted deployment: {pending}", flush=True)
+          
+              print("Re-seed using only the shared deployment-state fallback", flush=True)
+              sent = seed(root)
+              writes = [item for item in sent if item[0] in ("POST", "PUT", "PATCH", "DELETE")]
+              assert writes == ([("POST", deploy)] if pending == "NEED_REDEPLOY" else []), writes
+              deployed = get(studio_path)
+              assert deployed["deploymentState"] == "DEPLOYED" and deployed["categories"] == [category]
+              assert json.loads(record.read_text()) == existing
+              print("Recovery kept the studio ID and category; deploys retried:", len(writes), flush=True)
+          
+              sent = seed(root)
+              assert all(method == "GET" for method, _ in sent), sent
+              print("Unchanged re-seed made zero writes", flush=True)
+              seed(root, "--remove")
+              assert json.loads(record.read_text()) == []
+              assert session.get(BASE + studio_path, timeout=30).status_code == 404
+              assert not any(row["name"] == CATEGORY for row in get(V1 + "/configuration/categories"))
+              print("Removal cleared all fixture records, the studio and its category", flush=True)
+          PY
+      - name: Remove disposable containers, volumes and networks
+        if: always()
+        run: |
+          docker compose down --volumes --remove-orphans
+          test -z "$(docker ps -aq --filter label=com.docker.compose.project=gravitee)"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=gravitee)"
+          test -z "$(docker network ls -q --filter label=com.docker.compose.project=gravitee)"
