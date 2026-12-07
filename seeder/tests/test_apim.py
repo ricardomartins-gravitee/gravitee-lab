@@ -2810,16 +2810,6 @@ class PrimaryOwners(Playground):
         apim.remove(common.created())
         self.assertEqual(len(self.transfers()), 1)
 
-    def test_a_legacy_owner_is_transferred_without_sending_fork_metadata_to_apim(self):
-        self.edit("apim/apis/rest.json", lambda text: json.dumps({
-            **json.loads(text), "x-gravitee": {"primaryOwner": {"source": "memory", "sourceId": "api1"}},
-        }))
-        self.run_seed()
-        [call] = self.transfers()
-        self.assertEqual(call.json, {"userId": "service-owner", "userType": "USER"})
-        self.assertNotIn("x-gravitee", self.apim.apis["rest-id"]["definition"])
-        self.assertEqual(self.run_seed(), [])
-
     def test_an_owner_only_change_transfers_an_up_to_date_api_without_an_import(self):
         self.run_seed()
         digest = self.record("Open API")["digest"]

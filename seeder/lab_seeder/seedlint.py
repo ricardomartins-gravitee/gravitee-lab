@@ -641,7 +641,7 @@ def studio_problems(spec):
         found.append("a protocol version is text: quote it")
     if "primaryOwner" in spec:
         try:
-            apim.owner_named(spec["primaryOwner"], "MCP studio", legacy=True)
+            apim.owner_named(spec["primaryOwner"], "MCP studio")
         except common.SeedError as e:
             found.append(str(e))
     try:
