@@ -1,0 +1,118 @@
+name: Seeder image benchmark (ARM64)
+on:
+  push:
+    branches: [validation/seeder-image-benchmark]
+    paths: [.github/workflows/seeder-image-benchmark-arm.yml]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: github.repository == 'ricardomartins-gravitee/gravitee-lab'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [build, pull]
+        repeat: [1, 2, 3]
+    env:
+      MODE: ${{ matrix.mode }}
+      TRIAL: ${{ matrix.repeat }}
+      COMPOSE_PROJECT_NAME: gravitee
+      PYTHONPATH: lab-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6591998176a70eb87e0e0987794b0863aaac3466
+          persist-credentials: false
+      - uses: ./.github/actions/compose
+      - name: Start API Management outside the timed portion
+        run: |
+          make init
+          docker compose up -d --wait --wait-timeout 420 apim-management-api apim-gateway
+      - name: Time setup and seeding to completion
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess as sp
+          import time
+          from pathlib import Path
+
+          from lab_ui.docker import seed_image
+          from lab_ui.docker.jobs import JobFailed
+
+          mode = os.environ["MODE"]
+          trial = os.environ["TRIAL"]
+          root = Path(os.environ["RUNNER_TEMP"])
+          seed = root / "seed"
+          state = root / "state"
+          state.mkdir()
+          category = seed / "apim/categories/bench.yaml"
+          category.parent.mkdir(parents=True)
+          category.write_text("name: Image benchmark category\ndescription: Disposable category for the Lab seeder benchmark\n")
+          fixture = root / "seed-bench.json"
+          service = "bench-seed"
+          old = "ghcr.io/gravitee-io-labs/gravitee-lab/seeder:latest"
+          repo = "ghcr.io/ricardomartins-gravitee/gravitee-lab/seeder"
+          image = repo + ":" + seed_image.tag(Path.cwd())
+          assert image.endswith("source-8d06b51aa06a701a51c4f2df4c6bf5c6b857a3fc163bca3ae21e7ad3f545e229"), image
+          fixture.write_text(json.dumps({"services": {service: {
+              "image": old, "build": "./seeder", "pull_policy": "build", "restart": "no",
+              "environment": {"APIM_MANAGEMENT_URL": "http://apim-management-api:8083",
+                              "APIM_USERNAME": "admin", "APIM_PASSWORD": "${APIM_PASSWORD:-admin}"},
+              "volumes": [f"{seed}:/seed:ro", f"{state}:/state"],
+              "networks": ["internal"], "labels": {"io.gravitee.role": "seed"}
+          }}}))
+          args = ["-f", "docker-compose.yml", "-f", str(fixture)]
+
+          class Job:
+              canceled = False
+              def __init__(self):
+                  self.lines = []
+              def exec(self, argv, **kwargs):
+                  result = sp.run(argv)
+                  if result.returncode:
+                      raise JobFailed("Docker command failed", result.returncode)
+
+          def checked(argv):
+              return sp.check_output(argv, text=True).strip()
+
+          for name in (old, image):
+              assert sp.run(["docker", "image", "inspect", name], capture_output=True).returncode != 0, name
+          prior = None
+          for repeat in range(4):
+              start = time.monotonic()
+              job = Job()
+              files = seed_image.files(job, repo, service, args=args) if mode == "pull" else args
+              assert (len(files) > len(args)) == (mode == "pull"), job.lines
+              docker = ["docker", "compose", *files]
+              action = ["--force-recreate"] if repeat else []
+              sp.run([*docker, "up", "-d", *action, "--no-deps", service], check=True)
+              status = sp.run([*docker, "wait", service])
+              elapsed = time.monotonic() - start
+              logs = checked([*docker, "logs", "--no-color", service])
+              print(logs, flush=True)
+              status.check_returncode()
+              assert "Playground ready" in logs, logs
+              container = checked([*docker, "ps", "-aq", service])
+              actual = checked(["docker", "inspect", "--format", "{{.Config.Image}}", container])
+              assert actual == (image if mode == "pull" else old), actual
+              created = (state / "created.json").read_bytes()
+              assert created.count(b"Image benchmark category") == 1 and b'"category"' in created, created
+              assert prior is None or created == prior, (created, prior)
+              prior = created
+              phase = "cold" if not repeat else "warm"
+              line = f"BENCH mode={mode} trial={trial} phase={phase} repeat={repeat} seconds={elapsed:.3f}"
+              print(line, flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  print(line, file=out)
+          PY
+      - name: Remove the disposable project
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/seed-bench.json"; then
+            docker compose -f docker-compose.yml -f "$RUNNER_TEMP/seed-bench.json" down -v
+          else
+            docker compose down -v
+          fi
