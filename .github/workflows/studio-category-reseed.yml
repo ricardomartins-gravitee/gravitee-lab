@@ -37,7 +37,7 @@ jobs:
           docker compose up -d --wait --wait-timeout 420 apim-management-api apim-gateway
       - name: Verify first seed, interrupted deployment, recovery, no-op and removal
         run: |
-          "$RUNNER_TEMP/studio-seed/bin/python" - <<'PY'
+          PYTHONPATH=seeder "$RUNNER_TEMP/studio-seed/bin/python" - <<'PY'
           import json
           import os
           from pathlib import Path
