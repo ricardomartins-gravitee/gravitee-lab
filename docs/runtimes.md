@@ -1,15 +1,29 @@
 # Use runtime providers
 
-The first runtime interface is available in the Lab command. It is opt-in. The normal Lab UI, local Core, catalog
-installation, and existing Compose commands keep their behavior. Runtime deployments have their own records in
-`.lab/deployments`, independent of the project's normal resources. Use a separate target and runtime record for each
-deployment. Changing the default Docker context or the current Kubernetes context does not move a recorded deployment.
+Runtimes is opt-in. Shared, Sandboxes, catalog installation, and existing Compose commands keep their behavior.
+Runtime deployments have their own records in `.lab/deployments`, independent of the project's normal resources.
+Each deployment keeps the target it was planned against. Changing the default Docker or Kubernetes context does not
+move an existing deployment.
 
 A provider implements target checks, planning, startup, inspection, logs, stop, and confirmed removal. It declares optional
 capabilities such as Kubernetes port forwarding. The Lab command keeps a resolved plan and the engine or namespace identity.
 It refuses to use a different target if the selected connection is changed or the namespace is replaced after planning.
 Only the built-in Docker and Kubernetes providers are available. Local and remote describe a connection, not a provider.
 Remote file staging, Podman, catalog-managed native manifests and third-party provider loading are outside this milestone.
+
+## Add and test a target in the Lab UI
+
+Open **Configure > Runtimes** to see the built-in Docker and Kubernetes providers. Choose **Add target**, give the
+connection a name, select its provider, and enter its Docker or Kubernetes context. For Kubernetes, also enter the path
+to a local kubeconfig and the name of an existing namespace. To find context names, run `docker context ls` or
+`kubectl --kubeconfig PATH config get-contexts`. The Lab UI stores the connection details in `.lab/runtime-targets.json`,
+not the credentials in the kubeconfig.
+
+Choose **Test connection** beside the saved target to check the local Docker engine and Compose, or to read the selected
+Kubernetes namespace. **Last check** reports that result, not a live health status. Kubernetes connection tests in the Lab
+UI support kubeconfigs without credential plugins. The test creates no workloads and does not change an active context.
+
+The page manages connections only. Use the Lab command to deploy an explicit bundle, entering the target settings again.
 
 ## Plan a deployment
 

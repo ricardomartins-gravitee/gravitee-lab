@@ -18,6 +18,7 @@ import { runtimesPage } from "./pages/runtimes.js";
 import { logsPage } from "./pages/logs.js";
 import { imagesPage } from "./pages/images.js";
 import { pluginsPage } from "./pages/plugins.js";
+import { runtimeTargetsPage } from "./pages/runtime-targets.js";
 import { platformsPage } from "./pages/platforms.js";
 
 // After the visible page: the shell and the dot of the Catalogs entry of its menu, then in everything drawn the progress
@@ -45,7 +46,7 @@ initSidebar();
 initJobs();
 Combo.init();
 [dashboardPage, playgroundsPage, playgroundPage, setupsPage, addonsPage, catalogsPage, stackPage, runtimesPage, logsPage, imagesPage, pluginsPage,
-  platformsPage].forEach(router.register);
+  runtimeTargetsPage, platformsPage].forEach(router.register);
 
 // The page shows at once: until the first state comes, it says that the lab is read, or why it cannot be (core.js)
 router.start();

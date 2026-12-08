@@ -1304,3 +1304,6 @@ mark { background: var(--hl); color: var(--hl-text); border-radius: 2px; padding
 .machine-fix .btn > svg { width: 12px; height: 12px; }
 .machine-command { display: inline-flex; align-items: center; gap: 4px; }
 .machine-command code { font-family: var(--mono); font-size: var(--fs-1); padding: 4px 8px; border-radius: var(--r-inner); background: var(--surface-2); border: 1px solid var(--border); }
+
+/* Runtimes keeps target connections and provider inventory separate. */
+.runtime-configuration { display: grid; gap: var(--sp-4); }

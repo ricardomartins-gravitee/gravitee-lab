@@ -1,7 +1,7 @@
 """The runtime providers bind actions to a target and refuse unowned resources."""
 
 import copy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -66,6 +66,15 @@ class DockerProvider(unittest.TestCase):
                 adapter.stop(plan)
             run.assert_not_called()
 
+    def test_connection_check_uses_only_the_selected_local_daemon_and_compose_version(self):
+        local = [{"Endpoints": {"docker": {"Host": "unix:///tmp/engine.sock"}}}]
+        with patch.object(docker, "output", return_value=local) as output, patch.object(
+                docker, "command", return_value="engine-id") as run:
+            docker.Docker().check_connection(DTARGET)
+        output.assert_called_once_with(["docker", "context", "inspect", "--", "desktop-linux"])
+        self.assertEqual(run.call_args_list[0].args[0], ["docker", "--context", "desktop-linux", "info", "--format", "{{.ID}}"])
+        self.assertEqual(run.call_args_list[1].args[0][-2:], ["version", "--short"])
+
     def test_same_project_resource_without_deployment_label_is_refused(self):
         adapter = docker.Docker()
         plan = Plan(DEPLOYMENT, DTARGET, {"engine": "one"}, DIRECTORY, {"compose": {"services": {"app": {}}}})
@@ -87,6 +96,31 @@ class DockerProvider(unittest.TestCase):
 
 
 class KubernetesProvider(unittest.TestCase):
+    def test_connection_check_reads_the_selected_namespace_with_the_checked_config(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "config"
+            file.touch()
+            target = replace(KTARGET, kubeconfig=str(file))
+            config = {"users": [{"user": {"token": "private"}}]}
+            with patch.object(kubernetes, "output", side_effect=[config, {"metadata": {"uid": "ns-id"}}]) as output:
+                kubernetes.Kubernetes().check_connection(target)
+            read, check = output.call_args_list
+            self.assertEqual(read.args[0][1:7], ["--kubeconfig", str(file), "--context", "proof", "--namespace", "playground"])
+            self.assertEqual(check.args[0][1:], ["--kubeconfig", "/dev/stdin", "--context", "proof", "--namespace", "playground",
+                                                "get", "--raw", "/api/v1/namespaces/playground"])
+            self.assertEqual(json.loads(check.kwargs["data"]), config)
+
+    def test_connection_check_never_uses_a_kubeconfig_that_can_run_a_credential_helper(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "config"
+            file.touch()
+            target = replace(KTARGET, kubeconfig=str(file))
+            for key in ("exec", "auth-provider"):
+                with self.subTest(key=key), patch.object(kubernetes, "output", return_value={"users": [{"user": {key: {}}}]}) as output:
+                    with self.assertRaisesRegex(ValueError, "credential plugins"):
+                        kubernetes.Kubernetes().check_connection(target)
+                    self.assertEqual(output.call_count, 1)
+
     def test_namespaced_workload_and_service_selector_are_bound_to_deployment(self):
         service = {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "backend"},
                    "spec": {"selector": {"app": "backend"}}}

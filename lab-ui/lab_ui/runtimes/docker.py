@@ -67,6 +67,7 @@ def _config(config, deployment, directory):
 
 
 class Docker(Provider):
+    label = "Docker"
     capabilities = ("published-ports",)
 
     def probe(self, target):
@@ -81,6 +82,12 @@ class Docker(Provider):
             raise ValueError("Docker did not identify its engine")
         command(_compose(target, ".", "gravitee-probe", "version", "--short"))
         return identity
+
+    def check_connection(self, target):
+        try:
+            self.probe(target)
+        except RuntimeError as error:
+            raise RuntimeError("Couldn't check Docker. Verify the context and that Docker and Compose are running") from error
 
     def plan(self, target, deployment, directory):
         identity = self.probe(target)

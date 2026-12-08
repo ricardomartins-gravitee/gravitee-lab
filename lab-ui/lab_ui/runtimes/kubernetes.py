@@ -1,5 +1,6 @@
 """Deploy native Kubernetes objects into an explicitly chosen namespace."""
 
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -99,21 +100,48 @@ def _objects(directory, target, deployment):
     return sorted(objects, key=lambda obj: ORDER[_type(obj)])
 
 
+def _kubeconfig(target):
+    if not target.context or not target.kubeconfig or not target.namespace:
+        raise ValueError("Choose an explicit kubeconfig, context and namespace")
+    name(target.namespace)
+    path = Path(target.kubeconfig)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Choose an existing kubeconfig file")
+    return path
+
+
+def _namespace_uid(ns):
+    uid = ns.get("metadata", {}).get("uid")
+    if not uid:
+        raise ValueError("Kubernetes did not identify the namespace")
+    return uid
+
+
 class Kubernetes(Provider):
+    label = "Kubernetes"
     capabilities = ("port-forward",)
 
     def probe(self, target):
-        if not target.context or not target.kubeconfig or not target.namespace:
-            raise ValueError("Choose an explicit kubeconfig, context and namespace")
-        name(target.namespace)
-        path = Path(target.kubeconfig)
-        if not path.is_absolute() or not path.is_file():
-            raise ValueError("Choose an existing kubeconfig file")
-        fingerprint = hashlib.sha256(path.read_bytes()).hexdigest()
+        fingerprint = hashlib.sha256(_kubeconfig(target).read_bytes()).hexdigest()
         ns = output(_kubectl(target, "get", "namespace", target.namespace, "-o", "json"))
-        if not ns["metadata"].get("uid"):
-            raise ValueError("Kubernetes did not identify the namespace")
-        return {"kubeconfig": fingerprint, "namespace_uid": ns["metadata"]["uid"]}
+        return {"kubeconfig": fingerprint, "namespace_uid": _namespace_uid(ns)}
+
+    def check_connection(self, target):
+        _kubeconfig(target)
+        try:
+            config = output(_kubectl(target, "config", "view", "--minify", "--flatten", "--raw", "-o", "json"))
+        except RuntimeError as error:
+            raise RuntimeError("Couldn't read the Kubernetes context from that kubeconfig") from error
+        # Reading the config does not authenticate. Use that exact copy so kubectl cannot load
+        # an exec credential helper from a different version of the file after it is checked.
+        if any(key in entry["user"] for entry in config.get("users") or [] for key in ("exec", "auth-provider")):
+            raise ValueError("Use a kubeconfig without credential plugins to test this connection in the Lab UI")
+        try:
+            # A direct GET needs no discovery cache and is scoped to the named namespace.
+            args = _kubectl(replace(target, kubeconfig="/dev/stdin"), "get", "--raw", f"/api/v1/namespaces/{target.namespace}")
+            _namespace_uid(output(args, data=json.dumps(config)))
+        except RuntimeError as error:
+            raise RuntimeError("Couldn't reach the Kubernetes namespace. Check the cluster, credentials and namespace access") from error
 
     def plan(self, target, deployment, directory):
         plan = Plan(deployment, target, self.probe(target), str(directory), _objects(directory, target, deployment))

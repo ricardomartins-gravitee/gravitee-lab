@@ -220,6 +220,7 @@ setting of this machine, kept in `.lab/core.json`, out of git.
 | Logs | Several services merged in time order, filtered by level and by text |
 | Images | The version of every component, and the registry of the Gravitee ones: [Images and versions](configuration.md#images-and-versions). A row's *State* is *Running*, *Stopped* (it is on and does not run) or *Off* (what owns it is not turned on: its tooltip names it); *Not pulled* stands beside the version when its image is not on this machine, and the list of versions marks the ones that are with *Pulled*, in one column |
 | Plugins | The plugins of each product: [Plugins](configuration.md#plugins) |
+| Runtimes | Built-in providers and named connections for Docker and Kubernetes: [Runtime providers](runtimes.md) |
 | Gravitee Cloud | The Gravitee Cloud accounts connected here, and for each environment the gateway that runs on this machine, whether the Lab may deploy to it and what it deployed; then every hybrid gateway of the account: [Gravitee Cloud](#gravitee-cloud) |
 
 Playgrounds, Setups and Add-ons are lists with a search, a category filter, the options *Running* and *Starred*, which

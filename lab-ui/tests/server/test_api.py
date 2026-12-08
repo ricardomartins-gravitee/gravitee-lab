@@ -2238,3 +2238,64 @@ class Browser(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RuntimeTargets(LabUI):
+    def setUp(self):
+        super().setUp()
+        self.folder(api.runtime_targets, files={
+            ".lab/on.yml": "Shared on\n",
+            ".lab/playground-runtimes.json": "Sandbox settings\n",
+            ".lab/deployments/one.json": "Deployment record\n",
+        })
+
+    def call_targets(self, method, path="", body=None, status=200):
+        code, _, raw = self.request(method, "/api/runtime-targets" + path, body)
+        self.assertEqual(code, status, raw)
+        return json.loads(raw)
+
+    def test_add_and_check_explicit_targets_without_configuring_or_touching_workloads(self):
+        providers = api.runtime_targets.PROVIDERS
+        docker = self.patch(providers["docker"], "check_connection")
+        kube = self.patch(providers["kubernetes"], "check_connection", side_effect=RuntimeError("Cluster unreachable"))
+        self.assertEqual(self.call_targets("GET"), {"targets": [], "providers": [
+            {"id": "docker", "name": "Docker"}, {"id": "kubernetes", "name": "Kubernetes"},
+        ]})
+        self.assertFalse((self.root / api.runtime_targets.FILE).exists())
+        local = self.call_targets("POST", body={"name": " Local Docker ", "provider": "docker", "context": "desktop-linux"})
+        cluster = self.call_targets("POST", body={"name": "Demo cluster", "provider": "kubernetes", "context": "kind-demo",
+                                                  "namespace": "demos", "kubeconfig": "/private/test/kubeconfig"})
+        docker.assert_not_called()
+        kube.assert_not_called()
+        self.assertIsNone(local["check"])
+        self.assertNotIn("kubeconfig", cluster)
+        self.assertTrue(self.call_targets("POST", f"/{local['id']}/test")["ok"])
+        failed = self.call_targets("POST", f"/{cluster['id']}/test")
+        self.assertEqual((failed["ok"], failed["reason"]), (False, "Cluster unreachable"))
+        docker.assert_called_once_with(api.runtime_targets.Target("docker", "desktop-linux"))
+        kube.assert_called_once_with(api.runtime_targets.Target("kubernetes", "kind-demo", "/private/test/kubeconfig", "demos"))
+        self.assertEqual(self.call_targets("GET")["targets"][0]["check"], failed)
+        self.assertEqual((self.root / api.runtime_targets.FILE).stat().st_mode & 0o777, 0o600)
+        for file, value in {"on.yml": "Shared on\n", "playground-runtimes.json": "Sandbox settings\n",
+                            "deployments/one.json": "Deployment record\n"}.items():
+            self.assertEqual((self.root / ".lab" / file).read_text(), value)
+
+    def test_bad_inputs_duplicate_names_and_missing_ids_do_not_probe_or_rewrite(self):
+        docker = self.patch(api.runtime_targets.PROVIDERS["docker"], "check_connection")
+        local = {"name": "My engine", "provider": "docker", "context": "default"}
+        self.call_targets("POST", body=local)
+        file = self.root / api.runtime_targets.FILE
+        prior = file.read_bytes()
+        for changes in ({"name": "MY ENGINE"}, {"name": ""}, {"provider": ["bad"]}, {"context": "--host"},
+                        {"provider": "kubernetes", "kubeconfig": "relative", "namespace": "demo"},
+                        {"provider": "kubernetes", "kubeconfig": "/abs/path", "namespace": "INVALID"}):
+            with self.subTest(changes=changes):
+                self.call_targets("POST", body={**local, **changes}, status=400)
+        self.call_targets("POST", "/missing/test", status=404)
+        self.assertEqual(self.request("POST", "/api/runtime-targets/unknown/test",
+                                      headers={"X-Gravitee-Lab-UI": None})[0], 403)
+        self.assertEqual(file.read_bytes(), prior)
+        docker.assert_not_called()
+        file.write_text("Corrupt record")
+        self.call_targets("POST", body={**local, "name": "Other engine"}, status=409)
+        self.assertEqual(file.read_text(), "Corrupt record")

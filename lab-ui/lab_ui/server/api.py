@@ -24,6 +24,7 @@ from ..library import apps, check, drift, files, layers, machine, model, persona
 from ..docker import compose, images, terminal
 from ..gravitee import core, license, places, platforms, probe
 from . import dashboard, personas, runtimes, stack
+from ..runtimes import targets as runtime_targets
 from .. import paths
 from ..catalogs import contribute, exports, firstrun, gitx, kept, moving, runtime_images, service, standalone, trust
 from ..catalogs.registry import CatalogError
@@ -721,6 +722,9 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", "/(css|js|img)/(.+)", static),
     ("GET", "/favicon.ico", lambda r: r.answer(204)),   # the page carries its own icon
     ("GET", "/api/state", state),
+    ("GET", "/api/runtime-targets", lambda r: runtime_targets.listing()),
+    ("POST", "/api/runtime-targets", lambda r: runtime_targets.add(r.body)),
+    ("POST", f"/api/runtime-targets/{ID}/test", lambda r, tid: runtime_targets.test_connection(tid)),
     ("GET", "/api/runtimes", lambda r: runtimes.listing(project.load(), fresh=r.query.get("refresh") == "1",
         playground=r.query.get("playground"), available=not _containers()[1], measure=r.query.get("storage") == "1")),
     ("POST", f"/api/runtimes/{UNIT}/groups/{ID}/{DO}", lambda r, pid, gid, op: runtimes.group_action(project.load(), pid, gid, op)),

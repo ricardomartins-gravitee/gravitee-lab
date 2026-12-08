@@ -11,11 +11,8 @@ import sys
 import uuid
 
 from ..paths import ROOT, write_atomic
-from .docker import Docker
-from .kubernetes import Kubernetes
 from .model import Plan, Target
-
-PROVIDERS = {"docker": Docker(), "kubernetes": Kubernetes()}
+from .providers import PROVIDERS
 
 
 def _args(argv):
