@@ -14,11 +14,11 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   let model = null, visible = false, reading = false, pending = false, serial = 0, signature = "", failure = "";
   let measured = null, measuring = false, storageFailure = "";
   const columns = '<thead><tr><th scope="col">Sandbox</th><th scope="col">State</th><th scope="col">Storage</th><th scope="col">Actions</th></tr></thead>';
-  const empty = (message) => `<tbody><tr><td colspan="4" class="empty">${message}</td></tr></tbody>`;
+  const empty = (message) => `<tbody><tr><td colspan="4"><div class="empty">${message}</div></td></tr></tbody>`;
   root.innerHTML = `<div class="card runtime-overview"><div class="card-head runtime-toolbar">${heading ? "<h2>Sandboxes</h2>" : ""}
-    <div class="runtime-refresh-status" role="status"></div>
+    <div class="runtime-storage"><div class="runtime-summary" role="status"></div><div class="runtime-refresh-status" role="status"></div></div>
     <div class="page-actions">${playground ? '<button class="btn" data-runtime-create>Create sandbox</button>' : ""}<button class="btn" data-runtime-refresh>Refresh storage</button></div></div>
-    <div class="runtime-summary" role="status"></div><div class="table-wrap"><table class="table">${columns}
+    <div class="table-wrap"><table class="table">${columns}
     ${empty(loading("Reading sandboxes"))}</table></div></div>`;
   const table = $(".table", root);
   const source = (row) => store.item("playground", row.playground || row.id);
@@ -83,7 +83,8 @@ export function runtimePanel(root, playground = null, { heading = true, current 
         <td><div class="page-actions"><a class="btn" href="#/containers/${encodeURIComponent(row.id)}" aria-label="Containers of ${esc(row.name)}">Containers</a>${open}${button}<span class="row-icons"><button class="icon-btn" data-runtime-menu aria-haspopup="true" aria-label="Manage ${esc(row.name)}" data-tip="More">${icon("more")}</button></span></div></td></tr>`);
     });
     const rows = [...groups.values()].map((group) => playground ? `<tbody>${group.rows.join("")}</tbody>` : playgroundGroup(group)).join("");
-    setHTML(table, columns + (rows || empty(`No sandboxes yet${playground ? "" : ' <a href="#/playgrounds">Choose a playground</a>'}`)));
+    const browse = playground ? "" : '<a class="btn" href="#/playgrounds">Choose a playground</a>';
+    setHTML(table, columns + (rows || empty(`<span>No sandboxes yet</span>${browse}`)));
     for (const el of root.querySelectorAll("[data-runtime-act], [data-runtime-menu]")) {
       const row = withStorage(model.runtimes[Number(el.closest("[data-runtime-row]").dataset.runtimeRow)]);
       const reason = deleting(row) ? "Cleanup in progress" : el.hasAttribute("data-runtime-act")

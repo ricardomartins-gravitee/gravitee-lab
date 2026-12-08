@@ -1112,10 +1112,12 @@ dialog .pairs .snippet { flex: 1; }
 /* A runtime keeps its source and captured storage visible after its containers are removed. */
 .runtime-overview { margin-bottom: var(--sp-4); }
 .runtime-overview .sub { display: block; }
-.runtime-toolbar { flex-wrap: nowrap; }
-.runtime-refresh-status { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-toolbar > .page-actions { margin-inline-start: auto; }
+.runtime-storage { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.runtime-summary .sub { margin-top: 0; }
 .runtime-refresh-status .loading { display: inline; }
 .runtime-refresh-status .spinner { margin-inline-end: var(--sp-2); vertical-align: middle; }
+.runtime-overview td > .empty { padding-block: var(--sp-3); }
 .runtime-overview [data-runtime-row] > td { height: var(--h-row-2); }
 .runtime-overview td .page-actions { flex-wrap: nowrap; }
 .runtime-name { min-width: 0; }
@@ -1141,14 +1143,12 @@ dialog .pairs .snippet { flex: 1; }
 .runtime-children [data-runtime-row] > td:first-child::after {
   inset-block-start: var(--sandbox-branch); inline-size: var(--sp-3); border-block-start: 1px solid var(--border-strong);
 }
-.runtime-summary { padding: 0 var(--pad) var(--sp-3); }
 
 /* The playground's inventory stays in its More dialog; Containers retains the full overview. */
 .runtime-dialog { --pad: var(--sp-4); width: min(1120px, 96vw); max-width: none; max-height: calc(100dvh - 48px); padding: 0; overflow: hidden; }
 .runtime-dialog[open] { display: flex; flex-direction: column; }
 .runtime-dialog-body { overflow: auto; min-height: 0; }
 .runtime-dialog .runtime-overview { border: 0; margin: 0; }
-.runtime-summary:empty { display: none; }
 @container (max-width: 640px) {
   .runtime-overview { --sandbox-row-padding: var(--sp-2); }
   .runtime-overview :is(table, tbody) { display: block; width: 100%; }
