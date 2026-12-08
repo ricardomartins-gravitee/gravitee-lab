@@ -80,11 +80,31 @@ test("stopped and missing-source runtimes stay visible, with shared images count
   assert.match(text(root), /Source unavailable/);
   assert.equal(root.querySelectorAll('a.btn').find((a) => a.getAttribute('aria-label') === 'Open sandbox Private A'), undefined);
   assert.ok(root.querySelectorAll('a.btn').find((a) => a.getAttribute('aria-label') === 'Containers of Private A'));
-  assert.match(text(root), /Images: 9 kB \(machine-wide\)/);
+  const toolbar = root.querySelector(".runtime-toolbar");
+  assert.ok(toolbar.querySelector("[data-runtime-refresh]"));
+  assert.match(text(toolbar.querySelector(".runtime-summary")), /Images: 9 kB \(machine-wide\)/);
   const start = root.querySelector("[data-runtime-act]");
   assert.ok(isOff(start));
   assert.equal(offWhy(start), "Catalog source unavailable");
   close();
+});
+
+test("the empty inventory offers a playground button only on the Sandboxes page", async () => {
+  for (const playground of [null, "local/a"]) {
+    await show([], playground);
+    const cell = root.querySelector("td[colspan]");
+    assert.equal(cell.getAttribute("colspan"), "4");
+    assert.match(text(cell), /No sandboxes yet/);
+    const browse = cell.querySelector("a.btn");
+    if (playground) {
+      assert.equal(browse, null);
+      assert.ok(root.querySelector("[data-runtime-create]"));
+    } else {
+      assert.equal(browse.getAttribute("href"), "#/playgrounds");
+      assert.equal(text(browse), "Choose a playground");
+    }
+    close();
+  }
 });
 
 test("each sandbox group labels its parent with a Playground pill", async () => {

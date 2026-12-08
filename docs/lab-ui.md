@@ -136,8 +136,9 @@ kept data whose catalog source is unavailable remain listed. *Create sandbox* be
 controls are available from a playground's More > Sandboxes dialog. *Clone sandbox* selects that instance as the source
 of the creation form. Choose a storage value to inspect volumes, sandbox files, assigned ports, captured versions and
 image identities. The sandbox list loads before disk usage is measured. When **Refresh storage** runs, the toolbar shows
-**Reading storage** while the last figures stay visible. Images and build caches are shown once as machine-wide storage
-on the Sandboxes page, because sandboxes can share their image layers.
+**Reading storage** while the last figures stay visible. Machine-wide image and build-cache usage appears beside
+**Refresh storage** when space allows, since sandboxes can share image layers. When the list is empty,
+**Choose a playground** opens the playground list.
 
 Choose *Containers* beside an instance to inspect it. Containers uses one table for Shared and sandboxes,
 with the same product groups, service states, versions, ports, uptime, Logs, Start, Stop and Restart controls. Its
