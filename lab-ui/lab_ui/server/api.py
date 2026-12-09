@@ -1056,11 +1056,10 @@ def is_lab_ui(port):
 
 
 def start_up():
-    """What the Lab does once its port is bound in this order: the sweeper finishes what a stop left in the installs of the Lab, what a
-    stop left of a change of Personal is put right, the intent of the first run is written and what has no copy is marked as downloading,
-    and the background threads of the Lab start. Each step is local and fast but the last ones, which return at once; a failure of one
-    is said in a line and never keeps the Lab from serving, because its row says what is wrong."""
-    for what, step in (("initializing playground sandboxes", lambda: runtimes.runtime_settings.initialize(project.load()["playgrounds"])),
+    """Once the port is bound, ask for Docker in the background, recover local state, prepare the first run and start the
+    other background workers. A failed step is reported and never keeps the Lab from serving."""
+    for what, step in (("starting the Docker check", machine.start_docker_background),
+                       ("initializing playground sandboxes", lambda: runtimes.runtime_settings.initialize(project.load()["playgrounds"])),
                        ("remembering sandbox locations", runtimes.independent.remember_locations),
                        ("finishing what a stop left", service.recover),
                        ("finishing a change of Personal that a stop left", moving.recover_at_start),
