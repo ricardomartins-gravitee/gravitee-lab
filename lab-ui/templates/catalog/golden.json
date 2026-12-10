@@ -1,5 +1,5 @@
 {
-  "level": 18,
+  "level": 19,
   "managed": {
     ".catalog/standard.mk": "480f937fc1b7f0e037c2230567ee3e182ebeebb9e1aba5fc0cbd6f1286646173",
     ".github/actions/lab/action.yml": "3c793855d08738f99d74b4569fdad455fcd3d96ddef0358a684802c625bf1cdb",
@@ -14,6 +14,7 @@
     ".github/workflows/e2e.yml": "a4809b3d408a699f23cb2fce1c0d3ac28282bd35c2302d11e2687a7a41d8c0f1",
     ".github/workflows/nightly.yml": "e8efcd1456e5faaf240ecb7ffa10d4d164c20fb0f59611055badd8db1e655c32",
     ".github/workflows/publish.yml": "facb1f4116e3e191004be486f54cc9145af250164ddb7845032b177feea4a0be",
+    ".github/workflows/sonarqube.yml": "5088606314b2784cddbd6a9ca581b574cd98dbd19622c8e1f84e79ee58542a87",
     ".github/workflows/versions.yml": "28658fa7f92d6ffbc4bc44463dfc5390dbdbed0e0c7d41b1ba6b9973ad8d9961"
   }
 }

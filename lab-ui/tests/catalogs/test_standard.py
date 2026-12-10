@@ -29,6 +29,7 @@ from tests.data.standard import support
 from tests.data.standard.support import LAB_COMMIT, NEWER_COMMIT, params, render
 
 LEVEL = standard.LEVEL   # the level this Lab ships: what a test of the current level reads
+SONAR_WORKFLOW = ".github/workflows/sonarqube.yml"
 
 ANY_PLACEHOLDER = re.compile(r"__[A-Z][A-Z0-9_]*[A-Z0-9]__")
 
@@ -45,8 +46,9 @@ def at(level):
     levels are not there, and `ci.yml` holds a line the Lab changed since (from 3 on it has a registry and the e2e module)."""
     files = render(**(EVERYTHING if level >= 3 else {}))
     later = {each["path"] for each in standard.manifest()["files"] if each["since"] > level}
-    now, then = b"catalog standard %d:" % standard.LEVEL, b"catalog standard %d:" % level
-    out = {path: data.replace(now, then) for path, data in files.items() if path not in later}
+    marker = b"catalog standard %d:" % level
+    out = {path: re.sub(rb"catalog standard [0-9]+:", marker, data, count=1)
+           for path, data in files.items() if path not in later}
     out[".github/standard.json"] = out[".github/standard.json"].replace(b'"standard": %d' % standard.LEVEL, b'"standard": %d' % level)
     out[".github/workflows/ci.yml"] = out[".github/workflows/ci.yml"].replace(b"timeout-minutes: 15", b"timeout-minutes: 14", 1)
     return out
@@ -105,7 +107,10 @@ class Template(unittest.TestCase):
             if each["class"] != "managed":
                 continue
             text = (standard.TEMPLATE / "managed" / each["path"]).read_text(encoding="utf-8")
-            self.assertEqual(standard.marker_level(text, each["path"]), standard.LEVEL, each["path"])
+            level = standard.marker_level(text, each["path"])
+            self.assertIsNotNone(level, each["path"])
+            self.assertLessEqual(each["since"], level, each["path"])
+            self.assertLessEqual(level, standard.LEVEL, each["path"])
 
     def test_dependabot_updates_every_folder_where_a_unit_builds_an_image(self):
         text = (standard.TEMPLATE / "managed" / ".github/dependabot.yml").read_text(encoding="utf-8")
@@ -341,8 +346,9 @@ class Rendering(unittest.TestCase):
             self.assertIn(path, files)
         for name in ("default-branch", "tags", "push", "protected-paths"):
             self.assertIn(f".github/rulesets/{name}.json", files)
-        for more, workflows_ in (({}, ["ci", "nightly"]), ({"images": "ghcr.io/acme/lab-hub"}, ["ci", "nightly", "publish"]),
-                                 (EVERYTHING, ["ci", "e2e", "nightly", "publish", "versions"])):
+        for more, workflows_ in (({}, ["ci", "nightly", "sonarqube"]),
+                                 ({"images": "ghcr.io/acme/lab-hub"}, ["ci", "nightly", "publish", "sonarqube"]),
+                                 (EVERYTHING, ["ci", "e2e", "nightly", "publish", "sonarqube", "versions"])):
             self.assertEqual(sorted(path for path in render(**more) if path.startswith(".github/workflows/")),
                              [f".github/workflows/{name}.yml" for name in workflows_], more)
 
@@ -586,19 +592,21 @@ class Drift(Case):
     def test_a_catalog_behind_is_sd03_a_warning_and_a_missing_file_of_a_later_level_is_behind_not_missing(self):
         found = self.check(at(1))
         self.assertEqual(where(found, "SD03"), [".github/rulesets/history.json", ".github/rulesets/tag-history.json",
-                                                ".github/workflows/ci.yml", ".github/workflows/nightly.yml"])
-        self.assertEqual(codes(found), ["SD03"] * 4)
+                                                ".github/workflows/ci.yml", ".github/workflows/nightly.yml", SONAR_WORKFLOW])
+        self.assertEqual(codes(found), ["SD03"] * 5)
         self.assertEqual({each.severity for each in found}, {"warning"})
         self.assertIn(f".github/workflows/nightly.yml is from standard 1; this Lab has {LEVEL}. Fix: catalog.py upgrade --write.",
                       [each.message for each in found])
 
     def test_the_number_of_the_marker_is_the_only_thing_that_is_not_compared(self):
-        files = edited(render(), ".catalog/standard.mk", lambda text: text.replace(f"standard {LEVEL}:", "standard 1:", 1))
+        path = ".catalog/standard.mk"
+        level = standard.marker_level(render()[path].decode(), path)
+        files = edited(render(), path, lambda text: text.replace(f"standard {level}:", "standard 1:", 1))
         self.assertEqual(self.check(files), [])
-        for change in (lambda text: text.replace(f"standard {LEVEL}:", f"standard {LEVEL} :", 1),
-                       lambda text: text.replace(f"standard {LEVEL}: change", f"standard {LEVEL}: changed", 1),
-                       lambda text: text.replace(f"catalog standard {LEVEL}", f"catalog standard {LEVEL}9 3", 1)):
-            files = edited(render(), ".catalog/standard.mk", change)
+        for change in (lambda text: text.replace(f"standard {level}:", f"standard {level} :", 1),
+                       lambda text: text.replace(f"standard {level}: change", f"standard {level}: changed", 1),
+                       lambda text: text.replace(f"catalog standard {level}", f"catalog standard {level}9 3", 1)):
+            files = edited(render(), path, change)
             self.assertNotEqual(self.check(files), [])
 
     def test_the_declared_level_tells_behind_from_edited(self):
@@ -673,7 +681,9 @@ class Drift(Case):
     def test_a_byte_order_mark_before_the_marker_is_no_way_out_of_the_standard(self):
         for path in (".github/workflows/ci.yml", ".github/rulesets/push.json", ".catalog/standard.mk", ".github/actions/lab/action.yml"):
             text = render()[path].decode()
-            self.assertEqual(standard.marker_level("\ufeff" + text, path), standard.LEVEL, path)
+            level = standard.marker_level(text, path)
+            self.assertIsNotNone(level, path)
+            self.assertEqual(standard.marker_level("\ufeff" + text, path), level, path)
             for change in (lambda value: "\ufeff" + value, lambda value: "\ufeff" + value + "# x\n"):
                 found = self.check(edited(render(), path, change))
                 self.assertEqual((where(found, "SD02"), where(found, "SD08")), ([path], []), path)
@@ -691,7 +701,7 @@ class Drift(Case):
 
     def test_a_file_a_level_changed_is_behind_below_it_and_edited_by_hand_at_it(self):
         self.assertEqual([(each.code, each.severity, each.path) for each in self.check(at(LEVEL - 1))],
-                         [("SD03", "warning", ".github/workflows/ci.yml")])
+                         [("SD03", "warning", ".github/workflows/ci.yml"), ("SD03", "warning", SONAR_WORKFLOW)])
         same = edited(render(), ".github/workflows/ci.yml", lambda text: text.replace("    name: Checks\n", ""))
         self.assertEqual([(each.code, each.severity) for each in self.check(same)], [("SD02", "error")])
 
@@ -925,7 +935,7 @@ class Commands(Case):
         lab = self.lab()
         code, out, err = self.new("--maintainers", "@acme/maintainers", "--license", "Apache-2.0", "--images", "ghcr.io/acme/lab-hub", lab=lab.root)
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out.split("\n")[0], "Created Acme Hub in " + str(self.work / "hub") + f" (standard {LEVEL}, 32 files)")
+        self.assertEqual(out.split("\n")[0], "Created Acme Hub in " + str(self.work / "hub") + f" (standard {LEVEL}, 33 files)")
         self.assertIn('  1. cd ' + str(self.work / "hub") + ' && git init -b main && git add . && git commit -m "Create the catalog"', out)
         self.assertIn("  2. gh repo create OWNER/hub --private --source . --push", out)
         self.assertIn("  3. make settings                see what GitHub still has to set\n"
@@ -1072,7 +1082,8 @@ class Upgrading(Case):
     def test_a_lab_one_level_ahead_gives_a_plan_with_its_notes_and_only_the_files_the_level_changed(self):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
-        self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update"})
+        self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update",
+                                              SONAR_WORKFLOW: "add"})
         self.assertEqual([each["level"] for each in plan["notes"]], [LEVEL])
         self.assertTrue(plan["pending"])
         self.assertEqual((plan["have"], plan["level"]), (LEVEL - 1, LEVEL))
@@ -1082,7 +1093,7 @@ class Upgrading(Case):
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/standard.json": "update", ".github/workflows/ci.yml": "update",
                                               ".github/workflows/nightly.yml": "add", ".github/rulesets/history.json": "add",
-                                              ".github/rulesets/tag-history.json": "add"})
+                                              ".github/rulesets/tag-history.json": "add", SONAR_WORKFLOW: "add"})
         self.assertEqual([each["level"] for each in plan["notes"]], list(range(2, LEVEL + 1)))
         written = standard.upgrade_apply(repo.root, plan)
         self.assertNotIn(".github/workflows/publish.yml", written)
@@ -1102,7 +1113,8 @@ class Upgrading(Case):
         text = standard.describe(self.plan(repo))
         self.assertEqual(text.split("\n")[0], f"Acme Hub is on standard 7. This Lab has standard {LEVEL}.")
         self.assertIn("\nWhat is new in standard 8\n  The catalog's own runs on main", text)
-        self.assertTrue(text.endswith("\nWill change\n  update   .github/standard.json\n  update   .github/workflows/ci.yml"), text)
+        self.assertTrue(text.endswith(f"\nWill change\n  add      {SONAR_WORKFLOW}\n"
+                                      "  update   .github/standard.json\n  update   .github/workflows/ci.yml"), text)
         self.assertNotIn("Nothing to upgrade", text)
 
     def test_a_pending_plan_without_write_exits_1_and_says_nothing_was_written(self):
@@ -1117,9 +1129,10 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         written = standard.upgrade_apply(repo.root, plan)
-        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml"])
+        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
         self.assertEqual(standard.marker_level((repo.root / ".catalog/standard.mk").read_text(), ".catalog/standard.mk"), LEVEL - 1)   # no byte changed
-        self.assertEqual(standard.marker_level((repo.root / ".github/workflows/ci.yml").read_text(), ".github/workflows/ci.yml"), LEVEL)
+        self.assertEqual((repo.root / ".github/workflows/ci.yml").read_bytes(), render()[".github/workflows/ci.yml"])
+        self.assertEqual((repo.root / SONAR_WORKFLOW).read_bytes(), render()[SONAR_WORKFLOW])
         self.assertEqual(standard.drift(FolderTree(repo.root)), [])
         again = self.plan(repo)
         self.assertEqual((again["pending"], self.actions(again)), (False, {}))

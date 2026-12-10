@@ -201,6 +201,15 @@ scan on your machine.
 playground says it was tested with up with Gravitee's releases. When the standard moves, `catalog.py upgrade` brings the new
 workflows in as a reviewed pull request.
 
+### SonarQube Community Build
+
+Create a SonarQube project for each repository you want to analyze. In the repository's GitHub Actions settings, set
+`SONAR_HOST_URL` to the server URL and `SONAR_PROJECT_KEY` to the project's key. Each can be an Actions secret or variable.
+Store a project analysis token as the Actions secret `SONAR_TOKEN`. GitHub-hosted runners need to be able to reach the server.
+
+The workflow runs after a push to `main`. You can also run **SonarQube** from the Actions tab on `main` to check the setup.
+Catalogs receive the workflow through `catalog.py upgrade` starting with catalog standard 19.
+
 ### Gravitee versions
 
 Every 30 minutes `versions.yml` tries each playground on the releases of Gravitee it does not say it was tested with yet: the newest
