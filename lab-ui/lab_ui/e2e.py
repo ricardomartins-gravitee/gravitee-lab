@@ -296,6 +296,7 @@ class Run:
         parts = urlsplit(url)
         if parts.scheme.lower() == "https":
             context = ssl.create_default_context()
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
             connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=5, context=context)
         else:

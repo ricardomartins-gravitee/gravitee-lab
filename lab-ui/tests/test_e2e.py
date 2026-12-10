@@ -446,6 +446,7 @@ class Consoles(Case):
                 connection.return_value.request.assert_called_once_with("GET", "/x")
                 if kind == "HTTPSConnection":   # a self-signed demo certificate is accepted
                     context = connection.call_args.kwargs["context"]
+                    self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
                     self.assertEqual((context.check_hostname, context.verify_mode), (False, ssl.CERT_NONE))
 
 
