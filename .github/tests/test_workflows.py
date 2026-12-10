@@ -411,24 +411,39 @@ class CiResultTest(ShellTest):
 
 
 class SonarQubeTest(ShellTest):
-    def test_lab_and_catalog_scan_main_with_the_same_workflow(self):
+    def test_the_lab_and_catalog_scan_only_main_and_limit_the_token_to_the_scanner(self):
         path = Path(".github/workflows/sonarqube.yml")
-        workflow = (ROOT / path).read_text(encoding="utf-8")
-        catalog = (ROOT / "lab-ui/templates/catalog/managed" / path).read_text(encoding="utf-8")
-        self.assertEqual(workflow, catalog.split("\n", 1)[1])
-        self.assertIn("on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", workflow)
+        roots = (ROOT, ROOT / "lab-ui/templates/catalog/managed")
+        for root in roots:
+            with self.subTest(root=root):
+                workflow = (root / path).read_text(encoding="utf-8")
+                self.assertIn("on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", workflow)
+                scan = jobs(workflow)["scan"]
+                self.assertIn("github.ref == 'refs/heads/main'", scan)
+                self.assertIn("runs-on: ubuntu-24.04", scan)
+                self.assertIn("fetch-depth: 0", scan)
+                self.assertIn("persist-credentials: false", scan)
+                scanner = step_with(scan, "sonarsource/sonar-scanner-cli:")
+                self.assertEqual(workflow.count("secrets.SONAR_TOKEN"), 1)
+                self.assertIn("secrets.SONAR_HOST_URL || vars.SONAR_HOST_URL", scanner)
+                self.assertIn("secrets.SONAR_PROJECT_KEY || vars.SONAR_PROJECT_KEY", scanner)
+                self.assertIn("secrets.SONAR_TOKEN", scanner)
+                self.assertRegex(scanner, r"sonarsource/sonar-scanner-cli:[^@]+@sha256:[0-9a-f]{64}")
+                self.assertIn('"-Dsonar.projectKey=$SONAR_PROJECT_KEY"', scanner)
+
+    def test_the_lab_scanner_imports_reports_generated_by_the_test_suites(self):
+        workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")
         scan = jobs(workflow)["scan"]
-        self.assertIn("github.ref == 'refs/heads/main'", scan)
-        self.assertIn("runs-on: ubuntu-24.04", scan)
-        self.assertIn("fetch-depth: 0", scan)
-        self.assertIn("persist-credentials: false", scan)
+        measure = step_with(scan, "Measure test coverage")
+        self.assertIn("coverage run lab-ui/tests/run.py", measure)
+        self.assertIn("coverage run -m unittest discover -s seeder/tests", measure)
+        self.assertIn("coverage xml -o", measure)
+        self.assertIn('<source>/usr/src</source>', measure)
+        self.assertIn('> "$reports/python.xml"', measure)
+        self.assertIn('--test-reporter-destination="$reports/ui.lcov"', measure)
         scanner = step_with(scan, "sonarsource/sonar-scanner-cli:")
-        self.assertEqual(workflow.count("secrets."), scanner.count("secrets."))
-        self.assertIn("secrets.SONAR_HOST_URL || vars.SONAR_HOST_URL", scanner)
-        self.assertIn("secrets.SONAR_PROJECT_KEY || vars.SONAR_PROJECT_KEY", scanner)
-        self.assertIn("secrets.SONAR_TOKEN", scanner)
-        self.assertRegex(scanner, r"sonarsource/sonar-scanner-cli:[^@]+@sha256:[0-9a-f]{64}")
-        self.assertIn('"-Dsonar.projectKey=$SONAR_PROJECT_KEY"', scanner)
+        self.assertIn('-Dsonar.python.coverage.reportPaths=/coverage/python.xml', scanner)
+        self.assertIn('-Dsonar.javascript.lcov.reportPaths=/coverage/ui.lcov', scanner)
 
     def test_scanner_work_directory_is_writable_by_the_runner(self):
         workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")

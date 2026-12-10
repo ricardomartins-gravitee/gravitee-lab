@@ -103,7 +103,9 @@ def resolve(host: str, port: int) -> List[str]:
 
 def default_wrap(sock, host: str):
     """TLS over a connected socket, for `host`, with the certificate checked."""
-    return ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context.wrap_socket(sock, server_hostname=host)
 
 
 class Fetcher:

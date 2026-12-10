@@ -3,8 +3,12 @@
 // address of a page served on another port, it can only be told it.
 (function () {
   if (window.parent === window) return;
+  const labOrigins = ["http://localhost:9000", "http://127.0.0.1:9000"];
   function tell() {
-    window.parent.postMessage({ type: "gravitee-lab:location", url: location.href }, "*");
+    // The browser delivers only to the matching Lab origin, even when the parent sends no referrer.
+    for (const origin of labOrigins) {
+      window.parent.postMessage({ type: "gravitee-lab:location", url: location.href }, origin);
+    }
   }
   ["pushState", "replaceState"].forEach(function (method) {
     var original = history[method];
