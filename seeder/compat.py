@@ -24,6 +24,7 @@ import contextlib
 import io
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -496,7 +497,7 @@ def am_group_member(api):
     """The seed adds a member to a group with the user in the path (am.py); the notes give what a body on /members gets."""
     domain = am_domain(api, "compat-groups")
     try:
-        _, user = api.call("POST", f"{domain}/users", {"username": "compat", "password": "Compat-probe-1", "firstName": "C",
+        _, user = api.call("POST", f"{domain}/users", {"username": "compat", "password": secrets.token_urlsafe(24) + "aA1!", "firstName": "C",
                                                         "lastName": "P", "email": "compat@example.test", "preRegistration": False})
         _, group = api.call("POST", f"{domain}/groups", {"name": "compat", "description": "compat"})
         body = api.call("POST", f"{domain}/groups/{group['id']}/members", {"members": [user["id"]]})[0]

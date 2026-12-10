@@ -964,11 +964,7 @@ def _copy_into(ns, catalog, name, kind, slug, copy):
     try:
         for path, (mode, data) in sorted(copy.files.items()):
             relative = hidden if kind == "setup" else f"{hidden}/{path.split('/', 2)[2]}"
-            install.safe_write(root, relative, data, int(mode[-3:], 8))
-            os.chmod(root / relative, int(mode[-3:], 8))
-        for here, folders, _ in os.walk(root / hidden) if kind != "setup" else ():
-            for one in folders:
-                os.chmod(os.path.join(here, one), 0o755)
+            install.safe_write(root, relative, data, int(mode[-3:], 8), editable=True)
         os.rename(root / hidden, root / final)
     except BaseException:
         _clear(root / hidden)

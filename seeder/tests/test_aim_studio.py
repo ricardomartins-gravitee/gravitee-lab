@@ -327,7 +327,7 @@ class Studios(Seed):
         self.platform.calls.clear()
         self.seed()
 
-    def run_twice(self):
+    def _run_twice(self):
         self.seed()
         self.again()
 
@@ -341,7 +341,7 @@ class Studios(Seed):
     def the_flow(self, name):
         return next(f for f in self.the_api()["flows"] if f["name"] == name)
 
-    def changes(self):
+    def _changes(self):
         """What was written to the platform, as method and path without its prefix. The call to the gateway that asks
         whether it serves the studio is a POST that writes nothing."""
         return [(m, p.replace(V2, "").replace(AIM, "")) for m, p in self.platform.changes() if p != PATH]
@@ -436,7 +436,7 @@ class Creation(Studios):
 
     def test_every_step_runs_in_order_and_the_registration_plan_is_closed_after_the_agents_plan_is_published(self):
         self.seed()
-        self.assertEqual(self.changes(), [
+        self.assertEqual(self._changes(), [
             ("POST", "/mcp-studios"),
             ("POST", "/apis/studio-1/plans"),
             ("POST", "/apis/studio-1/plans/plan-2/_publish"),
@@ -480,7 +480,7 @@ class Flows(Studios):
         self.seed()
         steps = self.the_flow("FGA Authorization")["request"]
         self.assertEqual([s["policy"] for s in steps], ["policy-assign-attributes", "authz-pep"])
-        self.assertEqual(steps[0]["enabled"], True)
+        self.assertTrue(steps[0]["enabled"])
         self.assertEqual(steps[0]["configuration"], {"scope": "REQUEST", "attributes": WANTED_ATTRIBUTES})
         check = steps[1]["configuration"]
         self.assertEqual((check["subjectPropertiesExpr"], check["contextExpr"]), (WANTED_SUBJECT, WANTED_CONTEXT))
@@ -499,7 +499,7 @@ class Flows(Studios):
         self.the_api()["flows"].reverse()
         self.again()
         self.assertEqual([f["name"] for f in self.the_api()["flows"]], ["FGA Authorization", "Human approval"])
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
 
     def test_a_custom_flow_renamed_in_the_file_replaces_the_old_one_after_the_checks(self):
         self.file(STUDIO + "\nflows: [{name: Guardrails, request: [{policy: request-content-limit}]}]\n")
@@ -508,7 +508,7 @@ class Flows(Studios):
         self.file(STUDIO + "\nflows: [{name: Limits, request: [{policy: request-content-limit}]}]\n")
         self.again()
         self.assertEqual([f["name"] for f in self.the_api()["flows"]], ["FGA Authorization", "Human approval", "Limits"])
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
 
     def test_a_custom_flow_the_file_drops_is_removed_from_a_studio_without_checks(self):
         unchecked = STUDIO.split("authorization:\n")[0]
@@ -522,7 +522,7 @@ class Flows(Studios):
                 self.file(unchecked + flows)
                 self.again()
                 self.assertEqual(self.the_api()["flows"], [])
-                self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+                self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
 
     def test_the_visibility_and_the_lifecycle_of_the_api_are_kept(self):
         self.seed()
@@ -544,7 +544,7 @@ class Flows(Studios):
         self.seed()
         self.assertEqual(self.the_api()["responseTemplates"], template)
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_templates_that_are_not_media_types_and_templates_stop_the_seed_before_anything_is_made(self):
         for text in ("responseTemplates: [GAPL_AUTHZ]\n", "responseTemplates:\n  GAPL_AUTHZ: 403\n",
@@ -580,32 +580,32 @@ class Flows(Studios):
 class SecondRun(Studios):
 
     def test_nothing_is_written_the_second_time(self):
-        self.run_twice()
-        self.assertEqual(self.changes(), [])
+        self._run_twice()
+        self.assertEqual(self._changes(), [])
 
     def test_a_closed_plan_a_platform_lists_is_left_closed(self):
         self.seed()
         self.world.all_statuses = True
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_registration_plan_that_is_open_again_is_closed_again(self):
         self.seed()
         self.plan_named("Registration")["status"] = "PUBLISHED"
         self.again()
-        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/plans/plan-1/_close"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("POST", "/apis/studio-1/plans/plan-1/_close"), ("POST", "/apis/studio-1/deployments")])
 
     def test_one_deployment_when_the_api_says_it_waits_for_one(self):
         self.seed()
         self.the_api()["deploymentState"] = "NEED_REDEPLOY"
         self.again()
-        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("POST", "/apis/studio-1/deployments")])
 
     def test_a_flow_someone_edited_is_written_again_without_turning_the_switch(self):
         self.seed()
         self.the_flow("FGA Authorization")["request"][1]["configuration"]["contextExpr"] = []
         self.again()
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
         self.assertEqual(self.the_flow("FGA Authorization")["request"][1]["configuration"]["contextExpr"], WANTED_CONTEXT)
 
     def test_a_step_someone_removed_is_put_back_before_the_check(self):
@@ -640,7 +640,7 @@ class SecondRun(Studios):
         self.platform.calls.clear()
         self.world.set_fga(SimpleNamespace(path=AIM + "/mcp-studios/studio-1/fga", json={"enabled": False}))
         self.seed()
-        self.assertEqual(self.changes(), [("PUT", "/mcp-studios/studio-1/fga"), ("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/mcp-studios/studio-1/fga"), ("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
         self.assertEqual([s["policy"] for s in self.the_flow("FGA Authorization")["request"]], ["policy-assign-attributes", "authz-pep"])
 
     def test_a_file_that_turns_the_check_off_turns_the_switch_off(self):
@@ -656,7 +656,7 @@ class SecondRun(Studios):
         self.assertEqual(self.platform.sent("PUT", AIM + "/mcp-studios/studio-1/fga"), [])
         self.assertEqual(self.platform.sent("PUT", AIM + "/mcp-proxies/studio-1/human-approval"), [])
         self.assertEqual(self.platform.sent("PUT", V2 + "/apis/studio-1"), [])
-        self.assertEqual(self.changes()[-1], ("POST", "/apis/studio-1/deployments"))
+        self.assertEqual(self._changes()[-1], ("POST", "/apis/studio-1/deployments"))
 
 
 class Replacement(Studios):
@@ -665,7 +665,7 @@ class Replacement(Studios):
         self.seed()
         self.file(STUDIO.replace("alias: get_customer", "alias: customer"))
         self.again()
-        self.assertEqual(self.changes()[:2], [("DELETE", "/mcp-proxies/studio-1"), ("POST", "/mcp-studios")])
+        self.assertEqual(self._changes()[:2], [("DELETE", "/mcp-proxies/studio-1"), ("POST", "/mcp-studios")])
         self.assertEqual(list(self.world.studios), ["studio-2"])
         self.assertEqual([x["id"] for x in common.created() if x["kind"] == "studio"], ["studio-2"])
         self.assertEqual(self.plan_named("Agents")["status"], "PUBLISHED")
@@ -688,7 +688,7 @@ class Replacement(Studios):
         self.seed()
         self.file(STUDIO.replace("holdWindowMs: 60000", "holdWindowMs: 90000"))
         self.again()
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
         self.assertEqual(self.the_flow("Human approval")["request"][0]["configuration"]["holdWindowMs"], 90000)
 
     def test_a_studio_replaced_whose_answer_was_lost_is_the_seeds_at_the_next_run(self):
@@ -714,7 +714,7 @@ class AgentsPlan(Studios):
         self.seed()
         self.file(STUDIO.replace("clientIdClaim: client_id", "clientIdClaim: azp"))
         self.again()
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1/plans/plan-2"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1/plans/plan-2"), ("POST", "/apis/studio-1/deployments")])
         [call] = self.platform.sent("PUT", V2 + "/apis/studio-1/plans/plan-2")
         self.assertEqual(call.json["security"]["configuration"]["clientIdClaim"], "azp")
         self.assertEqual((call.json["definitionVersion"], call.json["mode"], call.json["name"]), ("V4", "STANDARD", "Agents"))
@@ -726,7 +726,7 @@ class AgentsPlan(Studios):
         self.seed()
         self.plan_named("Agents")["security"]["configuration"]["tokenCacheEnabled"] = False
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_the_registration_plan_is_not_closed_before_the_agents_plan_is_published(self):
         self.world.plan_status = lambda call, status: (500, {"message": "boom"})
@@ -790,7 +790,7 @@ class Gateway(Studios):
         self.assertEqual(self.world.gateway_calls, [])
 
     def test_the_second_run_asks_the_gateway_too(self):
-        self.run_twice()
+        self._run_twice()
         self.assertEqual(len(self.world.gateway_calls), 2)
 
 
@@ -865,7 +865,7 @@ class PlatformFlow(Studios):
         self.assertEqual([flow["name"] for flow in self.the_api()["flows"]], ["FGA Authorization", "Guardrails"])
         self.assertTrue(self.world.studios[self.the_studio()]["approval"])
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_hold_window_stops_the_seed_before_any_change(self):
         self.file(STUDIO)
@@ -934,7 +934,7 @@ class OldShape(Studios):
         self.assertEqual(call.json["supportedProtocolVersions"], ["2025-11-25"])
         self.assertEqual(call.json["plans"], [{"name": "Agents", "security": {"type": "OAUTH2_AM", "configuration": {"scopes": []}}}])
         self.assertEqual(call.json["specification"]["promptIds"], [])
-        self.assertEqual(self.changes(), [("POST", "/mcp-studios"), ("PUT", "/mcp-studios/studio-1/fga"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("POST", "/mcp-studios"), ("PUT", "/mcp-studios/studio-1/fga"), ("POST", "/apis/studio-1/deployments")])
         self.assertEqual(self.world.gateway_calls, [])
 
     def test_a_file_with_one_version_is_created_with_it_as_the_amp_demo_build_asks(self):
@@ -949,9 +949,9 @@ class OldShape(Studios):
         self.seed()
         self.the_api()["deploymentState"] = "NEED_REDEPLOY"
         self.again()
-        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("POST", "/apis/studio-1/deployments")])
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_one_replaced_whose_answer_was_lost_is_the_seeds_at_the_next_run(self):
         self.seed()
@@ -1002,11 +1002,11 @@ class CheckKeys(Studios):
             with self.subTest(shape=shape):
                 self.setUp()
                 self.with_keys(shape=shape)
-                self.run_twice()
-                self.assertEqual(self.changes(), [])
+                self._run_twice()
+                self.assertEqual(self._changes(), [])
                 self.check().update(agentIdentityResolution=False, denyMessage="Forbidden")   # in the console
                 self.again()
-                self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+                self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
                 self.assertEqual({key: self.check()[key] for key in aim_proxies.CHECK_KEYS}, self.WRITTEN)
 
     def test_a_file_may_turn_the_resolution_off(self):
@@ -1051,7 +1051,7 @@ class EditedTools(Studios):
         self.edited()
         self.assertEqual(self.the_flow("FGA Authorization")["request"][0]["policy"], "authz-pep", "the platform lost the edits")
         self.seed()
-        self.assertEqual(self.changes(), [("PUT", "/mcp-studios/studio-1/specification"), ("PUT", "/apis/studio-1"),
+        self.assertEqual(self._changes(), [("PUT", "/mcp-studios/studio-1/specification"), ("PUT", "/apis/studio-1"),
                                           ("POST", "/apis/studio-1/deployments")])
         [call] = self.platform.sent("PUT", AIM + "/mcp-studios/studio-1/specification")
         created = self.world.studios["studio-1"]["request"]
@@ -1069,7 +1069,7 @@ class EditedTools(Studios):
         self.edited()
         self.seed()
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_tool_someone_took_out_or_renamed_is_put_back(self):
         for tools in ([{"id": "tool-searchCustomers", "alias": "search_customers"}, {"id": "tool-getCustomer", "alias": "get_customer"}],
@@ -1079,7 +1079,7 @@ class EditedTools(Studios):
                 self.seed()
                 self.edit_tools(tools)
                 self.again()
-                self.assertEqual(self.changes()[0], ("PUT", "/mcp-studios/studio-1/specification"))
+                self.assertEqual(self._changes()[0], ("PUT", "/mcp-studios/studio-1/specification"))
                 self.assertEqual([(t["id"], t["alias"]) for t in self.world.studios["studio-1"]["tools"]],
                                  [("tool-searchCustomers", "search_customers"), ("tool-getCustomer", "get_customer"),
                                   ("tool-createRefund", "create_refund")])
@@ -1090,7 +1090,7 @@ class EditedTools(Studios):
             tool["id"] = tool.pop("entityId")
             del tool["alias"]   # a platform that says no alias compares the ids only
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_an_alias_that_is_the_tool_s_own_name_is_no_alias(self):
         self.file(STUDIO.replace(", alias: search_customers", ""))
@@ -1098,19 +1098,19 @@ class EditedTools(Studios):
         tool = self.world.studios["studio-1"]["tools"][0]
         tool["alias"] = tool["name"]   # a platform that writes the name where no alias was given
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_studio_whose_tools_the_platform_does_not_show_is_left_alone(self):
         self.seed()
         self.world.studios["studio-1"]["tools"] = []
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_platform_that_cannot_write_the_tools_has_the_studio_made_again(self):
         self.edited()
         self.world.specification_status = 405
         self.seed()
-        self.assertEqual(self.changes()[:3], [("PUT", "/mcp-studios/studio-1/specification"), ("DELETE", "/mcp-proxies/studio-1"),
+        self.assertEqual(self._changes()[:3], [("PUT", "/mcp-studios/studio-1/specification"), ("DELETE", "/mcp-proxies/studio-1"),
                                               ("POST", "/mcp-studios")])
         self.assertEqual(list(self.world.studios), ["studio-2"])
         self.assertEqual([x["id"] for x in common.created() if x["kind"] == "studio"], ["studio-2"])
@@ -1128,10 +1128,10 @@ class EditedTools(Studios):
         self.seed()
         self.edit_tools([{"id": "tool-getCustomer"}, {"id": "tool-deleteCustomer"}])
         self.again()
-        self.assertEqual(self.changes(), [("PUT", "/mcp-studios/studio-1/specification"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/mcp-studios/studio-1/specification"), ("POST", "/apis/studio-1/deployments")])
         self.assertEqual([t["id"] for t in self.world.studios["studio-1"]["tools"]], ["tool-getCustomer"])
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
 
 PLAIN = """\
@@ -1170,7 +1170,7 @@ class Subscriptions(Studios):
         plan = self.plan_named("Copilots")
         [call] = self.platform.sent("POST", V2 + "/apis/studio-1/subscriptions")
         self.assertEqual(call.json, {"applicationId": "app-copilot", "planId": plan["id"], "customApiKey": "operations-key-0013"})
-        self.assertEqual(self.changes()[0], ("POST", "/mcp-studios"))
+        self.assertEqual(self._changes()[0], ("POST", "/mcp-studios"))
         [record] = [x for x in common.created() if x["kind"] == "subscription"]
         self.assertEqual((record["product"], record["label"], record["name"], record["id"], record["api"]),
                          ("aim-proxies", "subscriptions to MCP studios", "Steward on 13 tools → Kazoo operations (Copilots)",
@@ -1179,15 +1179,15 @@ class Subscriptions(Studios):
         self.assertNotIn("operations-key-0013", self.output())
 
     def test_a_second_run_writes_nothing(self):
-        self.run_twice()
-        self.assertEqual(self.changes(), [])
+        self._run_twice()
+        self.assertEqual(self._changes(), [])
         self.assertIn("Subscription exists: Steward on 13 tools", self.output())
 
     def test_a_paused_subscription_holds_the_access_and_is_left_as_it_is(self):
         self.seed()
         self.subs()[0]["status"] = "PAUSED"
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_pending_subscription_is_accepted_with_its_key(self):
         self.world.subscriptions_wait = True
@@ -1218,7 +1218,7 @@ class Subscriptions(Studios):
         self.seed()
         common.forget(*[x for x in common.created() if x["kind"] == "subscription"])
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
         self.assertEqual([x for x in common.created() if x["kind"] == "subscription"], [])
 
     def test_the_plan_is_found_by_its_name(self):
@@ -1270,7 +1270,7 @@ class Subscriptions(Studios):
         self.seed()
         self.platform.calls.clear()
         aim_proxies.remove(common.created())
-        self.assertEqual(self.changes(), [("POST", "/apis/studio-1/subscriptions/sub-1/_close"), ("DELETE", "/mcp-proxies/studio-1")])
+        self.assertEqual(self._changes(), [("POST", "/apis/studio-1/subscriptions/sub-1/_close"), ("DELETE", "/mcp-proxies/studio-1")])
         self.assertIn("✓ Closed subscription 'Steward on 13 tools → Kazoo operations (Copilots)'", self.output())
         self.assertEqual(common.created(), [], "a subscription closed is forgotten as soon as it is")
 
@@ -1356,15 +1356,15 @@ class Analytics(Studios):
         self.assertEqual([flow["name"] for flow in self.the_api()["flows"]], ["FGA Authorization", "Human approval", "Guardrails"])
         self.the_flow("Guardrails")["id"] = "guardrails-server-id"
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def test_a_second_run_writes_nothing_and_what_someone_switched_off_is_put_back(self):
         self.made_with_the_defaults()
-        self.run_twice()
-        self.assertEqual(self.changes(), [])
+        self._run_twice()
+        self.assertEqual(self._changes(), [])
         self.the_api()["analytics"]["logging"]["content"]["payload"] = False
         self.again()
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
         self.assertIs(self.the_api()["analytics"]["logging"]["content"]["payload"], True)
 
     def test_a_studio_made_in_one_go_records_them_too_then_is_deployed(self):
@@ -1372,9 +1372,9 @@ class Analytics(Studios):
         self.made_with_the_defaults()
         self.seed()
         self.assertEqual(self.the_api()["analytics"]["tracing"], {"enabled": True, "verbose": True})
-        self.assertEqual(self.changes()[-2:], [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes()[-2:], [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
 
     def categories_round_trip(self, shape):
         self.platform.add({("GET", V1 + "/configuration/categories"):
@@ -1386,11 +1386,11 @@ class Analytics(Studios):
         self.assertEqual(written.json["analytics"]["tracing"], {"enabled": True, "verbose": True})
         self.the_api()["categories"].reverse()
         self.again()
-        self.assertEqual(self.changes(), [])
+        self.assertEqual(self._changes(), [])
         self.file(shape + ANALYTICS + "categories: []\n")
         self.again()
         self.assertEqual(self.the_api()["categories"], [])
-        self.assertEqual(self.changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
+        self.assertEqual(self._changes(), [("PUT", "/apis/studio-1"), ("POST", "/apis/studio-1/deployments")])
 
     def test_categories_of_a_studio_made_in_one_go_are_written_as_keys(self):
         self.categories_round_trip(OLD_STUDIO)

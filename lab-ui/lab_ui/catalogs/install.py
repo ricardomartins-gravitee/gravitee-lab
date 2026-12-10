@@ -196,14 +196,15 @@ def _open_dir(root, parts, create, follow_root=False) -> Optional[int]:
         raise
 
 
-def safe_write(root: Path, rel: str, data: bytes, mode: int) -> None:
-    """Writes `data` to `root/rel` as a new file that is read-only: installed content is, so the file has `mode` without
-    its write bits (0o644 gives 0o444, 0o755, for a file git says is executable, gives 0o555), whatever the umask. Every
+def safe_write(root: Path, rel: str, data: bytes, mode: int, *, editable: bool = False) -> None:
+    """Writes `data` to `root/rel` with the requested mode regardless of umask. Installed content has its write bits removed.
+    An editable copy keeps those bits so its author can work on it. Every
     folder between `root` and the file is looked at without following a link and made when it is missing; `root` itself
     must be a real folder. The file is made with `O_CREAT|O_EXCL|O_NOFOLLOW`: one that is already there, a link
     included, is refused (`Unsafe`, which is the `damaged` of the catalogue of errors), and nothing is written through it. A write
     that fails halfway leaves no file."""
-    mode &= ~0o222
+    if not editable:
+        mode &= ~0o222
     parts = _parts(rel)
     directory = _open_dir(root, parts[:-1], True)
     try:

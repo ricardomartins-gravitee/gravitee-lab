@@ -1377,7 +1377,7 @@ class Hostile(Case):
 
     def test_what_is_shown_is_cut_and_has_no_control_character(self):
         scene = Scene("org-private")
-        evil = "bad\nname::error title=x::pwned%0A\x1b[31m‮" + "z" * 500
+        evil = "bad\nname::error title=x::pwned%0A\x1b[31m\u202e" + "z" * 500
         scene.edit(topics=[evil])
         scene.set("/actions/secrets", {"secrets": [{"name": evil}, {"name": "LAB_DEPLOY_KEY"}]})
         scene.set("/collaborators?permission=push", [{"login": evil, "permissions": {"push": True}}])
@@ -1387,7 +1387,7 @@ class Hostile(Case):
         for finding in found:
             self.assertTrue(finding.now.isprintable(), finding.id)
             self.assertLessEqual(len(finding.now), 400, finding.id)
-        self.assertFalse(re.search(r"[\x00-\x09\x0b-\x1f\x7f‮]", settings.render(found)))
+        self.assertFalse(re.search(r"[\x00-\x09\x0b-\x1f\x7f\u202e]", settings.render(found)))
 
 
 TEMPLATE_RULESETS = settings.load_rulesets()
