@@ -187,7 +187,8 @@ running containers or data. A fresh clone of a fork release already has that sup
 After a successful publish on `ricardomartins-gravitee/gravitee-lab`, the release workflow updates the Lab pin and managed
 files of Public Demos, Private Demos, and Experiments. Each catalog has its own job. An open `lab/pin-v…` PR from the
 catalog's own repository gets the new commit, retaining edits already on its branch. A catalog that needs a PR gets a new
-one for the release. Each catalog's normal PR event starts its CI. The release summary links the PR and its CI run.
+one for the release. GitHub signs the pin commit through the catalog's GitHub App. The workflow checks the signature
+before updating the pin branch. Each catalog's PR event starts its CI, and the release summary links both.
 Review and merge the PR in the catalog after CI passes.
 
 To enable this once, install a private GitHub App on the three catalog repositories. Grant it **Actions** read access

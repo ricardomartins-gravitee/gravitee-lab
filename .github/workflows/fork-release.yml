@@ -104,10 +104,9 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - name: Open or update the pin PR and find its CI run
+      - name: Sign the pin commit, open or update its PR, and find its CI run
         env:
           GH_TOKEN: ${{ steps.catalog-token.outputs.token }}
-          CATALOG_APP_BOT: ${{ steps.catalog-token.outputs.app-slug }}[bot]
           CATALOG_REPOSITORY: ${{ github.repository_owner }}/${{ matrix.catalog }}
           LAB_RELEASE_TAG: ${{ fromJSON(needs.preview.outputs.plan).tag }}
           LAB_RELEASE_COMMIT: ${{ fromJSON(needs.preview.outputs.plan).commit }}
