@@ -1,10 +1,11 @@
 {
-  "level": 18,
+  "level": 19,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/actions/lab/action.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/workflows/ci.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
+    {"path": ".github/workflows/sonarqube.yml", "class": "managed", "since": 19, "when": "always", "scope": "full"},
     {"path": ".github/workflows/nightly.yml", "class": "managed", "since": 2, "when": "always", "scope": "full"},
     {"path": ".github/workflows/publish.yml", "class": "managed", "since": 3, "when": "images", "scope": "full"},
     {"path": ".github/workflows/e2e.yml", "class": "managed", "since": 3, "when": "module:e2e", "scope": "full"},
@@ -127,6 +128,11 @@
     "18": {
       "summary": "A run of Gravitee versions that did not finish, a playground file left out for instance, still opens the issue of each set that failed: the issue of the unfinished run comes in addition to them, not in their place. A try job that stopped before it wrote its result, cancelled or out of time, was neither recorded nor reported: it now fails the record once the others are pushed, which opens the issue of the unfinished run. Dependabot proposes the base-image and Python updates of the images an add-on builds too, not only those of a playground's apps. E2E run by hand with no pull request tries every item, instead of failing on changed, which needs one. standard.mk quotes the path of catalog.py: make works with a LAB whose path has a space.",
       "manual": [],
+      "settings": []
+    },
+    "19": {
+      "summary": "Adds an optional SonarQube Community Build scan on main using a GitHub-hosted runner.",
+      "manual": ["To enable SonarQube, set SONAR_HOST_URL and SONAR_PROJECT_KEY as Actions secrets or variables, and SONAR_TOKEN as an Actions secret."],
       "settings": []
     }
   }

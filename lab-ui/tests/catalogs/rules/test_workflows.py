@@ -30,7 +30,8 @@ DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 
 # The managed files, by the short name the tests use
 FILES = {"ci": ".github/workflows/ci.yml", "publish": ".github/workflows/publish.yml", "nightly": ".github/workflows/nightly.yml",
-         "e2e": ".github/workflows/e2e.yml", "versions": ".github/workflows/versions.yml", "lab": ".github/actions/lab/action.yml"}
+         "e2e": ".github/workflows/e2e.yml", "versions": ".github/workflows/versions.yml",
+         "sonarqube": ".github/workflows/sonarqube.yml", "lab": ".github/actions/lab/action.yml"}
 
 
 def text_of(name):

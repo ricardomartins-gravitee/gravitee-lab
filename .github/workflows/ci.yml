@@ -210,10 +210,34 @@ jobs:
         env:
           INDEPENDENT_E2E_ARTIFACTS: ${{ runner.temp }}/am-clones
 
+  security:
+    name: Security scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SEEDER_IMAGE: gravitee-lab-seeder:ci
+    steps:
+      - name: Check out the repository and its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan commits for secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -I lab-ui/catalog.py ci gitleaks . --base "$BASE" --ci
+      - id: seeder-image
+        name: Build the seeder image
+        if: ${{ !cancelled() }}
+        run: docker build --tag "$SEEDER_IMAGE" seeder
+      - name: Scan the seeder image for vulnerabilities
+        if: ${{ !cancelled() && steps.seeder-image.outcome == 'success' }}
+        run: python3 -I lab-ui/catalog.py ci scan-image "$SEEDER_IMAGE" --ci
+
   # The one check a ruleset asks for, with E2E result: every job above ended in success
   result:
     name: CI result
-    needs: [lint, compose, repository, lab-ui, lab-ui-oldest, independent-playgrounds, runtime-clones, am-clones]
+    needs: [lint, compose, repository, lab-ui, lab-ui-oldest, independent-playgrounds, runtime-clones, am-clones, security]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

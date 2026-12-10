@@ -1,8 +1,9 @@
-"""The images of a catalog have no flaw that is critical and has a fix (SC01), and what else the scanner found is said (SC02). Two
-stages share the scanner, its hardening and this policy:
+"""Scan images for critical flaws with a fix (SC01) and report the remaining high and critical flaws (SC02).
+These stages share the scanner and its policy:
 
     scan-built PATH --units JSON [--app NAME] [--ci]   the images `ci build` just built for a change, on this machine
     scan-published PATH                                the images the catalog published, at `:latest`
+    scan-image IMAGE [--ci]                            one local image, such as the Lab seeder
 
     SC01  {image}: {id} in {package} {version}, fixed in {fixed}. Fix: update the package or the base image.     an error
     SC02  {image}: {n} more flaws that fail nothing: {which}. Fix: update the base image or the packages once a fix is out.   a warning
@@ -48,8 +49,8 @@ from ...docker import compose
 from .. import report, tree as trees
 from ..report import Problem
 from ..rules import catalog_meta
-from . import (Unavailable, Usage, conclude, docker_ready, entry, host_platform, load, parse_units, parsed, parser, problem, refusals,
-               run_limited, tail)
+from . import (IMAGE_NAME, Parser, Unavailable, Usage, conclude, docker_ready, entry, host_platform, load, parse_units, parsed,
+               parser, problem, refusals, run_limited, tail)
 from .build import specs_of
 from .gitleaks import BAD_PATH, image as pinned_image
 from .publish import HOST, collect, repository_of
@@ -285,6 +286,23 @@ def main(argv, out, err, **seams) -> int:
         out.write("Published images: this catalog builds no image under its prefix, so nothing is scanned\n")
     return conclude(problems, args, out, "catalog.py ci scan-published", skipped,
                     title="The published images have no flaw to fix")
+
+
+@entry
+def image_main(argv, out, err, **seams) -> int:
+    """Scan one image from the local Docker daemon."""
+    found = Parser(prog="catalog.py ci scan-image", description="Scan a local image for vulnerabilities.")
+    found.add_argument("image", help="the local image name or ID")
+    found.add_argument("--ci", action="store_true", help="write GitHub annotations and a step summary")
+    args = found.parse_args(argv)
+    if not IMAGE_NAME.fullmatch(args.image):
+        raise Usage("Give the name or ID of a local Docker image.")
+    scanner = pinned_image(seams.get("dockerfile"), TOOL)
+    docker_ready(seams.get("runner"))
+    flaws, missing = scan_images([args.image], scanner, "", "", seams, out, pull=False)
+    if missing:
+        raise Unavailable(f"{args.image} is missing from the local Docker daemon.")
+    return conclude(flaws, args, out, "catalog.py ci scan-image", title="Scan a local image")
 
 
 @entry

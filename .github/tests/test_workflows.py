@@ -390,11 +390,45 @@ class CiResultTest(ShellTest):
         self.assertEqual(sorted(needs), sorted(name for name in found if name != "result"))
         self.assertIn("if: ${{ always() }}", found["result"])
 
+    def test_security_scans_the_commit_range_and_the_built_seeder_without_credentials(self):
+        job = jobs(CI.read_text(encoding="utf-8"))["security"]
+        self.assertIn("fetch-depth: 0", job)
+        self.assertIn("persist-credentials: false", job)
+        self.assertIn("github.event.pull_request.base.sha || github.event.before", job)
+        self.assertIn('catalog.py ci gitleaks . --base "$BASE" --ci', job)
+        self.assertIn('docker build --tag "$SEEDER_IMAGE" seeder', job)
+        step = step_with(job, "catalog.py ci scan-image")
+        self.assertIn('catalog.py ci scan-image "$SEEDER_IMAGE" --ci', step)
+        self.assertIn("steps.seeder-image.outcome == 'success'", step)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn("environment:", job)
+
     def test_it_fails_on_anything_but_success(self):
         text = script(step_with(jobs(CI.read_text(encoding="utf-8"))["result"], "RESULTS"))
         for results, wanted in (("success success", 0), ("success failure", 1), ("cancelled", 1), ("success skipped", 1)):
             with self.subTest(results=results):
                 self.assertEqual(self.execute(text, {"RESULTS": results}).returncode, wanted)
+
+
+class SonarQubeTest(unittest.TestCase):
+    def test_lab_and_catalog_scan_main_with_the_same_workflow(self):
+        path = Path(".github/workflows/sonarqube.yml")
+        workflow = (ROOT / path).read_text(encoding="utf-8")
+        catalog = (ROOT / "lab-ui/templates/catalog/managed" / path).read_text(encoding="utf-8")
+        self.assertEqual(workflow, catalog.split("\n", 1)[1])
+        self.assertIn("on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", workflow)
+        scan = jobs(workflow)["scan"]
+        self.assertIn("github.ref == 'refs/heads/main'", scan)
+        self.assertIn("runs-on: ubuntu-24.04", scan)
+        self.assertIn("fetch-depth: 0", scan)
+        self.assertIn("persist-credentials: false", scan)
+        scanner = step_with(scan, "sonarsource/sonar-scanner-cli:")
+        self.assertEqual(workflow.count("secrets."), scanner.count("secrets."))
+        self.assertIn("secrets.SONAR_HOST_URL || vars.SONAR_HOST_URL", scanner)
+        self.assertIn("secrets.SONAR_PROJECT_KEY || vars.SONAR_PROJECT_KEY", scanner)
+        self.assertIn("secrets.SONAR_TOKEN", scanner)
+        self.assertRegex(scanner, r"sonarsource/sonar-scanner-cli:[^@]+@sha256:[0-9a-f]{64}")
+        self.assertIn('"-Dsonar.projectKey=$SONAR_PROJECT_KEY"', scanner)
 
 
 class LabImagesTest(ShellTest):

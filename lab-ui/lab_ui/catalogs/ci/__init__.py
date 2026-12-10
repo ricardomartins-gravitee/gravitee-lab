@@ -69,6 +69,7 @@ STAGES = {
     "run": ("run", "main"),
     "smoke": ("smoke", "main"),
     "scan-built": ("scan", "built_main"),
+    "scan-image": ("scan", "image_main"),
     "publish-plan": ("publish", "plan_main"),
     "publish": ("publish", "main"),
     "release-notes": ("release", "main"),
