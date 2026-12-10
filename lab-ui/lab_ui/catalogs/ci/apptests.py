@@ -28,13 +28,16 @@ import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional, Tuple
 
+from . import appcoverage
+
 # The flags of a run of tests. `--pull never`: the image is the one built here, never another of the same name
 # Private test ownership is not part of the catalog label contract.
 OWNER_LABEL = "gravitee-lab.test-owner"
 HARDENING = ["--pull", "never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
              "--memory", "2g", "--cpus", "2", "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=256m"]
 PYTHON_TESTS = ["-m", "unittest", "discover", "-s", "tests", "-t", "."]
-NODE_TESTS = ["node", "--test", "--test-timeout=60000", "--test-reporter=dot", "tests/js/*.test.mjs"]
+NODE_TESTS = ["node", "--test", "--test-timeout=60000"]
+NODE_PATTERN = "tests/js/*.test.mjs"
 PYTHON_TIMEOUT = 900   # seconds for the tests of one app; a test that never ends does not hold a job
 NODE_TIMEOUT = 600
 PULL_TIMEOUT = 600
@@ -125,18 +128,23 @@ def container_name() -> str:
     return "lab-test-" + secrets.token_hex(16)
 
 
-def python_command(image: str, guide: Optional[str] = None, name: Optional[str] = None) -> List[str]:
+def python_command(image: str, guide: Optional[str] = None, name: Optional[str] = None,
+                   tool: Optional[Path] = None) -> List[str]:
     """The `docker run` of the Python tests of an image, as 5.6 words it (`name`: the container's, `--name` right after `--rm`)."""
     cmd = ["docker", "run", "--rm", *(["--name", name, "--label", OWNER_LABEL + "=" + name] if name else []), *HARDENING, "-e", "PYTHONDONTWRITEBYTECODE=1"]
     if guide:
         cmd += ["-v", f"{guide}:/guide.md:ro", "-e", "GUIDE=/guide.md"]
+    if tool is not None:
+        cmd.extend(["-v", f"{tool}:/coverage-tool:ro"])
+        return cmd + ["--entrypoint", "python", image, "-c", appcoverage.PYTHON_RUN, *PYTHON_TESTS[2:]]
     return cmd + ["--entrypoint", "python", image, *PYTHON_TESTS]
 
 
-def node_command(app: str, node: str, name: Optional[str] = None) -> List[str]:
+def node_command(app: str, node: str, name: Optional[str] = None, coverage: bool = False) -> List[str]:
     """The `docker run` of the JavaScript tests of an app in the Node image, the app mounted read-only."""
+    reporters = appcoverage.NODE_FLAGS if coverage else ["--test-reporter=dot"]
     return ["docker", "run", "--rm", *(["--name", name, "--label", OWNER_LABEL + "=" + name] if name else []), *HARDENING, "-v", f"{app}:/app:ro", "-w", "/app", node,
-            *NODE_TESTS]
+            *NODE_TESTS, *reporters, NODE_PATTERN]
 
 
 def failures(output: str, js: bool = False) -> int:
@@ -174,25 +182,40 @@ def stopped(run: Runner, name: str) -> None:
         run(["docker", "rm", "-f", cid], 60, None)
 
 
-def run_python(image: str, run: Runner, guide: Optional[str] = None) -> Tuple[str, int, str]:
+def run_python(image: str, run: Runner, guide: Optional[str] = None, *, app: str = "",
+               reports: Optional[appcoverage.Reports] = None) -> Tuple[str, int, str]:
     """(passed or failed or none, how many failed, the output) of the Python tests of an image."""
     name = container_name()
-    code, out, err = run(python_command(image, guide, name), PYTHON_TIMEOUT, None)
+    code, out, err = run(python_command(image, guide, name, reports.tool if reports else None), PYTHON_TIMEOUT, None)
     if code == 124:
         stopped(run, name)
     text = (out or "") + (err or "")
     if ran_none(text):
         return "none", 0, text
+    if code == 0 and reports is not None:
+        if out.strip() == appcoverage.PYTHON_TOO_OLD:
+            return "passed", 0, text
+        try:
+            reports.python(app, out)
+        except (ValueError, OSError) as error:
+            return "failed", 1, text + f"\nCoverage report could not be written: {error}\n"
+        return "passed", 0, err
     return ("passed", 0, text) if code == 0 else ("failed", failures(text), text)
 
 
-def run_js(app: str, node: str, run: Runner) -> Tuple[str, int, str]:
+def run_js(app: str, node: str, run: Runner, reports: Optional[appcoverage.Reports] = None) -> Tuple[str, int, str]:
     """(passed or failed, how many failed, the output) of the JavaScript tests of an app, in the Node image."""
     name = container_name()
-    code, out, err = run(node_command(app, node, name), NODE_TIMEOUT, None)
+    code, out, err = run(node_command(app, node, name, coverage=reports is not None), NODE_TIMEOUT, None)
     if code == 124:
         stopped(run, name)
     text = (out or "") + (err or "")
+    if code == 0 and reports is not None:
+        try:
+            reports.javascript(app, out)
+        except (ValueError, OSError) as error:
+            return "failed", 1, text + f"\nCoverage report could not be written: {error}\n"
+        return "passed", 0, err
     return ("passed", 0, text) if code == 0 else ("failed", failures(text, True), text)
 
 
@@ -216,17 +239,17 @@ def ensure_node(node: str, run: Runner, sleep: Callable[[float], None] = time.sl
 
 
 def run_app(app: str, image: str, run: Runner, node: Optional[str] = None, guide: Optional[str] = None,
-            tests: Optional[Tests] = None) -> Outcome:
+            tests: Optional[Tests] = None, reports: Optional[appcoverage.Reports] = None) -> Outcome:
     """Runs the tests of one app in its image: Python tests in the image, JavaScript tests in the Node image. An app with no
     tests is `none`. `node` is the Node image, which an app with JavaScript tests needs."""
     found = tests or has_tests(app)
     python = js = "none"
     failed, output = 0, ""
     if found.python:
-        python, count, text = run_python(image, run, guide)
+        python, count, text = run_python(image, run, guide, app=app, reports=reports)
         failed, output = failed + (count if python == "failed" else 0), output + text
     if found.js:
-        js, count, text = run_js(app, node, run)
+        js, count, text = run_js(app, node, run, reports)
         failed, output = failed + (count if js == "failed" else 0), output + text
     status = "failed" if "failed" in (python, js) else "none" if python == js == "none" else "passed"
     return Outcome(status, failed, python, js, output)

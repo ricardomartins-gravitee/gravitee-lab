@@ -209,6 +209,8 @@ Store a project analysis token as the Actions secret `SONAR_TOKEN`. GitHub-hoste
 
 The workflow runs after a push to `main`. You can also run **SonarQube** from the Actions tab on `main` to check the setup.
 Catalogs receive the workflow through `catalog.py upgrade` starting with catalog standard 19.
+Starting with standard 21, the workflow builds catalog apps and imports coverage from their existing Python and JavaScript
+tests. The tests run in the same offline containers as catalog CI. Python coverage is collected for apps on Python 3.11 or later.
 
 ### Gravitee versions
 

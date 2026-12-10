@@ -8,10 +8,11 @@ import os
 import re
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
-from lab_ui.catalogs.ci import apptests
+from lab_ui.catalogs.ci import appcoverage, apptests
 from lab_ui.catalogs import ci
 from lab_ui.catalogs.ci import apps
 from tests import Case
@@ -116,6 +117,43 @@ class Files(Case):
         folder = self.app({"apps/web/Dockerfile": ""})
         os.symlink("/etc/hosts", os.path.join(folder, "guide.md"))
         self.assertIsNone(apptests.guide_of(os.path.join(folder, "apps", "web")))
+
+
+class Coverage(Case):
+
+    def test_reports_name_the_app_sources_and_keep_test_containers_offline(self):
+        catalog = self.folder(files={"apps/web/server.py": "", "apps/web/static/page.js": "",
+                                     "tools/coverage/__init__.py": ""})
+        app = str(catalog / "apps/web")
+        reports = appcoverage.Reports(catalog, catalog / "reports", catalog / "tools")
+        xml = (
+            "<coverage><sources><source>/app</source></sources><packages>"
+            '<package><classes><class filename="server.py"/></classes></package>'
+            "</packages></coverage>"
+        )
+        commands = []
+
+        def run(argv, timeout, cwd):
+            commands.append(unnamed(argv))
+            if "--entrypoint" in argv:
+                return 0, xml, "Ran 1 test in 0.002s\n"
+            return 0, "SF:static/page.js\nDA:1,1\nend_of_record\n", "."
+
+        outcome = apptests.run_app(app, "img", run, NODE, tests=apptests.Tests(True, True), reports=reports)
+        self.assertEqual((outcome.status, outcome.python, outcome.js), ("passed", "passed", "passed"))
+        for command in commands:
+            self.assertEqual(command[3:3 + len(HARDENING)], HARDENING)
+        self.assertIn(f"{catalog}/tools:/coverage-tool:ro", commands[0])
+        python = ET.parse(next(reports.output.glob("python-*.xml"))).getroot()
+        self.assertEqual(python.findtext("sources/source"), ".")
+        self.assertEqual(python.find(".//class").get("filename"), "apps/web/server.py")
+        self.assertEqual((reports.output / "catalog.lcov").read_text(), "SF:apps/web/static/page.js\nDA:1,1\nend_of_record\n")
+
+    def test_a_report_cannot_name_a_source_outside_its_app(self):
+        catalog = self.folder(files={"apps/web/server.py": "", "outside.js": "", "tools/coverage/__init__.py": ""})
+        reports = appcoverage.Reports(catalog, catalog / "reports", catalog / "tools")
+        with self.assertRaisesRegex(ValueError, "missing from the app"):
+            reports.javascript(str(catalog / "apps/web"), "SF:../../outside.js\nend_of_record\n")
 
 
 class Counting(unittest.TestCase):

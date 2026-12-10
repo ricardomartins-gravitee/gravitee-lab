@@ -1,9 +1,10 @@
 {
-  "level": 20,
+  "level": 21,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/actions/lab/action.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
+    {"path": ".github/actions/coverage/action.yml", "class": "managed", "since": 21, "when": "always", "scope": "full"},
     {"path": ".github/workflows/ci.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/workflows/sonarqube.yml", "class": "managed", "since": 19, "when": "always", "scope": "full"},
     {"path": ".github/workflows/nightly.yml", "class": "managed", "since": 2, "when": "always", "scope": "full"},
@@ -137,6 +138,11 @@
     },
     "20": {
       "summary": "Gives the SonarQube scanner a working directory writable by the GitHub runner.",
+      "manual": [],
+      "settings": []
+    },
+    "21": {
+      "summary": "Reports catalog Python and JavaScript coverage from the existing offline app tests.",
       "manual": [],
       "settings": []
     }
