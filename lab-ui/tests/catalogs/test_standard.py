@@ -51,6 +51,8 @@ def at(level):
            for path, data in files.items() if path not in later}
     out[".github/standard.json"] = out[".github/standard.json"].replace(b'"standard": %d' % standard.LEVEL, b'"standard": %d' % level)
     out[".github/workflows/ci.yml"] = out[".github/workflows/ci.yml"].replace(b"timeout-minutes: 15", b"timeout-minutes: 14", 1)
+    if SONAR_WORKFLOW in out and level < 20:
+        out[SONAR_WORKFLOW] = b"".join(line for line in out[SONAR_WORKFLOW].splitlines(keepends=True) if b"--tmpfs " not in line)
     return out
 
 
@@ -1083,7 +1085,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update",
-                                              SONAR_WORKFLOW: "add"})
+                                              SONAR_WORKFLOW: "update"})
         self.assertEqual([each["level"] for each in plan["notes"]], [LEVEL])
         self.assertTrue(plan["pending"])
         self.assertEqual((plan["have"], plan["level"]), (LEVEL - 1, LEVEL))

@@ -410,7 +410,7 @@ class CiResultTest(ShellTest):
                 self.assertEqual(self.execute(text, {"RESULTS": results}).returncode, wanted)
 
 
-class SonarQubeTest(unittest.TestCase):
+class SonarQubeTest(ShellTest):
     def test_lab_and_catalog_scan_main_with_the_same_workflow(self):
         path = Path(".github/workflows/sonarqube.yml")
         workflow = (ROOT / path).read_text(encoding="utf-8")
@@ -429,6 +429,21 @@ class SonarQubeTest(unittest.TestCase):
         self.assertIn("secrets.SONAR_TOKEN", scanner)
         self.assertRegex(scanner, r"sonarsource/sonar-scanner-cli:[^@]+@sha256:[0-9a-f]{64}")
         self.assertIn('"-Dsonar.projectKey=$SONAR_PROJECT_KEY"', scanner)
+
+    def test_scanner_work_directory_is_writable_by_the_runner(self):
+        workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")
+        scanner = script(step_with(jobs(workflow)["scan"], "sonarsource/sonar-scanner-cli:"))
+        docker = self.bin / "docker"
+        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\n', encoding="utf-8")
+        docker.chmod(0o755)
+        identity = self.bin / "id"
+        identity.write_text('#!/bin/sh\ncase "$1" in -u) echo 1001;; -g) echo 1002;; esac\n', encoding="utf-8")
+        identity.chmod(0o755)
+        done = self.execute(scanner, {"SONAR_HOST_URL": "https://sonar.example", "SONAR_PROJECT_KEY": "lab", "SONAR_TOKEN": "stub"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        args = self.called()
+        self.assertEqual(args[args.index("--user") + 1], "1001:1002")
+        self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp/.scannerwork:uid=1001,gid=1002,mode=0700")
 
 
 class LabImagesTest(ShellTest):

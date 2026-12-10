@@ -1,5 +1,5 @@
 {
-  "level": 19,
+  "level": 20,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
@@ -133,6 +133,11 @@
     "19": {
       "summary": "Adds an optional SonarQube Community Build scan on main using a GitHub-hosted runner.",
       "manual": ["To enable SonarQube, set SONAR_HOST_URL and SONAR_PROJECT_KEY as Actions secrets or variables, and SONAR_TOKEN as an Actions secret."],
+      "settings": []
+    },
+    "20": {
+      "summary": "Gives the SonarQube scanner a working directory writable by the GitHub runner.",
+      "manual": [],
       "settings": []
     }
   }
