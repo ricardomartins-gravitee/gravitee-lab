@@ -35,8 +35,10 @@ jobs:
             exit 0
           fi
           : "${SONAR_TOKEN:?Set the SONAR_TOKEN Actions secret}"
+          # The image gives its working directory to UID 1000. Give the runner a private, writable mount there.
           docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
             --env SONAR_HOST_URL --env SONAR_TOKEN --env SONAR_USER_HOME=/tmp/.sonar \
+            --tmpfs "/tmp/.scannerwork:uid=$(id -u),gid=$(id -g),mode=0700" \
             --volume "$PWD:/usr/src" \
             sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 \
             "-Dsonar.projectKey=$SONAR_PROJECT_KEY"
