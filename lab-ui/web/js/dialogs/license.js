@@ -72,13 +72,15 @@ function chip() {
   const present = lic.status !== "none", late = lic.applied === false ? lic.reason : "";
   const wrong = { unreadable: "Unreadable license", invalid: "Invalid signature", expired: "License expired" }[lic.status];
   const tier = info?.tier ? title(info.tier) : "";
-  const expiry = lic.expires ? `${lic.status === "expired" ? "Expired on" : "Expires"} ${date(lic.expires)}` : "";
+  const expiryLabel = lic.status === "expired" ? "Expired on" : "Expires";
+  const expiry = lic.expires ? `${expiryLabel} ${date(lic.expires)}` : "";
   if (!present && late) {
     return { label: "License not saved", tone: "warn", tip: "License not saved",
       card: { title: "License not saved", text: late, foot: "The next Apply or restart turns Enterprise features off." } };
   }
   if (!present) return { label: "Community Edition", tone: "", tip: "No license: Enterprise features are off" };
-  const label = wrong || `Enterprise Edition${tier ? `, ${tier}` : ""}`;
+  const edition = tier ? `Enterprise Edition, ${tier}` : "Enterprise Edition";
+  const label = wrong || edition;
   return { label, tone: lic.tone || "", tip: [expiry, late].filter(Boolean).join(". ") || label };
 }
 
@@ -131,15 +133,23 @@ function renderState() {
   setHTML($("#license-late"), lic?.applied === false ? applyBadge(lic.reason) : "");
   // Its field in .env, named for what it is for: adding the first one, or changing the one there
   $("#license-settings span").textContent = !lic || lic.status === "none" ? "Add license" : "Change license";
-  const expired = lic?.status === "expired";
-  $("#license-expiry").textContent = $("#license-expiry").dataset.tip = lic?.expires
-    ? `${expired ? "Expired on" : "Expires on"} ${date(lic.expires)}${expired ? "" : `, in ${count(lic.days_left, "day")}`}` : "";
+  const expiry = $("#license-expiry");
+  const words = expiryText(lic);
+  expiry.textContent = words;
+  expiry.dataset.tip = words;
   const pull = info?.pull ? actionButton({ key: "platform", verb: "pull", label: "Pull images", icon: "download",
     attrs: `data-busy data-pull data-tip="Pull ${esc(info.pull)}"` }) : "";
   if (setHTML($("#license-pull"), pull)) {
     paintBusy($("#license-pull"));
     paintActions($("#license-pull"));
   }
+}
+
+function expiryText(lic) {
+  if (!lic?.expires) return "";
+  const until = date(lic.expires);
+  if (lic.status === "expired") return `Expired on ${until}`;
+  return `Expires on ${until}, in ${count(lic.days_left, "day")}`;
 }
 
 // Why the model is not known: an image not pulled, with Pull images in the head; Docker not answering; else what
@@ -176,7 +186,9 @@ function renderFacts() {
   // Without a license, where to get one; the place stays when there is one, empty
   const none = !info.error && !info.present;
   $(".license", dialog).classList.toggle("none", none);
-  setHTML($("#license-cta"), invites() ? GET_ONE : none ? INTRO : "");
+  let call = none ? INTRO : "";
+  if (invites()) call = GET_ONE;
+  setHTML($("#license-cta"), call);
   if (none) {
     setHTML($("#license-facts"), "");
     return;
@@ -239,40 +251,61 @@ function renderPacks() {
 
   const shown = packs
     .filter((p) => filter === "all" || (filter === "included") === complete(p))
-    .map((p) => ({ ...p, hits: q ? (p.name.toLowerCase().includes(q) ? p.features : p.features.filter(featureMatch)) : p.features }))
+    .map((p) => {
+      const inName = !q || p.name.toLowerCase().includes(q);
+      return { ...p, hits: inName ? p.features : p.features.filter(featureMatch) };
+    })
     .filter((p) => p.hits.length)
     .sort((a, b) => included(b) - included(a) || complete(b) - complete(a) || a.id.localeCompare(b.id));
 
-  setHTML(list, shown.map((p) => {
+  function packBadge(p) {
+    if (included(p)) return `<span class="pill">${source(p)}</span>`;
+    if (!covered(p)) return "";
+    const by = coveredBy(p);
+    const tip = by.length ? `Not in the license: its features come with ${by.join(", ")}`
+      : "Not in the license: the license lists its features itself";
+    return `<span class="pill" data-tip="${esc(tip)}">Covered</span>`;
+  }
+
+  const rows = shown.map((p) => {
     const isOpen = open.has(p.id) || !!q;
     const on = included(p);
     // A search opens every pack: its row then has nothing to fold, and takes no click
     const fold = q ? "" : `data-pack="${esc(p.id)}" role="button" tabindex="0" aria-expanded="${isOpen}"`;
-    const features = isOpen ? `<ul class="features">${p.hits.map((f) => {
+    const featureRow = (f) => {
       const yes = allowed.has(f), from = yes && !on ? via(f) : [], needs = used[f] || [], key = `${p.id} ${f}`;
       const unfolded = needs.length > 0 && (openFeatures.has(key) || !!q);
       const opens = needs.length && !q ? `data-feature="${esc(key)}" role="button" tabindex="0" aria-expanded="${unfolded}"` : "";
+      const access = yes ? "In the license" : "Not in the license";
+      const viaLabel = from.length ? `via ${from.join(", ")}` : "added to the license";
+      const viaBadge = yes && !on ? ` <span class="feature-via">${esc(viaLabel)}</span>` : "";
+      const meta = needs.length ? `<span class="feature-meta">${count(needs.length, "plugin")}</span>` : "";
+      let plugins = "";
+      if (unfolded) {
+        const pills = needs.map((x) => `<span class="pill">${esc(x.product)} ${esc(x.name)}</span>`).join("");
+        plugins = `<div class="feature-plugins">${pills}</div>`;
+      }
       return `<li class="feature">
         <div class="feature-row" ${opens}>
           <span class="s-toggle">${opens ? icon("chevron") : ""}</span>
-          <span class="lic ${yes ? "yes" : "no"}" role="img" aria-label="${yes ? "In the license" : "Not in the license"}" data-tip="${yes ? "In the license" : "Not in the license"}">${icon(yes ? "check" : "close")}</span>
-          <span class="feature-name"><code>${esc(f)}</code>${yes && !on ? ' <span class="feature-via">' + esc(from.length ? `via ${from.join(", ")}` : "added to the license") + "</span>" : ""}</span>
-          ${needs.length ? `<span class="feature-meta">${count(needs.length, "plugin")}</span>` : ""}
+          <span class="lic ${yes ? "yes" : "no"}" role="img" aria-label="${access}" data-tip="${access}">${icon(yes ? "check" : "close")}</span>
+          <span class="feature-name"><code>${esc(f)}</code>${viaBadge}</span>
+          ${meta}
         </div>
-        ${unfolded ? `<div class="feature-plugins">${needs.map((x) => `<span class="pill">${esc(x.product)} ${esc(x.name)}</span>`).join("")}</div>` : ""}
+        ${plugins}
       </li>`;
-    }).join("")}</ul>` : "";
+    };
+    const features = isOpen ? `<ul class="features">${p.hits.map(featureRow).join("")}</ul>` : "";
     return `<li class="pack ${isOpen ? "open" : ""} ${on ? "" : "off"}">
       <div class="pack-row" ${fold}>
         <span class="s-toggle">${q ? "" : icon("chevron")}</span>
         <span class="lic ${on ? "yes" : "no"}">${icon(on ? "check" : "close")}</span>
         <span class="pack-name">${esc(p.name)}</span>
-        ${on ? `<span class="pill">${source(p)}</span>` : covered(p)
-          ? `<span class="pill" data-tip="${esc(coveredBy(p).length ? `Not in the license: its features come with ${coveredBy(p).join(", ")}`
-            : "Not in the license: the license lists its features itself")}">Covered</span>` : ""}
+        ${packBadge(p)}
         <span class="pack-meta ${complete(p) ? "full" : ""}">${p.got} of ${p.features.length} included</span>
       </div>${features}</li>`;
-  }).join("") || `<li class="empty">${emptyHtml({ filtered: true })}</li>`);
+  }).join("");
+  setHTML(list, rows || `<li class="empty">${emptyHtml({ filtered: true })}</li>`);
 }
 
 // Without a license model there are no packs to show: once that is known, the dialog holds the facts alone, at their

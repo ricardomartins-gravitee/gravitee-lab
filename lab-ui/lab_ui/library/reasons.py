@@ -63,10 +63,11 @@ def _clauses(whys):
     if images:
         single = whys[images[0]]
         one = len(images) == 1
-        clauses.append((images, "its image was built again since it started" if single["built"] and one
-                        else f"image {single['tag']} changed since it started" if one
-                        else "their images changed since they started", None,
-                        {"kind": "image", "tag": single["tag"] if one else None, "built": bool(single["built"] and one)}))
+        built = bool(single["built"] and one)
+        message = "their images changed since they started"
+        if one:
+            message = "its image was built again since it started" if built else f"image {single['tag']} changed since it started"
+        clauses.append((images, message, None, {"kind": "image", "tag": single["tag"] if one else None, "built": built}))
     configs = {}
     for name, found in whys.items():
         if found["kind"] == "config":
@@ -99,7 +100,10 @@ def line(whys, labels=None, owner="", whole=False):
             said.append(f"{subject} ({wording})" if subject else wording)
         else:
             said.append(f"{subject}: {wording}" if subject else wording[:1].upper() + wording[1:])
-    return (f"{owner}: " if owner else "") + "; ".join(said) + "." if said else ""
+    if not said:
+        return ""
+    prefix = f"{owner}: " if owner else ""
+    return prefix + "; ".join(said) + "."
 
 
 def causes(whys, labels=None, whole=False):

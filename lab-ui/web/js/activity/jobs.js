@@ -12,7 +12,7 @@ const SEEN = 600;     // a button stays on its working face at least this long: 
 // Compose progress ("Container gio-redis Started") becomes one row per image or container, at its latest state;
 // every other line stays in the output
 const JobView = (() => {
-  const LINE = /^(Image|Container|Network|Volume)\s+(\S+)\s+(.+)$/;
+  const STEP_PREFIX = /^(Image|Container|Network|Volume)\s+(\S+)\s+/;
   // BuildKit output ("#12 [bakery-agent 3/4] RUN pip install ."): one row per service built. BuildKit's own steps
   // ("#1 [internal] load local bake definitions") name no service.
   const BUILD = /^#\d+ \[([a-z0-9._-]+) [^\]]+\]/;
@@ -61,13 +61,23 @@ const JobView = (() => {
     render();
   }
 
+  function composeStep(line) {
+    const text = line.trim();
+    const prefix = text.match(STEP_PREFIX);
+    if (!prefix) return null;
+    const status = text.slice(prefix[0].length);
+    if (!status || /[\r\n\u2028\u2029]/.test(status)) return null;
+    return { kind: prefix[1], image: prefix[2], status };
+  }
+
   function add(newLines) {
     for (const line of newLines) {
-      const m = line.trim().match(LINE), b = line.match(BUILD), built = line.match(BUILT);
-      if (m) {
-        const refused = m[1] === "Image" && REFUSED.test(m[3]);
-        steps.set(`${m[1]}:${m[2]}`, { kind: m[1], name: label(m[1], m[2]), image: m[2], warn: refused,
-                                       status: refused ? `Not logged in to ${registry(m[2])}` : m[3] });
+      const progress = composeStep(line), b = line.match(BUILD), built = line.match(BUILT);
+      if (progress) {
+        const { kind, image, status } = progress;
+        const refused = kind === "Image" && REFUSED.test(status);
+        steps.set(`${kind}:${image}`, { kind, name: label(kind, image), image, warn: refused,
+                                       status: refused ? `Not logged in to ${registry(image)}` : status });
       }
       if (b && !steps.get(`Build:${b[1]}`)?.status.startsWith("Built")) steps.set(`Build:${b[1]}`, { kind: "Build", name: b[1], status: "Building" });
       if (built) {
@@ -81,7 +91,7 @@ const JobView = (() => {
         for (const key of shared.length ? shared : named ? [named] : []) steps.get(key).status = "Built";
       }
       // Build lines stay out of the output, except errors
-      lines.push({ text: line, step: !!m || (/^#\d+ /.test(line) && !/error/i.test(line)) });
+      lines.push({ text: line, step: !!progress || (/^#\d+ /.test(line) && !/error/i.test(line)) });
     }
     render();
   }

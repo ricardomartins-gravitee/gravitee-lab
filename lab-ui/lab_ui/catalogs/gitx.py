@@ -16,6 +16,7 @@ import ipaddress
 import os
 import re
 import secrets
+import select
 import selectors
 import shutil
 import signal
@@ -477,44 +478,84 @@ _ending = False
 ENDING = "git was not run: the Lab UI is ending"
 
 
+class _ProcessExit:
+    """Observe a child exiting without reaping its PID while the group can be signaled."""
+
+    def __init__(self, process):
+        self.process = process
+        self.queue = None
+        self.exited = False
+        if not hasattr(os, "waitid"):   # Python before 3.13 on macOS
+            self.queue = select.kqueue()
+            try:
+                event = select.kevent(process.pid, filter=select.KQ_FILTER_PROC,
+                                      flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
+                self.queue.control([event], 0)
+            except ProcessLookupError:
+                # An already exited child may have left the queue before registration. It is still unreaped.
+                self.exited = True
+            except BaseException:
+                self.queue.close()
+                raise
+
+    def wait(self, timeout=None):
+        if self.exited:
+            return True
+        if self.queue is not None:
+            self.exited = bool(self.queue.control(None, 1, timeout))
+        elif timeout is None:
+            self.exited = bool(os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT))
+        else:
+            deadline = time.monotonic() + timeout
+            while True:
+                if os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
+                    self.exited = True
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                time.sleep(min(POLL, left))
+        return self.exited
+
+    def close(self):
+        if self.queue is not None:
+            self.queue.close()
+
+
 def _signal_group(process, number):
-    try:
-        os.killpg(process.pid, number)
-    except (ProcessLookupError, PermissionError):
-        pass
+    # The live set pins the session leader's process ID. All group signals precede Popen.wait().
+    with _LIVE_LOCK:
+        if process in _LIVE:
+            try:
+                os.killpg(process.pid, number)
+            except (ProcessLookupError, PermissionError):
+                pass
 
 
-def _kill(process):
-    """Ends a command and everything it started: SIGTERM to its group so that git removes its lock files, SIGKILL after
-    the grace, and a last SIGKILL for what outlived it (an ssh)."""
+def _kill(process, observed):
+    """Give Git time to remove its locks, then end the group before reaping its leader."""
     _signal_group(process, signal.SIGTERM)
     try:
-        process.wait(KILL_GRACE)
-    except subprocess.TimeoutExpired:
+        if observed is not None:
+            observed.wait(KILL_GRACE)
+    finally:
         _signal_group(process, signal.SIGKILL)
-        process.wait()
-    _signal_group(process, signal.SIGKILL)
 
 
 def stop_running() -> None:
     """Ends every command that runs, with what it started, and starts none from then on: what the Lab UI does as it
     exits. A command leads a session of its own, so the Ctrl+C or the hang-up that ends the Lab UI does not reach it,
-    and a download must not outlive the page that asked for it. Registered with `atexit` and with the exit hook of the
-    threads (which runs before Python waits for the threads of a pool: those run the commands, and the wait would last
-    as long as a download). The handler of the signals that end the Lab UI (`compose.stop_on_signals`) has to call it
-    too: Python runs no exit function for a signal. Safe to call from a signal handler, twice, and from any thread."""
+    and a download must not outlive the page that asked for it. Registered with atexit and with the exit hook of the
+    threads. The handler of the signals that end the Lab UI (compose.stop_on_signals) calls it before it exits."""
     global _ending
     with _LIVE_LOCK:
         _ending = True
         running = list(_LIVE)
+        for process in running:
+            _signal_group(process, signal.SIGTERM)
+    if running:
+        time.sleep(1.0)
     for process in running:
-        _signal_group(process, signal.SIGTERM)
-    end = time.monotonic() + 1.0
-    for process in running:
-        try:
-            process.wait(max(end - time.monotonic(), 0.01))
-        except subprocess.TimeoutExpired:
-            pass
         _signal_group(process, signal.SIGKILL)
 
 
@@ -547,8 +588,9 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
     out, tail = bytearray(), bytearray()
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     selector = selectors.DefaultSelector()
-    reason, finished, stray = None, False, False
+    reason, finished, stray, observed = None, False, False, None
     try:
+        observed = _ProcessExit(process)
         pending = memoryview(data) if data else None
         if pending is not None:
             os.set_blocking(process.stdin.fileno(), False)
@@ -573,7 +615,7 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
             if wait is not None and wait <= 0:
                 reason = why
                 break
-            if ended is None and process.poll() is not None:
+            if ended is None and observed.wait(0):
                 ended = time.monotonic()
             if ended is not None:
                 left = max(ended, last) + EXIT_GRACE - time.monotonic()
@@ -616,18 +658,23 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
                     on_stderr(decoder.decode(chunk))
         if reason is None and not stray:
             wait, why = remaining()
-            try:
-                process.wait(None if wait is None else max(wait, 0.05))
-            except subprocess.TimeoutExpired:
+            if not observed.wait(None if wait is None else max(wait, 0.05)):
                 reason = why
         finished = reason is None and not stray
     finally:
         selector.close()
-        if not finished:
-            _kill(process)
-        with _LIVE_LOCK:
-            _LIVE.discard(process)
-        _close(process.stdin, process.stdout, process.stderr)
+        try:
+            if not finished:
+                _kill(process, observed)
+        finally:
+            with _LIVE_LOCK:
+                if finished and _ending:
+                    _signal_group(process, signal.SIGKILL)
+                _LIVE.discard(process)
+            process.wait()
+            if observed is not None:
+                observed.close()
+            _close(process.stdin, process.stdout, process.stderr)
     err = bytes(tail).decode("utf-8", "replace")
     if reason == ENDING:
         return Result(130, bytes(out), ENDING)
@@ -677,7 +724,7 @@ def version() -> Optional[Tuple[int, int, int]]:
         result = run(["--version"], timeout=10, limit=4096)
     except (CatalogError, OSError, OutputLimit):
         return None
-    found = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", result.out.decode("utf-8", "replace")) if result.code == 0 else None
+    found = re.search(r"(?<!\d)(\d+)\.(\d+)(?:\.(\d+))?", result.out.decode("utf-8", "replace")) if result.code == 0 else None
     return tuple(int(part or 0) for part in found.groups()) if found else None
 
 

@@ -241,8 +241,7 @@ def _scrubbed(text, root=None):
     text = str(text)
     if root:
         text = text.replace(root.rstrip("/") + "/", "")
-    text = re.sub(r"\.lab/catalogs/[a-z0-9-]+/", "", text)
-    return re.sub(r"(?<![\w.~:/-])(?:/[\w.@+~-]+)+/([\w.@+~-]+)", r"\1", text)
+    return paths.redact_compose_paths(text)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

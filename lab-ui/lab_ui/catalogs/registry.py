@@ -422,10 +422,12 @@ def _load_config():
         else:
             seen.add(entry["id"])
             config["catalogs"].append(entry)
-    problems = [(ENTRIES_PROBLEM.format(count=len(dropped), why=dropped[0], are="is" if len(dropped) == 1 else "are"),
-                 f"lists {len(dropped)} {'catalog that' if len(dropped) == 1 else 'catalogs that'} could not be read "
-                 f"({dropped[0]})")] if dropped else []
-    return config, problems
+    if not dropped:
+        return config, []
+    count, reason = len(dropped), dropped[0]
+    verb, noun = ("is", "catalog") if count == 1 else ("are", "catalogs")
+    return config, [(ENTRIES_PROBLEM.format(count=count, why=reason, are=verb),
+                     f"lists {count} {noun} that could not be read ({reason})")]
 
 
 def read_config() -> Optional[dict]:
@@ -458,10 +460,11 @@ def _load_lock():
             lock["catalogs"][ns] = _lock_entry(raw, strict=False)
         else:
             dropped.append(ns)
-    problems = [(RECORDS_PROBLEM.format(count=len(dropped), are="is" if len(dropped) == 1 else "are"),
-                 f"has {len(dropped)} {'record that' if len(dropped) == 1 else 'records that'} could not be read")] \
-        if dropped else []
-    return lock, problems
+    if not dropped:
+        return lock, []
+    count = len(dropped)
+    verb, noun = ("is", "record") if count == 1 else ("are", "records")
+    return lock, [(RECORDS_PROBLEM.format(count=count, are=verb), f"has {count} {noun} that could not be read")]
 
 
 def config_problem() -> Optional[str]:
@@ -979,7 +982,15 @@ def _flow(text, depth=0):
 # A key of the block: plain, or in quotes, of the characters a key of the Lab has
 _NAME_OF_KEY = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _KEY = re.compile(rf"(?:({_NAME_OF_KEY})|\"({_NAME_OF_KEY})\"|'({_NAME_OF_KEY})'):(?:[ \t]+(.*))?")
-_TOP = re.compile(r"(?:x-gravitee-catalog|\"x-gravitee-catalog\"|'x-gravitee-catalog'):(?:[ \t]+(.*))?")
+_TOP = frozenset(("x-gravitee-catalog", '"x-gravitee-catalog"', "'x-gravitee-catalog'"))
+
+
+def _catalog_line(text):
+    """The inline value of a top-level catalog key, or None for another line."""
+    key, colon, value = text.partition(":")
+    if key in _TOP and colon and (not value or value[0] in " \t"):
+        return value.strip()
+    return None
 
 
 def _block(lines, at, indent, depth=0):
@@ -1045,10 +1056,13 @@ def scan(data):
         if "\t" in lead:
             return {}   # a tab in an indent is not YAML
         lines.append((len(lead), content))
-    start = next((at for at, (indent, content) in enumerate(lines) if indent == 0 and _TOP.fullmatch(content)), None)
-    if start is None:
+    for start, (indent, content) in enumerate(lines):
+        if indent == 0:
+            inline = _catalog_line(content)
+            if inline is not None:
+                break
+    else:
         return {}
-    inline = (_TOP.fullmatch(lines[start][1]).group(1) or "").strip()
     if inline:   # the block on the line of its key: a flow mapping, else something this does not read
         if not (inline.startswith("{") and _closed(inline)):
             return {}

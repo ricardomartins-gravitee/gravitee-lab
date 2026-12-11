@@ -659,9 +659,7 @@ def _shared_settings(ns):
 
 def _plain(message):
     """A message of Compose for a person: the project's folder and the catalog's place in it out of any path."""
-    text = paths.unrooted(message)
-    text = re.sub(r"\.lab/catalogs/[a-z0-9-]+/", "", text)
-    return re.sub(r"(?<![\w.~:/-])(?:/[\w.@+~-]+)+/([\w.@+~-]+)", r"\1", text)
+    return paths.redact_compose_paths(paths.unrooted(message))
 
 
 def _variables(path):

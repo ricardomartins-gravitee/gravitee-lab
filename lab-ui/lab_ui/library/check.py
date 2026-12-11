@@ -612,10 +612,10 @@ def _skill(file):
         return None
     fields, key = {}, None
     for line in found.group(1).split("\n"):
-        start = re.match(r"([A-Za-z][\w-]*):\s*(.*)$", line)
-        if start:
-            key = start.group(1)
-            fields[key] = start.group(2)
+        name, colon, value = line.partition(":")
+        if colon and re.fullmatch(r"[A-Za-z][\w-]*", name):
+            key = name
+            fields[key] = value.lstrip()
         elif key and line.strip():
             fields[key] += " " + line.strip()
     fields = {key: re.sub(r"^[>|][+-]?\s*", "", value).strip().strip("\"'") for key, value in fields.items()}

@@ -246,9 +246,10 @@ def _plugins(unit, product, target: Path):
     for pid in ((unit.get("requires") or {}).get("plugins") or {}).get(product) or []:
         files = []
         for file in (paths.ROOT / "plugins" / product).glob("*.zip"):
-            found = plugins.ZIP.match(file.name)
-            if found and found.group("name") == pid:
-                files.append((tuple(int(n) for n in re.findall(r"\d+", found.group("version"))), file))
+            found = plugins.archive_parts(file.name)
+            if found and found[0] == pid:
+                version = tuple(int(n) for n in re.findall(r"\d+", found[1]))
+                files.append((version, file))
         if files:
             best = max(files)[1]
             shutil.copy2(best, target / best.name)
@@ -427,7 +428,13 @@ def _yaml(value, depth=0):
                 lines.append(f"{pad}{_scalar(key)}:")
                 lines += _yaml(item, depth + 1)
             else:
-                lines.append(f"{pad}{_scalar(key)}: {'{}' if item == {} else '[]' if item == [] else _scalar(item)}")
+                if item == {}:
+                    inline = "{}"
+                elif item == []:
+                    inline = "[]"
+                else:
+                    inline = _scalar(item)
+                lines.append(f"{pad}{_scalar(key)}: {inline}")
     else:
         for item in value:
             if isinstance(item, dict) and item:

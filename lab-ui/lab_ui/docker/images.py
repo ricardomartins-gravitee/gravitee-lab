@@ -344,7 +344,7 @@ def _hub_tags(repository):
 def _realm(said):
     """The address where anyone gets a token, from the WWW-Authenticate a registry answers a request without one with;
     None when it names none."""
-    asked = dict(re.findall(r'(\w+)="([^"]*)"', said or ""))
+    asked = dict(re.findall(r'(?<!\w)(\w+)="([^"]*)"', said or ""))
     if not asked.get("realm", "").startswith("https://"):
         return None
     query = urllib.parse.urlencode({key: asked[key] for key in ("service", "scope") if key in asked})

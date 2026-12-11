@@ -212,7 +212,8 @@ def flow_pairs(text: str) -> List[Tuple[str, str]]:
         if collection[:1] not in ("[", "{"):
             continue
         mapping = collection[0] == "{"
-        body = collection[1:-1] if collection.endswith("}" if mapping else "]") else collection[1:]
+        closing = "}" if mapping else "]"
+        body = collection[1:-1] if collection.endswith(closing) else collection[1:]
         chars -= len(body)
         for item in flow_items(body):
             budget -= 1

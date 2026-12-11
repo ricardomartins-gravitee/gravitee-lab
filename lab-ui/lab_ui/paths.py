@@ -320,6 +320,20 @@ def unrooted(text):
     return str(text).replace(os.fspath(ROOT) + "/", "")
 
 
+_ABSOLUTE_PATH = re.compile(r"(?<![\w.~:/-])(?:/[\w.@+~-]+)+")
+
+
+def redact_compose_paths(text):
+    """Remove catalog directories and reduce other absolute paths to their final name."""
+    def basename(found):
+        path = found.group()
+        parent, _, leaf = path.rpartition("/")
+        return leaf if parent else path
+
+    text = re.sub(r"\.lab/catalogs/[a-z0-9-]+/", "", text)
+    return _ABSOLUTE_PATH.sub(basename, text)
+
+
 def unit_folder(kind, uid):
     """The folder of an add-on or a playground, which holds its compose file; a setup is a single file."""
     return unit_file(kind, uid).rsplit("/", 1)[0] if kind != "setup" else None

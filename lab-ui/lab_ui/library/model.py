@@ -107,9 +107,9 @@ def uptime(status):
     "14 d", "Exited (0) About an hour ago" -> "1 h ago". Its first minute is one text, "< 1 min": Docker counts it in
     seconds, which would change the state at every poll while a job starts containers."""
     text = re.sub(r"^Up |^(Exited|Restarting) \(\d+\) | \((healthy|unhealthy|health: starting)\)$", "", status or "")
-    text = re.sub(r"Less than a second|\d+ seconds?", "< 1 min", text, flags=re.I)
+    text = re.sub(r"Less than a second|(?<!\d)\d+ seconds?", "< 1 min", text, flags=re.I)
     text = re.sub(r"About an? ", "1 ", text, flags=re.I)
-    text = re.sub(r"(\d+) weeks?", lambda weeks: f"{int(weeks.group(1)) * 7} d", text)
+    text = re.sub(r"(?<!\d)(\d+) weeks?", lambda weeks: f"{int(weeks.group(1)) * 7} d", text)
     for word, unit in DURATIONS:
         text = re.sub(rf" {word}s?", f" {unit}", text)
     return text
@@ -526,9 +526,13 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
         return _said(note["note"], title=note["note_title"])
     wanted = license_features(unit.get("requires") or {})
     twin = unit.get("twin") if unit["personal"] else None   # the catalog holds this item too
-    return (license_note(c["license"], c["features"], wanted) if wanted else None) \
-        or (_said(f"{'Copied from' if twin.get('copy') else 'Also in'} {twin['name']}", target={"kind": unit["kind"], "id": twin["id"]})
-            if twin else _said())
+    note = license_note(c["license"], c["features"], wanted) if wanted else None
+    if note:
+        return note
+    if twin:
+        relation = "Copied from" if twin.get("copy") else "Also in"
+        return _said(f"{relation} {twin['name']}", target={"kind": unit["kind"], "id": twin["id"]})
+    return _said()
 
 
 def _needs(c, unit):
@@ -685,8 +689,10 @@ def _item(c, unit, state, on, is_up, services):
     members_on = kind == "setup" and any(aid in c["state"]["effective"] for aid in unit["members"])
     offers = do == "start" and (on or is_up or members_on)
     # Why what is of this machine cannot be deleted now: its menu says it before the click
-    held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up,
-                                    deployed=c["deployed"].get(uid, []) if kind == "playground" else ())} if unit["personal"] else None
+    held = None
+    if unit["personal"]:
+        deployed = c["deployed"].get(uid, []) if kind == "playground" else ()
+        held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up, deployed=deployed)}
     return {"kind": kind, "id": uid, "name": unit["name"], "personal": unit["personal"], "held": held,
             "category": unit["category"], "description": unit["description"],
             "file": unit["file"], "env_file": unit.get("env_file"),
@@ -1009,8 +1015,10 @@ def unapplied_line(project, names, saved=True):
     labels = reasons.spelled(project["services"][name]["label"] for name in names)
     if not names:
         return ""
-    return f"The license saved differs from the one that runs in {labels}." if saved \
-        else f"No license is saved, but {labels} still {'runs' if len(names) == 1 else 'run'} one."
+    if saved:
+        return f"The license saved differs from the one that runs in {labels}."
+    verb = "runs" if len(names) == 1 else "run"
+    return f"No license is saved, but {labels} still {verb} one."
 
 
 def _license(c, containers):

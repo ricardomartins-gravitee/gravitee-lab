@@ -303,7 +303,9 @@ class Gh:
             code = int(parsed["status"])
         if "gh auth login" in err or code == 401:
             raise Unusable("Not signed in to GitHub. Run gh auth login, then run this again.")
-        return Reply(code, parsed if parsed is not None else {"message": err.splitlines()[0][:300] if err else ""})
+        if parsed is None:
+            parsed = {"message": err.splitlines()[0][:300] if err else ""}
+        return Reply(code, parsed)
 
 
 class Reads:
@@ -533,8 +535,9 @@ class _Audit:
             raise Refused(f"{self.repo} was not found, or you cannot read it ({refusal(info)}).")
         self.meta = meta = info.body
         seen = meta.get("visibility")
-        self.visibility = seen if seen in ("public", "private", "internal") else \
-            ("public" if meta.get("private") is False else "private")
+        if seen not in ("public", "private", "internal"):
+            seen = "public" if meta.get("private") is False else "private"
+        self.visibility = seen
         self.org = as_dict(meta.get("owner")).get("type") == "Organization"
         self.personal = self.visibility == "private" and not self.org
         asked = self.options.get("as")
@@ -1122,12 +1125,21 @@ class _Audit:
             active = True
             types = {r["type"] for r in map(as_dict, as_list(body.get("rules"))) if isinstance(r.get("type"), str)}
             odd = outsiders(body, TAGGERS)
-            (hidden if odd is None else loose if odd else bound).update(types)
+            if odd is None:
+                hidden.update(types)
+            elif odd:
+                loose.update(types)
+            else:
+                bound.update(types)
         if need <= bound:
             return self.add(RULES_TAGS, OK)
         if need.difference(bound, loose, hidden):
-            now = ("missing: " + ", ".join(sorted(need - bound - loose - hidden))) if active else \
-                "the tag ruleset does not reach every tag" if narrow else "no active tag ruleset"
+            if active:
+                now = "missing: " + ", ".join(sorted(need - bound - loose - hidden))
+            elif narrow:
+                now = "the tag ruleset does not reach every tag"
+            else:
+                now = "no active tag ruleset"
             return self.add(RULES_TAGS, FAIL, now=now, fix=self.ruleset_fix("tags"))
         if need <= bound | hidden:
             return self.add(RULES_TAGS, MANUAL, now=HIDDEN_BYPASS)

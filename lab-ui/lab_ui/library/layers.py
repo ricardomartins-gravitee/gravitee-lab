@@ -1122,9 +1122,11 @@ def plan(project, state, up, kind, uid, do, fresh=False, behind=frozenset(), pla
         restarts = sorted(restarts + [_service_row(project, name) for name in images.changing(project, to)
                                       if name in up["services"] and name not in named], key=lambda row: row["id"])
     fresh = fresh and (kind, do) == ("playground", "start")
-    starts, start = _starts(project, up, kind, unit, playground, effective, restarts, fresh and not remote,
-                            place["gateway"] if remote and kind != "playground" else None, behind) \
-        if do == "start" else ([], sorted(row["id"] for row in restarts))
+    if do == "start":
+        gateway = place["gateway"] if remote and kind != "playground" else None
+        starts, start = _starts(project, up, kind, unit, playground, effective, restarts, fresh and not remote, gateway, behind)
+    else:
+        starts, start = [], sorted(row["id"] for row in restarts)
     stops = (_apps_row(project, leaving) if leaves else []) + _addon_rows(project, set(going) & up["addons"])
     turns_off = (_apps_row(project, leaving) if not leaves else []) + _addon_rows(project, set(going) - up["addons"])
     itself = _itself(project, state, kind, uid, unit, do)

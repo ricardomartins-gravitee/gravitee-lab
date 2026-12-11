@@ -152,8 +152,10 @@ def _place(record, environment, found, project):
     name = label(record["name"], environment["name"])
     gateway = _gateway_of(environment["id"], found["gateways"])
     offers = platforms.capabilities(project, found, environment["id"], record["kind"])
-    missing = NO_TOKEN.get(environment["token"]["state"]) if gateway else \
-        (NO_GATEWAY[0], NO_GATEWAY[2] if offers else NO_GATEWAY[1])
+    if gateway:
+        missing = NO_TOKEN.get(environment["token"]["state"])
+    else:
+        missing = (NO_GATEWAY[0], NO_GATEWAY[2] if offers else NO_GATEWAY[1])
     return {"id": f"{record['id']}/{environment['id']}", "name": name,
             "platform": {key: record[key] for key in ("id", "name", "kind")},
             "environment": {"id": environment["id"], "name": environment["name"]},

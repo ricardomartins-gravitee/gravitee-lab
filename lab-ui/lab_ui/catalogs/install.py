@@ -944,8 +944,11 @@ def _unit_at(ns, key, commit) -> dict:
 
     def text(path):   # a file of the catalog as that version has it, any other as it is on disk
         try:
-            data = bare.read(registry.store_dir(ns), commit, path[len(inside):]) if path.startswith(inside) \
-                else (paths.ROOT / path).read_bytes() if (paths.ROOT / path).is_file() else None
+            if path.startswith(inside):
+                data = bare.read(registry.store_dir(ns), commit, path[len(inside):])
+            else:
+                local = paths.ROOT / path
+                data = local.read_bytes() if local.is_file() else None
             return data.decode("utf-8") if data else ""
         except (CatalogError, OSError, ValueError):
             return ""

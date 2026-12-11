@@ -109,9 +109,12 @@ def relay(handler, method, api_for=None):
         if key.lower() in HOP or key.lower() in {name.lower() for name in GUARDED}:
             continue
         name = key.lower()
-        handler.send_header(key, response_cookie(persona, value) if name == "set-cookie" else location(
-                            persona, value, (*ORIGINS, *(f"http://{host}:{api[1]}" for host in LOCAL)))
-                            if name == "location" else value)
+        if name == "set-cookie":
+            value = response_cookie(persona, value)
+        elif name == "location":
+            origins = (*ORIGINS, *(f"http://{host}:{api[1]}" for host in LOCAL))
+            value = location(persona, value, origins)
+        handler.send_header(key, value)
     for key, value in GUARDED.items():
         handler.send_header(key, value)
     handler.send_header("Content-Length", str(len(data)))

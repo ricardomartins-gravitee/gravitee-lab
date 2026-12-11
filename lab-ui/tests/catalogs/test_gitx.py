@@ -444,10 +444,18 @@ class Running(Case):
             started.append(process)
             return process
 
+        actual_signal, signaled = os.killpg, []
+
+        def signal_child(pid, number):
+            child = next(process for process in started if process.pid == pid)
+            signaled.append(number)
+            self.assertIsNone(child.returncode, "the process group is signaled before its leader is reaped")
+            actual_signal(pid, number)
+
         def refuse(text):
             raise KeyboardInterrupt()
         before = set(os.listdir("/dev/fd"))
-        with mock.patch.object(gitx.subprocess, "Popen", watch):
+        with mock.patch.object(gitx.subprocess, "Popen", watch), mock.patch.object(gitx.os, "killpg", signal_child):
             gitfixture.fake_git(self, "echo out; echo err >&2")
             gitx.run(["x"])
             gitx.run(["x"], input=b"in")
@@ -462,6 +470,7 @@ class Running(Case):
             gitfixture.fake_git(self, "echo go >&2; sleep 60")
             with self.assertRaises(KeyboardInterrupt):
                 gitx.stream(["x"], stall=30, cap=60, on_stderr=refuse)
+        self.assertIn(signal.SIGKILL, signaled)
         self.assertEqual(len(started), 7)
         self.assertTrue(all(process.returncode is not None for process in started), "every process was waited for")
         self.assertEqual(set(os.listdir("/dev/fd")) - before, set())

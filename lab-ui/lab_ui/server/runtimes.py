@@ -157,8 +157,19 @@ def _overlay(body, project):
                   and key in value["oneshots"] and state["key"] == "absent")]
         state = model.fold(folded, active, verb)
         blocked = project["playgrounds"][pid].get("blocked")
-        reason = body.get("wait") or (independent.INCOMPLETE_SANDBOX if value and value.get("clone_pending")
-                                     else "The playground is blocked" if blocked else None)
+        reason = body.get("wait")
+        if not reason:
+            if value and value.get("clone_pending"):
+                reason = independent.INCOMPLETE_SANDBOX
+            elif blocked:
+                reason = "The playground is blocked"
+            else:
+                reason = None
+        has_seed = project["playgrounds"][pid].get("seed")
+        reseed = None
+        if has_seed:
+            seed_reason = reason or (None if running else "Start it first")
+            reseed = {"enabled": running and not reason, "reason": seed_reason}
         item.update(on=active, up=state["key"] == "running", state=state,
                     note="Sandbox", note_title="Its own platform, storage and ports", note_tone="",
                     note_target=None, note_file=None, note_causes=[],
@@ -168,9 +179,8 @@ def _overlay(body, project):
                     action={"do": "stop" if running else "start", "label": "Stop" if running else "Start",
                             "enabled": not reason, "reason": reason, "dialog": None},
                     stop={"stops": [], "turns_off": [], "keeps": [], "delete": {"enabled": running, "reason": None}
-                          if project["playgrounds"][pid].get("seed") else None},
-                    reseed={"enabled": running and not reason, "reason": reason or (None if running else "Start it first")}
-                           if project["playgrounds"][pid].get("seed") else None)
+                          if has_seed else None},
+                    reseed=reseed)
         if body.get("docker", {}).get("error"):
             item["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
         if active:
@@ -412,7 +422,14 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
                "ports": sorted({str(port) for spec in (record or {}).get("services", {}).values() for port in spec.get("ports", [])}),
                "prepared_at": (record or {}).get("prepared_at"),
                "active": bool((record or {}).get("active"))}
-        reason = value["error"] or ("Docker is not reachable" if not available else "Stop this sandbox before cleanup" if value["running"] else None)
+        reason = value["error"]
+        if not reason:
+            if not available:
+                reason = "Docker is not reachable"
+            elif value["running"]:
+                reason = "Stop this sandbox before cleanup"
+            else:
+                reason = None
         row["cleanup"] = {"containers": {"enabled": bool(record and not reason and (resources["containers"] or resources["networks"])),
                                         "reason": reason or (None if resources["containers"] or resources["networks"] else "Containers already removed")},
                           "data": {"enabled": bool(record and not reason), "reason": reason or (None if record else "Not started yet")},
@@ -436,19 +453,29 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
             actual = [{name: c[name] for name in ("name", "state")} for c in row["containers"] if c["service"] == key]
             status = containers.get(key, {}).get("state")
             display = spec.get("display") or spec
+            if not status:
+                state_key = "absent"
+            elif status in ("exited", "created"):
+                state_key = "stopped"
+            else:
+                state_key = "running" if status == "running" else "issue"
             row["services"].append({"id": key, "label": spec.get("label") or key,
                                     "key": independent.service_key(row["id"], key) if row["id"] else key,
                                     "role": "seed" if key in (prepared.get(row["id"]) or {}).get("oneshots", []) else display.get("role"),
                                     "on": True,
                                     "ports": sorted({str(port) for port in ports}), "containers": actual,
                                     "image": spec.get("image", ""), "tag": display.get("tag", ""), "built": bool(display.get("built")),
-                                    "state": {"key": "absent" if not status else "running" if status == "running" else
-                                              "stopped" if status in ("exited", "created") else "issue",
+                                    "state": {"key": state_key,
                                               "label": status.capitalize() if status else "Not created",
                                               "running": status in runtime_storage.RUNNING}})
         row["ports"] = sorted({port for service in row["services"] for port in service["ports"]})
         row["running"] = sum(c["state"] in runtime_storage.RUNNING for c in row["containers"])
-        row["state"] = "Unavailable" if not available else "Running" if row["running"] else "Stopped" if row["prepared"] else "Not started"
+        if not available:
+            row["state"] = "Unavailable"
+        elif row["running"]:
+            row["state"] = "Running"
+        else:
+            row["state"] = "Stopped" if row["prepared"] else "Not started"
         row["volume_bytes"] = sum(usage["volumes"][v["name"]] for v in row["volumes"]) if measure and not row["problem"] and all(
             usage["volumes"].get(v["name"]) is not None for v in row["volumes"]) else None
         each = [samples.get(c["name"]) for c in row["containers"] if c["state"] == "running"]

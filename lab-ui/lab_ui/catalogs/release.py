@@ -85,6 +85,15 @@ def _fail(result, what: str) -> ReleaseError:
     return ReleaseError(f"{what}" + (f": {text}" if text else "."))
 
 
+def _rejected_tags(message):
+    for line in message.split("\n"):
+        _, rejected, rest = line.partition("[rejected]")
+        if rejected and rest.startswith((" ", "\t")) and "would clobber existing tag" in rest:
+            words = rest.split(maxsplit=1)
+            if len(words) == 2:
+                yield words[0]
+
+
 def _fetch(root) -> None:
     """The state of `origin`: its main and its tags, read now. A local tag that differs from origin's is not overwritten: the
     release stops and names it."""
@@ -93,8 +102,7 @@ def _fetch(root) -> None:
     # Not --quiet: git says why it refused only without it
     result = _run(root, "fetch", "--tags", "origin", "+refs/heads/main:refs/remotes/origin/main", timeout=300)
     if result.code != 0:
-        tags = " ".join(re.findall(r"\[rejected\][ \t]+(\S+).*would clobber existing tag",
-                                     printable(result.err, keep=("\n",))))[:SHOWN]
+        tags = " ".join(_rejected_tags(printable(result.err, keep=("\n",))))[:SHOWN]
         if tags:
             raise ReleaseError(f"The tag {tags} here differs from origin's. Fix: git tag -d {tags}, then run again.")
         raise _fail(result, "origin could not be read")

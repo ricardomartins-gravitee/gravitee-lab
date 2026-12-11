@@ -208,9 +208,13 @@ def wait_for_check(repository: str, sha: str, call: Callable, sleep: Callable, c
             if reply.code != 200:
                 raise Unavailable("GitHub did not answer when it was asked for the checks of " + sha[:7])
             return False   # still not done, or never started, after the whole time: not passed
-        print(f"Waiting for {CHECK} on {sha[:7]}: "
-              + ("it has not started" if found is None and reply.code == 200 else
-                 "GitHub did not answer" if reply.code != 200 else str(found.get("status") or "queued")), file=out, flush=True)
+        if reply.code != 200:
+            status = "GitHub did not answer"
+        elif found is None:
+            status = "it has not started"
+        else:
+            status = str(found.get("status") or "queued")
+        print(f"Waiting for {CHECK} on {sha[:7]}: {status}", file=out, flush=True)
         sleep(interval)
 
 

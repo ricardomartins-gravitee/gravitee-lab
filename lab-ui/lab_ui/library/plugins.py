@@ -25,7 +25,7 @@ PLUGIN_ARCHIVE_PATTERN = "*.zip"
 
 DOWNLOADS = "https://download.gravitee.io"
 SITE = "download.gravitee.io"   # the download site, as its errors name it
-ZIP = re.compile(r"^(?P<name>.+?)-(?P<version>\d+\.\d+[^/]*)\.zip$")
+ZIP_VERSION = re.compile(r"-(?=\d+\.\d)")
 PLUGIN_PATH = re.compile(r"(graviteeio-[a-z]+/|graviteeio-ee/[a-z]+/|)plugins/[a-z-]+/[A-Za-z0-9._-]+/")
 CHUNK = 64 * 1024   # a download is read by pieces, so that the job says how far it is, and a cancel ends it
 DOWNLOAD_TRIES = 3   # a plugin download cut short or refused by a server error is tried again, then fails
@@ -127,7 +127,7 @@ def _catalog(product):
     for category, folders in zip(categories, listings):
         for folder in folders:
             name = folder.rstrip("/").split("/")[-1]
-            if ZIP.match(name + ".zip") or "citest" in name:
+            if archive_parts(name + ".zip") or "citest" in name:
                 continue
             # Published twice: the first source, the most specific, wins
             plugins.setdefault(name, {"name": name, "category": category.rstrip("/").split("/")[-1], "path": folder,
@@ -150,9 +150,10 @@ def _versions(path):
     found = []
     for key, modified, size in _bucket_list(path)[1]:
         file = key.split("/")[-1]
-        m = ZIP.match(file)
-        if m:
-            found.append({"version": m.group("version"), "file": file, "updated": modified, "size": size})
+        parts = archive_parts(file)
+        if parts:
+            _, version = parts
+            found.append({"version": version, "file": file, "updated": modified, "size": size})
     return found
 
 
@@ -167,13 +168,27 @@ def versions(path):
 # Installed: bundled in each service's image, or added in the folder shared with the host
 # ---------------------------------------------------------------------------------------------------------------------
 
+def archive_parts(filename):
+    """The plugin name and version, starting at the first eligible numeric suffix."""
+    name = filename.removesuffix("\n")
+    if not name.endswith(".zip"):
+        return None
+    stem = name.removesuffix(".zip")
+    start = max(1, stem.rfind("/") + 1)
+    version = ZIP_VERSION.search(stem, start)
+    if version is None or "\n" in stem[:version.start()]:
+        return None
+    return stem[:version.start()], stem[version.end():]
+
+
 def _zips(files):
     """{plugin name: {version, file, mtime}} from (file name, modification time) pairs."""
     found = {}
     for name, mtime in files:
-        m = ZIP.match(name)
-        if m:
-            found[m.group("name")] = {"version": m.group("version"), "file": name, "mtime": mtime}
+        parts = archive_parts(name)
+        if parts:
+            plugin, version = parts
+            found[plugin] = {"version": version, "file": name, "mtime": mtime}
     return found
 
 
@@ -201,9 +216,10 @@ def _image_plugins(service, folder):
         found = {}
         for line in out.splitlines():
             mtime, file, plugin_id, feature = (line.split(" ") + ["", "", ""])[:4]
-            m = ZIP.match(file)
-            if m and mtime.isdigit():
-                found[m.group("name")] = {"version": m.group("version"), "file": file, "mtime": int(mtime),
+            parts = archive_parts(file)
+            if parts and mtime.isdigit():
+                plugin, version = parts
+                found[plugin] = {"version": version, "file": file, "mtime": int(mtime),
                                           "id": plugin_id or None, "feature": feature.strip() or None}
         return found
     try:

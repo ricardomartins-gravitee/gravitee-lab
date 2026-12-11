@@ -24,7 +24,8 @@ const openCreate = formDialog("runtime-create", field("runtime-create-name", "Na
 function showCopyNote() {
   const source = choices.find((row) => row.id === $("#runtime-create-source").value), note = $("#runtime-create-note");
   note.hidden = !source;
-  note.textContent = !source ? "" : source.private ? "Briefly pauses the source containers to copy their data. The copy stays stopped."
+  if (!source) note.textContent = "";
+  else note.textContent = source.private ? "Briefly pauses the source containers to copy their data. The copy stays stopped."
     : "Copies all Shared data, including other playgrounds. Briefly pauses Shared containers. The copy stays stopped.";
 }
 $("#runtime-create-source").addEventListener("input", showCopyNote);
@@ -79,11 +80,17 @@ export async function independentAction(item, verb) {
   } catch (error) { toast(error.message, true); }
 }
 
+function runtimeActionReason(runtime, verb) {
+  const busy = store.wait(true);
+  if (busy) return busy;
+  if (!runtime?.prepared) return "Start this sandbox first";
+  if (runtime.initialized === false) return "Start this sandbox successfully first";
+  return verb === "update" && !runtime.running ? "Start this sandbox first" : "";
+}
+
 export const runtimeActionEntries = (item) => ["apply", "update"].map((verb) => {
   const { runtime } = item;
-  const reason = store.wait(true) || (!runtime?.prepared ? "Start this sandbox first"
-    : runtime.initialized === false ? "Start this sandbox successfully first"
-      : verb === "update" && !runtime.running ? "Start this sandbox first" : "");
+  const reason = runtimeActionReason(runtime, verb);
   let hint = "Takes effect on next Start";
   if (verb === "update") {
     hint = "Refresh images at saved versions";
