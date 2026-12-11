@@ -2213,7 +2213,7 @@ class Twins(Case):
         self.assertEqual(shared["twin"], {"id": "local/echo", "name": "Personal"})
         self.assertIsNone(personal["blocked"])
         self.assertIsNone(shared["blocked"])
-        self.assertEqual(built["addons"]["echo-twin"]["twin"], None)
+        self.assertIsNone(built["addons"]["echo-twin"]["twin"])
 
     def test_the_services_of_a_twin_are_owned_by_both_so_that_either_one_starts_them(self):
         _, built = read(self, more=self.twin)
@@ -2458,7 +2458,7 @@ class Own(Case):
                 inputs, built = read(self, local=("scratch",), more=more)
                 found = built["playgrounds"]["local/sandbox"]
                 if name == "a link":
-                    self.assertEqual(places.seed_refused(found), None, "a link in it is skipped, as for a catalog: what it leads to is not read")
+                    self.assertIsNone(places.seed_refused(found), "a link in it is skipped, as for a catalog: what it leads to is not read")
                 else:
                     self.assertEqual((places.seed_refused(found), found["blocked"]), (trust.line("N02"), None))
 

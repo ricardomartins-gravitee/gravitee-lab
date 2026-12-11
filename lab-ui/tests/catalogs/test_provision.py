@@ -319,7 +319,7 @@ class Provision(Served, Case):
         self.assertEqual((error.code, error.status), ("wrong_catalog", 409))
         self.assertEqual(error.message,
                          "other is not the catalog this Lab expects. Run make update, then try again.")
-        self.assertEqual(self.lock()["pin"], None)
+        self.assertIsNone(self.lock()["pin"])
         self.assertEqual(self.lock()["error"], "wrong_catalog")
         self.assertFalse((self.root / ".lab/catalogs" / self.ns).exists(), "nothing of it is put in place")
         self.assertFalse((self.root / ".lab/catalogs" / f".stage-{self.ns}").exists(), "the stage goes")
@@ -612,7 +612,7 @@ class Provision(Served, Case):
         self.patch(install, "commit_add", commit_add)
         row = firstrun.provision(self.ns)
         self.assertEqual(row["id"], self.ns)
-        self.assertEqual(self.lock()["error"], None)
+        self.assertIsNone(self.lock()["error"])
 
     def test_a_failure_does_not_mark_a_catalog_another_process_finished(self):
         self.started()
@@ -1036,7 +1036,7 @@ class Beat(Served, Case):
         _, worker = self.worker()
         worker.tick()
         self.assertTrue(worker.stop.is_set())
-        self.assertEqual(self.lock()["error"], None, "git did not run, so nothing failed")
+        self.assertIsNone(self.lock()["error"], "git did not run, so nothing failed")
 
     # -- the real thread -------------------------------------------------------------------------------------------
 

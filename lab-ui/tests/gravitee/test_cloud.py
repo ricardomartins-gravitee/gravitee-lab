@@ -137,11 +137,11 @@ class Token(Case):
         for token in ("", "   ", None, 7, f"two words {SECRET}", f"line\n{SECRET}", f"café{SECRET}"):
             with self.subTest(token=bool(token)), self.assertRaises(ValueError) as caught:
                 cloud.Cloud("https://eu.cloud.gravitee.io", token)
-            self.assertFalse(SECRET in str(caught.exception), "the token is in the message")
+            self.assertNotIn(SECRET, str(caught.exception), "the token is in the message")
 
     def test_it_is_not_in_the_representation(self):
         client = cloud.Cloud("https://eu.cloud.gravitee.io/management/", f"  {SECRET}\n")
-        self.assertFalse(SECRET in repr(client), "the token is in it")
+        self.assertNotIn(SECRET, repr(client), "the token is in it")
 
 
 class Claims(Case):
@@ -201,7 +201,7 @@ class Claims(Case):
     def test_a_claim_of_the_wrong_type_is_not_one(self):
         def of(**claims):
             return cloud.claims(fake_cloud.jwt({"scopes": ["automation"], **claims}))
-        self.assertEqual(of(org=5, envs="dev", exp="soon")["organization"], None)
+        self.assertIsNone(of(org=5, envs="dev", exp="soon")["organization"])
         for envs in ("dev", [], [5], ["a", "b"], [""], [["a"]], {"a": 1}):
             with self.subTest(envs=envs):
                 self.assertIsNone(of(envs=envs)["environment"])
@@ -226,8 +226,8 @@ class Claims(Case):
     def test_nothing_else_of_the_token_is_answered(self):
         token = fake_cloud.jwt({"org": "o", "envs": ["e"], "scopes": ["automation"], "secret": SECRET,
                                 "meta": {"GATEWAYID": "g", "other": SECRET}, "sub": SECRET})
-        self.assertFalse(SECRET in json.dumps(cloud.claims(token)), "a claim that was not asked is in it")
-        self.assertFalse(token in json.dumps(cloud.claims(token)), "the token is in it")
+        self.assertNotIn(SECRET, json.dumps(cloud.claims(token)), "a claim that was not asked is in it")
+        self.assertNotIn(token, json.dumps(cloud.claims(token)), "the token is in it")
 
 
 class Fake(Client):

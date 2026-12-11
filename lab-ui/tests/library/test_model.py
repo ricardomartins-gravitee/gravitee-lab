@@ -1884,7 +1884,7 @@ class Platforms(Built):
         welcome = next(item for item in body["playgrounds"] if item["id"] == "welcome")
         self.assertEqual((welcome["deploys_to"], welcome["deployed"]), ([], []))
         self.assertNotIn("cannot", welcome, "each place says why a playground cannot go there")
-        self.assertEqual(next(item for item in body["addons"] if item["id"] == "kazoo")["gateway"], None)
+        self.assertIsNone(next(item for item in body["addons"] if item["id"] == "kazoo")["gateway"])
         self.assertEqual(next(item for item in body["addons"] if item["id"] == "hyssop")["gateway"]["service"], "apim-hyssop-gateway")
         self.assertEqual(body["services"]["kazoo"]["targets"], {})
         # A state asked with the new keys left out is the state as it always was

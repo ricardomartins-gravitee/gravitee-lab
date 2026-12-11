@@ -727,7 +727,7 @@ class Failures(Case):
         # Docker Hub's refusal, or another reason, is said as it is
         hub = Job("Start Kazoo", [], key=KAZOO, verb="start")
         hub.done, hub.ok, hub.lines = True, False, ["pull access denied for nope/kazoo, repository does not exist"]
-        self.assertEqual(self.failure(hub)["login"], None)
+        self.assertIsNone(self.failure(hub)["login"])
 
     def test_a_failed_stop_of_what_stopped_it_too(self):
         # The playground's stop failed once the on file was written: Kazoo, which it brought and was stopping, still

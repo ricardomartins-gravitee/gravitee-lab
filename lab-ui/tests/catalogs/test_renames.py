@@ -449,7 +449,7 @@ class EndToEnd(Case):
         self.assertIn(f"@acme/{name}", state["explicit"], "the item is still on, under its new id")
         self.assertEqual(state["problems"], [], "the on file names no file that is gone")
         self.assertIn(f"@acme/{name}", starred.read()["addon"])
-        self.assertEqual(found["addons"][f"@acme/{name}"]["blocked"], None)
+        self.assertIsNone(found["addons"][f"@acme/{name}"]["blocked"])
 
     def test_an_update_that_renames_an_item_waits_while_it_has_a_container_then_keeps_everything_under_the_new_id(self):
         self.add()
@@ -465,7 +465,7 @@ class EndToEnd(Case):
         self.assertTrue((self.addon_dir("viewer") / ".env").is_file())
         self.containers = {}   # turned off: its containers are gone
         plan = service.update("acme", check=True)
-        self.assertEqual(plan["held"], None, "an item that is on and has no container does not hold back the update")
+        self.assertIsNone(plan["held"], "an item that is on and has no container does not hold back the update")
         self.assertEqual((plan["adds"], plan["removes"], plan["breaks"]), ([], [], []))
         self.assertEqual([{key: one[key] for key in ("kind", "id", "name", "was", "on", "notes")} for one in plan["renames"]], [
             {"kind": "addon", "id": "@acme/cluster-board", "name": "Cluster board", "was": "Board", "on": True, "notes": ["Release 1.1.0"]},
@@ -552,7 +552,7 @@ class EndToEnd(Case):
         project.forget()
         self.release("1.1.0", V2)
         plan = self.update()
-        self.assertEqual(plan["held"], None, "the container is the copy's, which is on")
+        self.assertIsNone(plan["held"], "the container is the copy's, which is on")
         self.assertEqual([(row["id"], row["on"]) for row in plan["renames"]],
                          [("@acme/cluster-board", False), ("@acme/trace-viewer", False)], "the catalog's own board is off")
         found = project.load()
@@ -790,7 +790,7 @@ class EndToEnd(Case):
         self.write(paths.ON_FILE, "")
         project.forget()
         plan = service.update("acme", check=True)
-        self.assertEqual(plan["held"], None)
+        self.assertIsNone(plan["held"])
         self.write(paths.ON_FILE, "include: [.lab/catalogs/hub/playgrounds/inspect/compose.yml]\n")
         project.forget()
         with self.assertRaises(registry.CatalogError) as raised:

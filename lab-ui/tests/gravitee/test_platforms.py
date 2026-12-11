@@ -131,7 +131,7 @@ class Register(Platforms):
         self.assertEqual(envfiles.read(".env"), {"GRAVITEE_LICENSE": "keep-me",
                                                  "PLATFORM_GRAVITEE_CLOUD_TOKEN": fake_cloud.TOKEN})
         self.assertEqual(stat.S_IMODE((self.root / ".env").stat().st_mode), 0o600)
-        self.assertFalse(fake_cloud.TOKEN in self.text(platforms.FILE), "the token is in the record")
+        self.assertNotIn(fake_cloud.TOKEN, self.text(platforms.FILE), "the token is in the record")
 
     def test_the_address_is_kept_normalised(self):
         self.assertEqual(self.add(url=self.url + "/management/")["url"], self.url)
@@ -204,7 +204,7 @@ class Register(Platforms):
             seen.append(str(caught.exception))
         seen += [platforms.read(), platforms.listing(), self.text(platforms.FILE)]
         self.assertHidden(seen)
-        self.assertFalse("wrong-token-for-the-fake" in json.dumps(seen), "the token that was refused is in it")
+        self.assertNotIn("wrong-token-for-the-fake", json.dumps(seen), "the token that was refused is in it")
 
     def test_a_refusal_says_the_same_whichever_it_is(self):
         """401, 403 and 404 are the same words: the Cloud does not say which of the token and the id is wrong."""
@@ -661,7 +661,7 @@ class CloudTokens(Platforms):
         self.assertEqual(envfiles.read(".env")[DEV_KEY], fake_cloud.CLOUD_TOKEN, "without the spaces around it")
         self.assertEqual(self.gate_asked(), [("GET", f"{cloud.GATE}/v2/organizations/fake-organization/environments/"
                                                      f"{DEV}/apis")])
-        self.assertFalse(fake_cloud.CLOUD_TOKEN in self.text(platforms.FILE), "the token is in the record")
+        self.assertNotIn(fake_cloud.CLOUD_TOKEN, self.text(platforms.FILE), "the token is in the record")
         self.assertEqual(envfiles.read(".env")[KEY], fake_cloud.TOKEN, "the Account Token stays")
 
     def test_the_environment_says_it_is_valid_until_the_day_the_token_says(self):
@@ -1130,7 +1130,7 @@ class CatalogRecords(Platforms):
         self.assertRegex(str(caught.exception), r"^The platform was forgotten, but what the playgrounds recorded of it "
                                                 r"could not be deleted, delete these yourself: .lab/catalogs/.*Permission denied")
         self.assertEqual([record["id"] for record in platforms.read()], ["gravitee-cloud-2"])
-        self.assertEqual(envfiles.read(".env").get(KEY), None)
+        self.assertIsNone(envfiles.read(".env").get(KEY))
 
     def test_a_playground_that_never_deployed_there_has_nothing_to_delete(self):
         other = paths.unit_folder("playground", "other")

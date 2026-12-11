@@ -332,7 +332,7 @@ class Fields(Case):
         self.assertEqual(problems(renamed={"items": {"addon:a": "addon:b", "addon:b": "addon:c"}}), [], "a chain is a history")
         self.assertEqual(manifest.normalize({**GOOD, "renamed": {"items": good["items"]}})["renamed"],
                          {"items": good["items"], "settings": {}})
-        self.assertEqual(manifest.normalize(GOOD)["renamed"], None, "a file without the key says none")
+        self.assertIsNone(manifest.normalize(GOOD)["renamed"], "a file without the key says none")
         self.assertEqual(manifest.normalize({**GOOD, "renamed": None})["renamed"], {"items": {}, "settings": {}},
                          "an empty key is there: an older Lab refuses it")
 
@@ -908,7 +908,7 @@ class History(Case):
         self.assertEqual(manifest._lab_of(b""), 0)
         self.assertEqual(manifest._lab_of(None), 0)
         self.assertEqual(manifest._lab_of(catalog_yml(3).encode()), 3)
-        self.assertEqual(manifest._lab_of(b"x-gravitee-catalog:\n  lab: &l 3\n"), None)
+        self.assertIsNone(manifest._lab_of(b"x-gravitee-catalog:\n  lab: &l 3\n"))
 
     def test_a_form_of_the_file_that_was_deleted_is_left_out(self):
         self.push({"catalog.yml": None})
@@ -966,7 +966,7 @@ class History(Case):
     def test_a_tag_its_catalog_file_does_not_agree_with_is_no_release(self):
         self.push({"addons/a/README.md": "x\n"})
         self.tag("v2.0.0", self.commits[-1])   # the file still says 1.0.0
-        self.assertEqual(self.offer().release, None, "a catalog with no release: its newest commit")
+        self.assertIsNone(self.offer().release, "a catalog with no release: its newest commit")
         self.tag("v1.0.0", self.commits[0])
         self.assertEqual(self.offer()[:3], (self.commits[0], "ok", "1.0.0"))
 

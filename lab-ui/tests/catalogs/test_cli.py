@@ -447,7 +447,7 @@ class Writing(Tool):
         self.assertEqual(sorted(p.name for p in self.suggestions.parent.iterdir()), ["catalogs.json"])
         [row] = [row for row in registry.suggestions() if row["name"] == "Example internal"]
         self.assertTrue(row["host_access"])
-        self.assertEqual(registry.read_config(), None, "a suggestion is no consent and no catalog")
+        self.assertIsNone(registry.read_config(), "a suggestion is no consent and no catalog")
 
     def test_a_suggestion_is_added_to_the_others_and_the_same_repository_again_replaces_its_entry(self):
         self.run_tool("suggest", "git@git.example.invalid:team/one.git", "--name", "One")

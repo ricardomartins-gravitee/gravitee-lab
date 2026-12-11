@@ -1622,7 +1622,7 @@ class Hostile(unittest.TestCase):
         found = standard.drift(ListTree(entries, read))
         self.assertLess(time.process_time() - start, 2.0)
         self.assertEqual(found, [])
-        self.assertTrue(set(reads) <= set(standard.managed_paths()) | {"catalog.yml", "Makefile"}, set(reads) - set(standard.managed_paths()))
+        self.assertLessEqual(set(reads), set(standard.managed_paths()) | {"catalog.yml", "Makefile"}, set(reads) - set(standard.managed_paths()))
 
     def test_a_standard_json_nested_a_hundred_thousand_deep_is_one_finding(self):
         files = {**render(), ".github/standard.json": b"[" * 100000}

@@ -1637,7 +1637,7 @@ class States(Disk):
         self.assertEqual((self.state(), registry.inputs()["acme-hub"]["version"]), ("unreachable", "1.0.0"))
 
     def test_the_failures_are_the_states_the_resolver_calls_failed(self):
-        self.assertTrue(set(registry.FAILURES.values()) - {"damaged"} <= set(resolve.FAILED))
+        self.assertLessEqual(set(registry.FAILURES.values()) - {"damaged"}, set(resolve.FAILED))
 
     def test_a_folder_is_linked_or_its_folder_is_not_found(self):
         author = self.root / "author"
@@ -1838,12 +1838,12 @@ class Hostile(Disk):
         limit = registry.DEPTH_LIMIT
         self.assertEqual(registry._json(b"[" * limit + b"]" * limit), (self.nest(limit), None))
         self.assertEqual(registry._json(b"[" * (limit + 1) + b"]" * (limit + 1)), (None, "it is nested too deeply"))
-        self.assertEqual(registry._json(b'{"a": ' * limit + b"1" + b"}" * limit)[1], None)
+        self.assertIsNone(registry._json(b'{"a": ' * limit + b"1" + b"}" * limit)[1])
         self.assertEqual(registry._json(b'{"a": ' * (limit + 1) + b"1" + b"}" * (limit + 1)), (None, "it is nested too deeply"))
         self.assertEqual(registry._json(b'{"a": [' * 40 + b"1" + b"]}" * 40)[1], "it is nested too deeply")
         for text in (b"[" * 1_000_000, b'{"a":' * 200_000, b"[[" * 500_000 + b"]" * 5):
             self.assertIn(registry._json(text)[1], ("it is nested too deeply", "it is not valid JSON"))
-        self.assertEqual(registry._json(b'{"a": [1, {"b": [2, 3]}], "c": {"d": {}}, "e": []}')[1], None)
+        self.assertIsNone(registry._json(b'{"a": [1, {"b": [2, 3]}], "c": {"d": {}}, "e": []}')[1])
 
     @staticmethod
     def nest(depth):
