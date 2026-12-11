@@ -48,7 +48,7 @@ class Files(Seed):
         self.assertIn(("AgentIdentity", authz.agent_id("ace-agent")), ids)
         seen = set()
         for x in made:
-            self.assertTrue({(p["entityType"], p["entityId"]) for p in x["parents"]} <= seen, x["entityId"])
+            self.assertLessEqual({(p["entityType"], p["entityId"]) for p in x["parents"]}, seen, x["entityId"])
             seen.add((x["entityType"], x["entityId"]))
         alice = next(x for x in made if x["entityId"] == "alice")
         self.assertEqual(alice["attributes"]["accounts"], ["ACC-1001", "ACC-1002"])
@@ -280,7 +280,7 @@ class Case(Seed):
         self.world = World()
         self.platform.add(self.world.routes())
 
-    def seeded(self):
+    def _seeded(self):
         authz.seed()
         self.platform.calls.clear()
 
@@ -331,13 +331,13 @@ class Authorization(Case):
         self.assertEqual((sent["kind"], sent["policyType"], sent["targets"]), ("RESOURCE", "MCP", []))
 
     def test_a_second_seed_saves_nothing(self):
-        self.seeded()
+        self._seeded()
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(len(common.created()), 26)
 
     def test_a_policy_someone_edited_is_put_back_and_stays_deployed(self):
-        self.seeded()
+        self._seeded()
         policy = self.by_name("No transfer above 10,000")
         policy["policyText"] = policy["policyText"].replace("10000", "1000000")
         authz.seed()
@@ -346,7 +346,7 @@ class Authorization(Case):
         self.assertEqual(policy["status"], "DEPLOYED")
 
     def test_a_policy_whose_kind_changed_is_made_again_since_an_update_keeps_the_old_one(self):
-        self.seeded()
+        self._seeded()
         old = self.by_name("No transfer above 10,000")
         old["kind"] = "GLOBAL"
         authz.seed()
@@ -364,7 +364,7 @@ class Authorization(Case):
         self.assertEqual(len(self.world.policies), 1, "the same type: kept")
 
     def test_a_policy_whose_type_changed_is_made_again_since_an_update_keeps_the_old_one(self):
-        self.seeded()
+        self._seeded()
         old = self.by_name("No transfer above 10,000")
         old["policyType"] = "MODEL"
         authz.seed()
@@ -374,7 +374,7 @@ class Authorization(Case):
         self.assertIn("is RESOURCE MODEL, its file says RESOURCE MCP: made again", self.output())
 
     def test_a_policy_the_platform_gives_no_type_is_taken_as_the_one_of_its_file(self):
-        self.seeded()
+        self._seeded()
         for policy in self.world.policies.values():
             del policy["policyType"]
         authz.seed()
@@ -396,7 +396,7 @@ class Authorization(Case):
                 self.assertEqual(api.mock_calls, [])
 
     def test_policies_with_slug_ids_get_the_readable_ids_back_and_keep_their_status(self):
-        self.seeded()
+        self._seeded()
         for policy in self.world.policies.values():
             policy["policyText"] = re.sub(r'@id\("([^"]+)"\)', lambda m: f'@id("{authz.slugify(m.group(1))}")', policy["policyText"])
         authz.seed()
@@ -407,14 +407,14 @@ class Authorization(Case):
         self.assertEqual(sorted(p["status"] for p in self.world.policies.values()), ["DEPLOYED"] * 9 + ["DRAFT"])
 
     def test_a_policy_someone_undeployed_is_deployed_again(self):
-        self.seeded()
+        self._seeded()
         policy = self.by_name("Agents move at most EUR 500")
         policy["status"] = "DISABLED"
         authz.seed()
         self.assertEqual(self.platform.changes(), [("POST", f"{AUTHZ}/policies/{policy['id']}/deploy")])
 
     def test_the_draft_someone_deployed_is_taken_out_of_service(self):
-        self.seeded()
+        self._seeded()
         policy = self.by_name(DRAFT_POLICY)
         policy["status"] = "DEPLOYED"
         authz.seed()
@@ -423,7 +423,7 @@ class Authorization(Case):
         self.assertEqual(len(self.platform.changes()), 1, "a draft that is out of service stays so")
 
     def test_a_policy_that_was_deleted_is_made_again(self):
-        self.seeded()
+        self._seeded()
         gone = self.by_name("Public tools for everyone signed in")
         del self.world.policies[gone["id"]]
         authz.seed()
@@ -431,7 +431,7 @@ class Authorization(Case):
         self.assertEqual(len(self.world.policies), 10)
 
     def test_an_entity_whose_attributes_changed_is_put_back_and_a_deleted_one_is_made_again(self):
-        self.seeded()
+        self._seeded()
         self.world.entities["alice"]["attributes"]["accounts"] = ["ACC-9999"]
         del self.world.entities["bob"]
         authz.seed()
@@ -483,7 +483,7 @@ class Authorization(Case):
         self.assertEqual(self.world.schemas["m"]["schema"], "entity Mine {};")
 
     def test_a_removal_deletes_what_the_seed_made_rules_first_and_a_tool_before_its_server(self):
-        self.seeded()
+        self._seeded()
         self.assertEqual(self.main("--remove"), 0, self.output())
         deleted = [path.rsplit("/", 2)[1:] for method, path in self.platform.changes() if method == "DELETE"]
         kinds = [kind for kind, _ in deleted]
@@ -528,7 +528,7 @@ class Protections(Case):
 
     def test_a_cap_someone_deployed_is_taken_out_again_and_nothing_else_changes(self):
         self.env(SEED_PROTECTIONS="off")
-        self.seeded()
+        self._seeded()
         policy = self.by_name(CAP_POLICY)
         text = policy["policyText"]
         policy["status"] = "DEPLOYED"
@@ -552,7 +552,7 @@ class Protections(Case):
 
     def test_a_cap_someone_edited_is_put_back_and_stays_a_draft_off(self):
         self.env(SEED_PROTECTIONS="off")
-        self.seeded()
+        self._seeded()
         policy = self.by_name(CAP_POLICY)
         policy["policyText"] = policy["policyText"].replace("500", "5000000")
         authz.seed()
@@ -563,7 +563,7 @@ class Protections(Case):
     def test_the_deployment_of_a_control_is_waited_for(self):
         self.env(SEED_WAIT_GATEWAY="1")
         self.env(SEED_PROTECTIONS="off", GATEWAY_SYNC_SECONDS="5")
-        self.seeded()
+        self._seeded()
         self.by_name(CAP_POLICY)["status"] = "DEPLOYED"
         controls.reset()
         authz.seed()

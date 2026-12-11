@@ -60,7 +60,7 @@ def printable(text, keep=()) -> str:
     text = str(text)
     if text.isprintable():
         return text
-    return "".join(c if c.isprintable() or c in keep else ("�" if "\ud800" <= c <= "\udfff" else " ") for c in text)
+    return "".join(c if c.isprintable() or c in keep else ("\ufffd" if "\ud800" <= c <= "\udfff" else " ") for c in text)
 
 
 def _plain(text: str) -> str:

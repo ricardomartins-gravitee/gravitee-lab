@@ -186,18 +186,18 @@ class Governance(Seed):
     def records(self, kind=None):
         return [x for x in common.created() if x["product"] == aim_governance.SECTION and kind in (None, x["kind"])]
 
-    def made(self):
+    def _made(self):
         """What a first run leaves, and a platform that has not been asked anything since."""
         aim_governance.seed()
         self.platform.calls.clear()
 
-    def changed(self):
+    def _changed(self):
         return self.platform.changes()
 
     def file(self, **files):
         self.seed_files({f"aim/governance/{name}.yaml": text for name, text in files.items()})
 
-    def rule(self):
+    def _rule(self):
         return next(iter(self.world.rules.values()))
 
     def fails(self, problem):
@@ -268,7 +268,7 @@ class Settings(Governance):
         self.assertEqual(record["wrote"], {"defaultTtlSeconds": 300, "defaultOnExpiry": "DENY", "approvalCost": None})
 
     def test_the_values_before_the_first_write_are_kept_when_the_file_changes_again(self):
-        self.made()
+        self._made()
         self.file(approvals=APPROVALS.replace("defaultTtlSeconds: 300", "defaultTtlSeconds: 600"))
         aim_governance.seed()
         record = self.records("approval-settings")[0]
@@ -288,13 +288,13 @@ class Settings(Governance):
 
     def test_a_removal_puts_them_back(self):
         self.world.settings["approvalCost"] = 5.0
-        self.made()
+        self._made()
         aim_governance.remove(common.created())
         self.assertEqual(self.world.settings, {"defaultTtlSeconds": 900, "defaultOnExpiry": "DENY", "approvalCost": 5.0})
         self.assertIn("[aim-governance] ✓ Approval settings put back", self.output())
 
     def test_a_removal_leaves_settings_that_someone_changed_since(self):
-        self.made()
+        self._made()
         self.world.settings["defaultTtlSeconds"] = 45
         aim_governance.remove(common.created())
         self.assertEqual(self.world.settings["defaultTtlSeconds"], 45)
@@ -330,20 +330,20 @@ class Rules(Governance):
     def test_it_records_the_rule(self):
         aim_governance.seed()
         self.assertEqual([(x["name"], x["id"], x["label"]) for x in self.records("approval-rule")],
-                         [("Refunds above EUR 100", self.rule()["id"], "approval rules")])
+                         [("Refunds above EUR 100", self._rule()["id"], "approval rules")])
 
     def test_a_rule_that_differs_is_replaced_in_place_with_the_whole_file(self):
-        self.made()
-        self.world.rules[self.rule()["id"]]["argumentConditions"][0]["value"] = "500"
-        self.world.rules[self.rule()["id"]].update(version=3, ruleAccess=[{"type": "USER", "id": "user-admin"}])
-        rule_id = self.rule()["id"]
+        self._made()
+        self.world.rules[self._rule()["id"]]["argumentConditions"][0]["value"] = "500"
+        self.world.rules[self._rule()["id"]].update(version=3, ruleAccess=[{"type": "USER", "id": "user-admin"}])
+        rule_id = self._rule()["id"]
         aim_governance.seed()
-        self.assertEqual(self.changed(), [("PUT", f"{RULES}/{rule_id}")])
+        self.assertEqual(self._changed(), [("PUT", f"{RULES}/{rule_id}")])
         sent = self.platform.sent("PUT", f"{RULES}/{rule_id}")[0].json
         self.assertEqual(sent["argumentConditions"], [{"path": "amount", "operator": "GT", "value": "100"}])
         self.assertEqual({"version", "ruleAccess"} & set(sent), set())   # the served variant's replace is the file alone
         self.assertEqual(list(self.world.rules), [rule_id])
-        self.assertEqual(self.rule()["argumentConditions"][0]["value"], "100")
+        self.assertEqual(self._rule()["argumentConditions"][0]["value"], "100")
         self.assertIn("[aim-governance] ✓ Approval rule updated: Refunds above EUR 100", self.output())
 
     def test_each_key_of_the_rule_is_compared(self):
@@ -352,19 +352,19 @@ class Rules(Governance):
         for key, value in changes.items():
             with self.subTest(key=key):
                 self.world.rules.clear()
-                self.made()
-                self.world.rules[self.rule()["id"]][key] = value
+                self._made()
+                self.world.rules[self._rule()["id"]][key] = value
                 aim_governance.seed()
-                self.assertEqual([method for method, _ in self.changed()], ["PUT"])
+                self.assertEqual([method for method, _ in self._changed()], ["PUT"])
 
     def test_a_condition_in_another_order_or_with_another_operator_is_a_difference(self):
         self.file(approvals=APPROVALS.replace("      - {path: amount, operator: GT, value: \"100\"}\n",
                                               "      - {path: amount, operator: GT, value: \"100\"}\n"
                                               "      - {path: reason, operator: NEQ, value: goodwill}\n"))
-        self.made()
-        self.rule()["argumentConditions"].reverse()
+        self._made()
+        self._rule()["argumentConditions"].reverse()
         aim_governance.seed()
-        self.assertEqual([m for m, _ in self.changed()], ["PUT"])
+        self.assertEqual([m for m, _ in self._changed()], ["PUT"])
 
     def test_a_value_written_as_a_number_is_sent_as_the_text_the_platform_wants(self):
         self.file(approvals=APPROVALS.replace('value: "100"', "value: 100"))
@@ -372,7 +372,7 @@ class Rules(Governance):
         self.assertEqual(self.platform.sent("POST", RULES)[0].json["argumentConditions"][0]["value"], "100")
         self.platform.calls.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_rule_without_conditions_holds_every_call_to_the_tool(self):
         self.file(approvals="rules:\n  - {name: Every cancel, tool: cancel_order}\n")
@@ -381,29 +381,29 @@ class Rules(Governance):
                          {"name": "Every cancel", "toolPattern": "cancel_order", "enabled": True, "argumentConditions": []})
         self.platform.calls.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])   # the defaults the platform adds are not differences
+        self.assertEqual(self._changed(), [])   # the defaults the platform adds are not differences
 
     def test_a_rule_may_be_switched_off_or_priced_in_its_file(self):
         self.file(approvals="rules:\n  - {name: A, tool: a, enabled: false, cost: 8, priority: 0}\n")
         aim_governance.seed()
-        self.assertEqual(self.rule()["enabled"], False)
-        self.assertEqual((self.rule()["cost"], self.rule()["priority"]), (8, 0))
+        self.assertFalse(self._rule()["enabled"])
+        self.assertEqual((self._rule()["cost"], self._rule()["priority"]), (8, 0))
         self.platform.calls.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_control_enables_the_rule_while_on_and_disables_it_while_off(self):
         self.file(approvals=APPROVALS + "    enabled: false\n")
         self.seed_files({"controls.yaml": "approval: {approval-rule: Refunds above EUR 100}\n"})
         aim_governance.seed()
-        self.assertTrue(self.rule()["enabled"], "the default mode is on, whatever the file says")
+        self.assertTrue(self._rule()["enabled"], "the default mode is on, whatever the file says")
         self.assertIn("Controls of Refunds above EUR 100 are on: approval", self.output())
         self.platform.calls.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [], "enabled already")
+        self.assertEqual(self._changed(), [], "enabled already")
         self.env(SEED_PROTECTIONS="off")
         aim_governance.seed()
-        self.assertFalse(self.rule()["enabled"])
+        self.assertFalse(self._rule()["enabled"])
 
     def test_a_rule_of_that_name_that_the_seed_did_not_make_stops_it(self):
         self.world.rules["rule-by-hand"] = self.world.rule({"name": "Refunds above EUR 100", "toolPattern": "x"}, "rule-by-hand")
@@ -413,19 +413,19 @@ class Rules(Governance):
         self.assertEqual(self.records("approval-rule"), [])
 
     def test_among_rules_of_the_same_name_the_one_the_seed_made_is_the_rule(self):
-        self.made()
-        ours = self.rule()["id"]
+        self._made()
+        ours = self._rule()["id"]
         self.world.rules["rule-by-hand"] = self.world.rule({"name": "Refunds above EUR 100", "toolPattern": "x"}, "rule-by-hand")
         self.world.rules[ours]["priority"] = 1
         aim_governance.seed()
-        self.assertEqual(self.changed(), [("PUT", f"{RULES}/{ours}")])
+        self.assertEqual(self._changed(), [("PUT", f"{RULES}/{ours}")])
         self.assertEqual(self.world.rules["rule-by-hand"]["toolPattern"], "x")
 
     def test_a_rule_that_was_deleted_is_made_again(self):
-        self.made()
+        self._made()
         self.world.rules.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [("POST", RULES)])
+        self.assertEqual(self._changed(), [("POST", RULES)])
         self.assertEqual(len(self.records("approval-rule")), 1)
 
     def test_the_rules_are_checked_before_any_call(self):
@@ -446,16 +446,16 @@ class Rules(Governance):
                 self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_deletes_the_rule_and_only_the_rule_of_the_seed(self):
-        self.made()
+        self._made()
         self.world.rules["rule-by-hand"] = self.world.rule({"name": "Other", "toolPattern": "x"}, "rule-by-hand")
-        ours = self.rule()["id"]
+        ours = self._rule()["id"]
         aim_governance.remove(common.created())
         self.assertNotIn(ours, self.world.rules)
         self.assertIn("rule-by-hand", self.world.rules)
         self.assertIn("[aim-governance] ✓ Deleted approval rule 'Refunds above EUR 100'", self.output())
 
     def test_a_rule_that_is_gone_is_no_error_for_a_removal(self):
-        self.made()
+        self._made()
         self.world.rules.clear()
         aim_governance.remove(common.created())
         self.assertIn("✓ Deleted approval rule", self.output())
@@ -476,7 +476,7 @@ class Frameworks(Governance):
         self.assertEqual(self.records("compliance-framework"), [])
 
     def test_a_removal_switches_off_the_framework_the_seed_switched_on(self):
-        self.made()
+        self._made()
         aim_governance.remove(common.created())
         self.assertEqual(self.world.active, {})
         self.assertEqual(self.platform.sent("DELETE", ACTIVATIONS + "/eu-ai-act")[0].method, "DELETE")
@@ -484,7 +484,7 @@ class Frameworks(Governance):
 
     def test_a_removal_leaves_on_a_framework_that_was_on_before(self):
         self.world.active["eu-ai-act"] = {"id": "activation-0", "frameworkId": "eu-ai-act"}
-        self.made()
+        self._made()
         aim_governance.remove(common.created())
         self.assertIn("eu-ai-act", self.world.active)
         self.assertEqual(self.platform.sent("DELETE", re.compile(ACTIVATIONS + "/.*")), [])
@@ -512,14 +512,14 @@ class Answers(Governance):
         self.assertEqual(len(record["digest"]), 64)
 
     def test_a_value_that_a_person_changed_for_a_key_of_the_file_stays_while_the_file_is_the_same(self):
-        self.made()
+        self._made()
         self.world.answers["agent-1"]["compliance.riskAssessment"] = "SET-IN-THE-CONSOLE"
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(self.world.answers["agent-1"]["compliance.riskAssessment"], "SET-IN-THE-CONSOLE")
 
     def test_a_key_the_file_does_not_name_is_never_touched_even_when_the_file_changes(self):
-        self.made()
+        self._made()
         self.world.answers["agent-1"]["compliance.oversightMeasure"] = "human-in-the-loop"
         self.file(compliance=COMPLIANCE.replace("ORCHID-RA-2026-014", "ORCHID-RA-2026-015"))
         aim_governance.seed()
@@ -530,13 +530,13 @@ class Answers(Governance):
         self.assertEqual(self.world.answers["agent-1"]["compliance.riskAssessment"], "ORCHID-RA-2026-015")
 
     def test_another_user_is_another_answer(self):
-        self.made()
+        self._made()
         self.world.users[0] = {**ADMIN, "id": "user-new"}
         aim_governance.seed()
         self.assertEqual(self.world.answers["agent-1"]["compliance.accountableHuman"], "user-new")
 
     def test_an_agent_that_the_catalog_made_again_is_answered_again(self):
-        self.made()
+        self._made()
         self.world.agents[0] = {**self.world.agents[0], "id": "agent-9"}
         aim_governance.seed()
         self.assertEqual(len(self.platform.sent("PUT", AIM + "/compliance/agents/agent-9/metadata")), 1)
@@ -594,7 +594,7 @@ class Answers(Governance):
         self.file(compliance=COMPLIANCE.replace("    metadata:\n", "    metadata:\n      riskClassification: limited\n"))
         self.fails("compliance.yaml: riskClassification of 'desk-copilot' is set on the agent: write it in the metadata "
                    "of its file in aim/agents")
-        self.assertEqual(self.changed(), [])        # not an approval setting, a rule or a framework either: the file is read whole first
+        self.assertEqual(self._changed(), [])        # not an approval setting, a rule or a framework either: the file is read whole first
 
     def test_a_value_that_is_neither_text_nor_a_user_stops_it(self):
         self.file(compliance="agents:\n  - agent: desk-copilot\n    metadata: {compliance.accountableHuman: {team: support}}\n")
@@ -669,7 +669,7 @@ class Attestations(Governance):
                 self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_leaves_the_answers_and_the_attestations_to_the_agent(self):
-        self.made()
+        self._made()
         aim_governance.remove(common.created())
         self.assertEqual(self.world.attested["agent-1"], {"authenticated-identity", "tool-inventory"})
         self.assertEqual(self.platform.sent("DELETE", re.compile(AGENT + ".*")), [])
@@ -678,9 +678,9 @@ class Attestations(Governance):
 
 class Files(Governance):
     def test_a_second_run_writes_nothing_after_one_look_at_the_assessment(self):
-        self.made()
+        self._made()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(len(self.platform.sent("GET", AGENT + "/assessment")), 1)
         for line in ("Approval settings as the file says", "Approval rule up to date: Refunds above EUR 100", "Framework on: eu-ai-act",
                      "Compliance answers up to date: Desk copilot", "  Attested already: tool-inventory"):
@@ -690,7 +690,7 @@ class Files(Governance):
         (common.SEED_DIR / "aim" / "governance" / "compliance.yaml").unlink()
         aim_governance.seed()
         self.assertEqual(self.platform.sent("GET", ACTIVATIONS), [])
-        self.assertEqual([m for m, _ in self.changed()], ["PUT", "POST"])
+        self.assertEqual([m for m, _ in self._changed()], ["PUT", "POST"])
 
     def test_a_folder_with_only_the_compliance_asks_nothing_of_the_rules(self):
         (common.SEED_DIR / "aim" / "governance" / "approvals.yaml").unlink()
@@ -711,11 +711,11 @@ class Files(Governance):
         self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_goes_the_other_way_round_and_through_the_seed_it_empties_the_record(self):
-        self.made()
+        self._made()
         rule_id = next(iter(self.world.rules))
         with mock.patch.object(seed, "MODULES", (aim_governance,)):
             self.assertEqual(self.main("--remove"), 0, self.output())
-        self.assertEqual([(m, p.split("/modules/aim")[1]) for m, p in self.changed()],
+        self.assertEqual([(m, p.split("/modules/aim")[1]) for m, p in self._changed()],
                          [("DELETE", f"/approval-rules/{rule_id}"), ("PUT", "/approval-settings"),
                           ("DELETE", "/compliance/activations/eu-ai-act")])
         self.assertEqual(common.created(), [])
@@ -787,9 +787,9 @@ class RulesAlone(Governance):
         self.assertEqual(self.platform.sent("GET", SETTINGS_PATH), [])
 
     def test_a_second_run_writes_nothing(self):
-        self.made()
+        self._made()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_414_requires_the_default_run_time_only_on_create(self):
         self.version("4.14.0", versions.APIM)
@@ -803,23 +803,23 @@ class RulesAlone(Governance):
         aim_governance.seed()
         [sent] = self.platform.sent("POST", RULES)
         self.assertEqual(sent.json["timeToRunSeconds"], 3600)
-        self.rule().update(timeToRunSeconds=1800, timeToDecideSeconds=300)
+        self._rule().update(timeToRunSeconds=1800, timeToDecideSeconds=300)
         aim_governance.seed()
         [sent] = self.platform.sent("PUT", re.compile(RULES + "/[^/]+"))
         self.assertEqual(sent.json["timeToRunSeconds"], 1800)
         self.platform.calls.clear()
         aim_governance.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_rule_that_differs_is_replaced_on_the_version_and_with_the_managers_the_platform_holds(self):
-        self.made()
-        self.rule()["timeToDecideSeconds"] = 300
+        self._made()
+        self._rule()["timeToDecideSeconds"] = 300
         aim_governance.seed()
         [sent] = [call.json for call in self.platform.sent("PUT", re.compile(RULES + "/[^/]+"))]
         self.assertEqual((sent["timeToDecideSeconds"], sent["version"]), (60, 1))
         self.assertEqual(sent["ruleAccess"], [{"type": "USER", "id": "user-admin", "displayName": "Admin"}])
         self.assertEqual(sent["timeToRunSeconds"], 3600)
-        self.assertEqual(self.rule()["version"], 2)
+        self.assertEqual(self._rule()["version"], 2)
 
     def test_a_group_approves_by_its_id_in_the_environment(self):
         groups = "/management/organizations/DEFAULT/environments/DEFAULT/configuration/groups"
@@ -868,7 +868,7 @@ class RulesAlone(Governance):
         self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_reads_no_version_and_deletes_the_rule(self):
-        self.made()
+        self._made()
         versions._found.clear()   # as seed.py --remove runs it: no version read
         aim_governance.remove(common.created())
         self.assertEqual(self.world.rules, {})

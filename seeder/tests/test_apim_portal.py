@@ -420,7 +420,7 @@ class Portals(Seed):
         apim_portal.seed()
         return self.platform.changes()
 
-    def seeded(self):
+    def _seeded(self):
         self.run_seed()
         self.platform.calls.clear()
 
@@ -536,7 +536,7 @@ class Creation(Portals):
 class SecondRun(Portals):
 
     def test_a_second_run_changes_nothing(self):
-        self.seeded()
+        self._seeded()
         records = json.dumps(common.created())
         self.assertEqual(self.run_seed(), [])
         self.assertEqual(json.dumps(common.created()), records)
@@ -544,7 +544,7 @@ class SecondRun(Portals):
         self.assertIn("Portal listing exists: mallard: mallard-feeds", self.output())
 
     def test_a_page_that_changed_is_the_only_one_put_again(self):
-        self.seeded()
+        self._seeded()
         self.file("portal/content/guide.md", "# Getting started\n\nMore.\n")
         self.assertEqual(self.run_seed(), [("PUT", DOCS)])
         self.assertEqual(self.sent("PUT", "/documentations")[0]["hrid"], "mallard-guide")
@@ -552,17 +552,17 @@ class SecondRun(Portals):
         self.assertEqual(self.run_seed(), [])
 
     def test_a_theme_whose_colors_changed_is_put_again_and_the_rest_is_left(self):
-        self.seeded()
+        self._seeded()
         self.file("portal/theme.yaml", THEME.replace("#B3003C", "#C00040"))
         self.assertEqual(self.run_seed(), [("PUT", f"{AUTO}/mallard/portal-themes")])
 
     def test_an_object_that_is_gone_is_made_again(self):
-        self.seeded()
+        self._seeded()
         del self.world.store[("mallard", "page", "mallard-portal", "mallard-guide")]
         self.assertEqual(self.run_seed(), [("PUT", DOCS)])
 
     def test_a_page_whose_file_is_gone_is_deleted_and_the_others_are_kept(self):
-        self.seeded()
+        self._seeded()
         (common.SEED_DIR / MALLARD / "portal/pages/guide.yaml").unlink()
         self.assertEqual(self.run_seed(), [("DELETE", f"{DOCS}/mallard-guide")])
         self.assertEqual([x["hrid"] for x in common.created() if x["kind"] == "portal-page"], ["mallard-home"])
@@ -570,7 +570,7 @@ class SecondRun(Portals):
         self.assertEqual(self.run_seed(), [])
 
     def test_a_portal_that_lost_its_folders_gets_them_back_and_the_listing_its_items(self):
-        self.seeded()
+        self._seeded()
         self.world.put("mallard", "portal", None, {"hrid": "mallard-portal", "name": "x", "structure": {"topNavbar": [
             {"path": "/guides", "displayName": "Guides"}]}})   # someone applied another portal: the folders and their items go
         self.assertEqual(self.items("API"), [])
@@ -581,7 +581,7 @@ class SecondRun(Portals):
         self.assertEqual(self.run_seed(), [])
 
     def test_a_record_that_was_lost_is_made_again_and_the_objects_are_not_taken(self):
-        self.seeded()
+        self._seeded()
         records = common.created()
         common.save_created([x for x in records if x["kind"] == "portal-listing"])
         with self.assertRaisesRegex(SeedError, "the hrid is taken by one the seed did not create"):
@@ -607,7 +607,7 @@ class Listings(Portals):
         self.assertEqual(sorted(i["apiId"] for i in self.items("API")), ["api-1", "api-2"])
 
     def test_a_folder_that_was_unpublished_is_published_with_what_is_in_it_before_the_item(self):
-        self.seeded()
+        self._seeded()
         events = ident("mallard", "folder", "/event-feeds")
         for item in self.items():
             if item["type"] in ("FOLDER", "API") and item["id"] != ident("mallard", "folder", "/guides"):
@@ -617,7 +617,7 @@ class Listings(Portals):
         self.assertTrue(all(i["published"] for i in self.items()))
 
     def test_an_item_that_differs_from_what_the_file_says_is_put_right_alone(self):
-        self.seeded()
+        self._seeded()
         for feed, key, wrong, right in ((FEEDS[1], "published", False, True), (FEEDS[0], "order", 5, 0),
                                         (FEEDS[0], "title", "Old name", "Batch status")):   # the title the platform gave it under the API's old name
             with self.subTest(key=key):
@@ -626,14 +626,14 @@ class Listings(Portals):
                 self.assertEqual(self.world.items["mallard"][feed][key], right)
 
     def test_the_item_of_an_api_made_again_is_made_again_for_it(self):
-        self.seeded()
+        self._seeded()
         self.world.items["mallard"][FEEDS[0]]["apiId"] = "api-gone"   # an LLM proxy is made again, with a new id, when its file changes
         changes = self.run_seed()
         self.assertIn(("DELETE", f"{ITEMS}/{FEEDS[0]}"), changes)
         self.assertEqual(self.world.items["mallard"][FEEDS[0]]["apiId"], "api-1")
 
     def test_an_api_that_leaves_the_listing_loses_its_item_and_its_page_leaves_the_record(self):
-        self.seeded()
+        self._seeded()
         self.file("portal/listings/feeds.yaml", LISTING.split("  - {apiHrid: mallard-telemetry")[0])
         self.assertEqual(self.run_seed(), [("DELETE", f"{ITEMS}/{FEEDS[1]}")])
         self.assertNotIn(FEEDS[1], self.world.items["mallard"])
@@ -645,7 +645,7 @@ class Listings(Portals):
         self.assertEqual(self.run_seed(), [])
 
     def test_an_api_moved_to_another_location_in_its_file_is_moved_with_its_page_and_published_again(self):
-        self.seeded()
+        self._seeded()
         self.file("portal/listings/feeds.yaml", LISTING.replace("{apiHrid: mallard-telemetry, location: Event feeds/Process development, order: 1}",
                                                                 "{apiHrid: mallard-telemetry, location: Guides, order: 0, visibility: PRIVATE}"))
         self.assertEqual(self.run_seed(), [("PUT", f"{ITEMS}/{FEEDS[1]}"), ("PUT", f"{ITEMS}/{FEEDS[1]}"), ("PUT", f"{ITEMS}/{OVERVIEWS[1]}")])
@@ -661,7 +661,7 @@ class Listings(Portals):
         self.assertIn("Portal listing exists: mallard: mallard-feeds", self.output().split("✓ Portal listing updated")[1])
 
     def test_a_listing_whose_hrid_changed_takes_its_items_from_the_old_one(self):
-        self.seeded()
+        self._seeded()
         self.file("portal/listings/feeds.yaml", LISTING.replace("hrid: mallard-feeds", "hrid: mallard-streams"))
         self.run_seed()
         renamed = [item_id(feed, listing="mallard-streams") for feed in ("mallard-batch-status", "mallard-telemetry")]
@@ -695,7 +695,7 @@ class Listings(Portals):
             self.run_seed()
 
     def test_a_location_that_is_not_in_the_navigation_yet_is_said(self):
-        self.seeded()
+        self._seeded()
         self.world.items["mallard"] = {i: item for i, item in self.world.items["mallard"].items()
                                        if item["id"] != FOLDER and item["type"] != "API"}
         with self.assertRaisesRegex(SeedError, "/event-feeds/process-development is not in the navigation of mallard"):
@@ -746,7 +746,7 @@ class ApiPages(Portals):
 
     def test_a_second_run_changes_nothing_and_a_page_is_not_written_when_it_holds_the_text(self):
         self.overview()
-        self.seeded()
+        self._seeded()
         records = json.dumps(common.created())
         self.assertEqual(self.run_seed(), [])
         self.assertEqual(json.dumps(common.created()), records)
@@ -754,7 +754,7 @@ class ApiPages(Portals):
 
     def test_a_text_that_changed_is_written_in_every_page_and_nothing_else_is_put(self):
         self.overview()
-        self.seeded()
+        self._seeded()
         self.overview(self.TEXT + "More.\n")
         self.assertEqual(self.run_seed(), [("PUT", f"{V2}/mallard/portal-page-contents/{self.page(i)['portalPageContentId']}") for i in (0, 1)])
         self.assertTrue(self.text(0).endswith("More.\n"))
@@ -763,13 +763,13 @@ class ApiPages(Portals):
 
     def test_a_text_someone_edited_in_the_console_is_written_back_to_the_files(self):
         self.overview()
-        self.seeded()
+        self._seeded()
         self.world.contents["mallard"][self.page(1)["portalPageContentId"]]["content"] = "By hand"
         self.assertEqual(self.run_seed(), [("PUT", f"{V2}/mallard/portal-page-contents/{self.page(1)['portalPageContentId']}")])
         self.assertEqual(self.text(1), self.text(0))
 
     def test_a_page_that_was_unpublished_is_published_alone_and_a_visibility_that_changed_follows_its_item(self):
-        self.seeded()
+        self._seeded()
         self.page(0)["published"] = False
         self.page(1)["visibility"] = "PUBLIC"
         self.assertEqual(self.run_seed(), [("PUT", f"{ITEMS}/{OVERVIEWS[0]}"), ("PUT", f"{ITEMS}/{OVERVIEWS[1]}")])
@@ -777,7 +777,7 @@ class ApiPages(Portals):
 
     def test_a_page_that_was_deleted_is_asked_for_again_for_its_item_alone_written_published_and_recorded_anew(self):
         self.overview()
-        self.seeded()
+        self._seeded()
         content = self.page(0)["portalPageContentId"]
         del self.world.items["mallard"][OVERVIEWS[0]]
         del self.world.contents["mallard"][content]
@@ -789,7 +789,7 @@ class ApiPages(Portals):
 
     def test_a_page_of_someone_else_under_an_api_item_is_left_alone_and_the_overview_is_the_one_called_so(self):
         self.overview()
-        self.seeded()
+        self._seeded()
         mine = {"id": "changelog", "type": "PAGE", "title": "Changelog", "order": -1, "published": False, "visibility": "PRIVATE",
                 "parentId": FEEDS[0], "portalPageContentId": "changelog-content"}
         self.world.items["mallard"]["changelog"] = dict(mine)
@@ -799,7 +799,7 @@ class ApiPages(Portals):
                          (mine, "# Changelog"))
 
     def test_an_api_item_with_a_page_that_is_not_called_overview_gets_none_from_the_platform_and_the_seed_says_so(self):
-        self.seeded()
+        self._seeded()
         del self.world.items["mallard"][OVERVIEWS[0]]
         self.world.items["mallard"]["changelog"] = {"id": "changelog", "type": "PAGE", "title": "Changelog", "order": 0, "published": True,
                                                     "visibility": "PRIVATE", "parentId": FEEDS[0], "portalPageContentId": "x"}
@@ -938,7 +938,7 @@ class Documents(Portals):
 
     def test_openapi_viewer_repairs_changed_switches_and_keeps_unrelated_options(self):
         self.document(text=OPENAPI_DOC)
-        self.seeded()
+        self._seeded()
         page = self.child(0, "OpenAPI")
         own = self.own(0)["OpenAPI"]
         self.stored(page)["configuration"].update({"tryIt": False, "usePkce": True})
@@ -972,7 +972,7 @@ class Documents(Portals):
 
     def test_a_second_run_changes_nothing_and_a_page_is_not_written_when_it_holds_the_text(self):
         self.document()
-        self.seeded()
+        self._seeded()
         records = json.dumps(common.created())
         self.assertEqual(self.run_seed(), [])
         self.assertEqual(json.dumps(common.created()), records)
@@ -980,7 +980,7 @@ class Documents(Portals):
 
     def test_a_document_that_changed_is_the_only_thing_written(self):
         self.document()
-        self.seeded()
+        self._seeded()
         self.document(text=DOC + "# more\n")
         page = self.child(0, "AsyncAPI")
         self.assertEqual(self.run_seed(), [("PUT", f"{V2}/mallard/portal-page-contents/{page['portalPageContentId']}"),
@@ -990,14 +990,14 @@ class Documents(Portals):
 
     def test_a_text_someone_edited_in_the_console_is_written_back_to_the_file(self):
         self.document()
-        self.seeded()
+        self._seeded()
         self.stored(self.child(0, "AsyncAPI"))["content"] = "By hand"
         self.run_seed()
         self.assertEqual(self.stored(self.child(0, "AsyncAPI"))["content"], DOC_RENDERED)
 
     def test_an_asyncapi_page_that_was_unpublished_or_moved_in_the_order_is_put_right_alone(self):
         self.document()
-        self.seeded()
+        self._seeded()
         page = self.child(0, "AsyncAPI")
         page["order"] = 7
         self.assertEqual(self.run_seed(), [("PUT", f"{ITEMS}/{page['id']}")])
@@ -1011,7 +1011,7 @@ class Documents(Portals):
     def test_a_page_whose_stored_text_is_the_right_one_of_another_type_is_written_again(self):
         self.document()
         self.file("portal/api-overview.md", "# $${api.name}\n")
-        self.seeded()
+        self._seeded()
         for page in (self.child(0, "AsyncAPI"), self.child(0, "Overview")):
             self.stored(page)["type"] = "OPENAPI"
         self.assertEqual(len(self.run_seed()), 2)
@@ -1020,7 +1020,7 @@ class Documents(Portals):
     def test_an_asyncapi_page_that_was_deleted_is_made_again_for_its_api_alone(self):
         self.document()
         self.document("telemetry")
-        self.seeded()
+        self._seeded()
         self.world.remove_item("mallard", self.child(0, "AsyncAPI")["id"])
         self.assertEqual([c for c in self.run_seed() if c[0] == "POST"], [("POST", ITEMS)])
         self.assertEqual(self.stored(self.child(0, "AsyncAPI"))["content"], DOC_RENDERED)
@@ -1029,7 +1029,7 @@ class Documents(Portals):
 
     def test_an_overview_that_was_deleted_beside_an_asyncapi_page_is_asked_for_again_and_the_page_is_made_after_it(self):
         self.document()
-        self.seeded()
+        self._seeded()
         old = self.child(0, "AsyncAPI")["id"]
         self.world.remove_item("mallard", OVERVIEWS[0])   # the platform makes the default page of an item only when it has no page
         self.run_seed()
@@ -1040,7 +1040,7 @@ class Documents(Portals):
         self.assertEqual(self.run_seed(), [])
 
     def test_a_page_of_someone_else_called_asyncapi_is_not_deleted_to_make_the_platform_give_an_overview(self):
-        self.seeded()
+        self._seeded()
         self.world.remove_item("mallard", OVERVIEWS[1])
         by_hand = {"id": "by-hand", "type": "PAGE", "title": "AsyncAPI", "order": 0, "published": True, "visibility": "PRIVATE",
                    "parentId": FEEDS[1], "portalPageContentId": "x"}
@@ -1051,7 +1051,7 @@ class Documents(Portals):
 
     def test_a_document_that_is_gone_from_the_folder_takes_its_pages_and_only_those_the_seed_made(self):
         self.document()
-        self.seeded()
+        self._seeded()
         page, legacy = self.child(0, "AsyncAPI"), self.address(0, "AsyncAPI")
         by_hand = {"id": "by-hand", "type": "PAGE", "title": "AsyncAPI", "order": 3, "published": True, "visibility": "PRIVATE",
                    "parentId": FEEDS[1], "portalPageContentId": "x"}
@@ -1144,14 +1144,14 @@ class Documents(Portals):
     def test_a_second_run_changes_nothing_in_the_pages_of_the_apis_either(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         records = json.dumps(common.created())
         self.assertEqual(self.run_seed(), [])
         self.assertEqual(json.dumps(common.created()), records)
 
     def test_a_text_that_changed_is_put_in_the_page_of_the_api_with_its_homepage_and_order_kept(self):
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         page = self.own(0)["Overview"]
         before = (page["order"], page["homepage"], page["published"])
         self.file("portal/api-details.md", DETAILS + "More.\n")
@@ -1166,7 +1166,7 @@ class Documents(Portals):
     def test_a_page_of_an_api_that_someone_changed_in_the_console_is_put_back_and_one_unpublished_is_published_alone(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         self.own(0)["AsyncAPI"]["content"] = "By hand"
         self.own(0)["Overview"]["homepage"] = False
         self.own(1)["Overview"]["published"] = False
@@ -1177,7 +1177,7 @@ class Documents(Portals):
 
     def test_a_page_of_an_api_that_someone_made_private_in_the_console_is_made_public_again(self):
         self.document()
-        self.seeded()
+        self._seeded()
         self.own(0)["AsyncAPI"]["visibility"] = "PRIVATE"
         self.assertEqual(self.run_seed(), [("PUT", self.address(0, "AsyncAPI"))])
         self.assertEqual(self.own(0)["AsyncAPI"]["visibility"], "PUBLIC")
@@ -1185,7 +1185,7 @@ class Documents(Portals):
     def test_pages_that_went_with_their_api_are_made_again_and_the_record_holds_the_new_ones(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         old = {p["id"] for p in self.own(0).values()}
         self.world.own["mallard"]["api-1"].clear()   # the platform deletes the pages of an API with the API
         self.run_seed()
@@ -1206,7 +1206,7 @@ class Documents(Portals):
 
     def test_a_record_that_was_lost_leaves_the_pages_of_the_apis_taken_and_the_seed_goes_on_when_it_is_back(self):
         self.document()
-        self.seeded()
+        self._seeded()
         records = common.created()
         common.save_created([x for x in records if x["kind"] != "portal-api-page"])
         with self.assertRaisesRegex(SeedError, "the page is taken by one the seed did not create"):
@@ -1235,7 +1235,7 @@ class Documents(Portals):
 
     def test_a_text_the_platform_refuses_in_a_page_that_exists_stops_the_seed_too(self):
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         self.file("portal/api-details.md", "$${nobody}\n")
         with self.assertRaisesRegex(SeedError, r"Details tab of Batch status in mallard.*: the platform refuses it: Invalid expression nobody$"):
             self.run_seed()
@@ -1243,7 +1243,7 @@ class Documents(Portals):
     def test_an_api_that_leaves_the_listing_loses_its_pages_and_leaves_the_record(self):
         self.document()
         self.document("telemetry")
-        self.seeded()
+        self._seeded()
         gone = self.address(1, "AsyncAPI")
         self.file("portal/listings/feeds.yaml", LISTING.split("  - {apiHrid: mallard-telemetry")[0])
         with self.assertRaisesRegex(SeedError, "mallard-telemetry is no API that a listing of this portal shows"):
@@ -1257,7 +1257,7 @@ class Documents(Portals):
     def test_a_document_that_is_gone_leaves_the_details_of_its_api_alone(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         self.drop("api-docs/batch-status.yaml")
         self.run_seed()
         self.assertEqual((sorted(self.own(0)), sorted(self.own(1))), (["Overview"], ["Overview"]))
@@ -1265,7 +1265,7 @@ class Documents(Portals):
 
     def test_a_run_that_stops_before_it_deletes_a_stale_page_leaves_it_in_the_record_with_the_pages_it_made(self):
         self.document()
-        self.seeded()
+        self._seeded()
         stale = {"api": "api-1", "page": self.own(0)["AsyncAPI"]["id"]}
         self.drop("api-docs/batch-status.yaml")
         self.document("telemetry")
@@ -1283,7 +1283,7 @@ class Documents(Portals):
     def test_a_details_file_that_is_gone_takes_the_homepages_of_the_apis_and_leaves_the_documents_alone(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         self.drop("api-details.md")
         self.run_seed()
         self.assertEqual((sorted(self.own(0)), sorted(self.own(1))), (["AsyncAPI"], []))
@@ -1292,7 +1292,7 @@ class Documents(Portals):
     def test_two_listings_of_one_api_make_its_pages_once_and_one_that_lets_it_go_does_not_take_them_from_the_other(self):
         self.document()
         self.file("portal/listings/more.yaml", MORE)
-        self.seeded()
+        self._seeded()
         page = self.own(0)["AsyncAPI"]["id"]
         self.assertEqual(len(self.own(0)), 1)
         self.assertEqual([x["legacy"] for x in common.created() if x["kind"] == "portal-api-page"], [[{"api": "api-1", "page": page}]] * 2)
@@ -1311,7 +1311,7 @@ class Documents(Portals):
                 self.file("portal/api-details.md", DETAILS)
                 if more:
                     self.file("portal/listings/more.yaml", MORE)
-                self.seeded()
+                self._seeded()
                 shown = {name: page["id"] for name, page in self.own(0).items()}
                 self.drop("listings/feeds.yaml")
                 if not more:
@@ -1327,7 +1327,7 @@ class Documents(Portals):
     def test_a_removal_deletes_the_pages_of_the_apis_by_id_and_the_pages_of_the_menu_cost_no_call(self):
         self.document()
         self.file("portal/api-details.md", DETAILS)
-        self.seeded()
+        self._seeded()
         records = common.created()
         legacy = next(x for x in records if x["kind"] == "portal-api-page")["legacy"]
         apim_portal.remove(records)
@@ -1340,7 +1340,7 @@ class Documents(Portals):
 
     def test_a_removal_goes_on_when_the_api_and_its_pages_are_gone_already(self):
         self.document()
-        self.seeded()
+        self._seeded()
         self.world.own["mallard"]["api-1"].clear()
         self.world.apis["mallard"] = APIS[1:]
         apim_portal.remove(common.created())
@@ -1348,7 +1348,7 @@ class Documents(Portals):
 
     def test_a_removal_with_an_environment_that_is_gone_deletes_no_page(self):
         self.document()
-        self.seeded()
+        self._seeded()
         records = common.created()
         self.world.environments.pop("mallard")
         apim_portal.remove(records)
@@ -1356,7 +1356,7 @@ class Documents(Portals):
         self.assertIn("✓ Deleted portal-api-page 'mallard: mallard-feeds': its environment is gone", self.output())
 
     def test_a_record_from_before_the_pages_of_the_apis_has_none_and_a_run_that_makes_none_leaves_it_as_it_is(self):
-        self.seeded()
+        self._seeded()
         records = common.created()
         for x in records:
             x.pop("legacy", None)
@@ -1394,7 +1394,7 @@ class Occupied(Portals):
         self.assertIn("default", self.world.items["mallard"])
 
     def test_a_portal_that_is_there_is_never_cleared(self):
-        self.seeded()
+        self._seeded()
         self.made("Guides")
         self.run_seed()
         self.assertNotIn("DELETE", [c.method for c in self.platform.calls])
@@ -1408,7 +1408,7 @@ class Taken(Portals):
                  "portal-page": ("mallard-guide", "Portal page")}
         for kind, (hrid, what) in cases.items():
             with self.subTest(kind=kind):
-                self.seeded()
+                self._seeded()
                 common.save_created([x for x in common.created() if x["kind"] != kind])   # the platform has it, the record does not
                 with self.assertRaisesRegex(SeedError, f"^{what} {hrid} in mallard: the hrid is taken by one the seed did not create$"):
                     self.run_seed()
@@ -1621,7 +1621,7 @@ class Environments(Portals):
 
     def test_two_environments_are_seeded_by_a_second_run_with_no_change(self):
         self.two()
-        self.seeded()
+        self._seeded()
         self.assertEqual(self.run_seed(), [])
 
     def test_the_same_hrid_in_two_environments_is_two_objects(self):
@@ -1719,7 +1719,7 @@ class Removal(Portals):
     two = Environments.two
 
     def test_it_deletes_the_listings_the_pages_the_portal_then_the_theme_by_hrid(self):
-        self.seeded()
+        self._seeded()
         self.world.put("mallard", "page", "mallard-portal", {"hrid": "not-mine", "name": "N", "type": "GRAVITEE_MARKDOWN",
                                                               "content": "x", "area": "TOP_NAVBAR"})   # the seed did not make it
         self.platform.calls.clear()
@@ -1731,20 +1731,20 @@ class Removal(Portals):
         self.assertEqual([k for k in self.world.store if k[1] in ("theme", "portal")], [])
 
     def test_what_is_gone_already_counts_as_deleted(self):
-        self.seeded()
+        self._seeded()
         self.worlds({"mallard": "Mallard"})
         apim_portal.remove(common.created())
         self.assertIn("✓ Deleted portal 'mallard: mallard-portal'", self.output())
 
     def test_a_refused_delete_stops_the_removal(self):
-        self.seeded()
+        self._seeded()
         self.platform.add({("DELETE", f"{AUTO}/mallard/portals/mallard-portal"): (403, {"message": "no"})})
         with self.assertRaisesRegex(SeedError, "Portal mallard-portal in mallard: HTTP 403"):
             apim_portal.remove(common.created())
 
     def test_what_an_environment_that_is_gone_held_is_left_one_line_each_and_the_other_environments_are_removed(self):
         self.two()
-        self.seeded()
+        self._seeded()
         records = common.created()
         self.world.environments.pop("mallard")   # the platform answers 400 to every route of an environment it does not have
         apim_portal.remove(records)
@@ -1757,7 +1757,7 @@ class Removal(Portals):
 
     def test_each_record_is_removed_in_its_own_environment(self):
         self.two()
-        self.seeded()
+        self._seeded()
         apim_portal.remove(common.created())
         self.assertEqual({c.path.split("/environments/")[1].split("/")[0] for c in self.platform.calls if c.method == "DELETE"},
                          {"fern", "mallard"})

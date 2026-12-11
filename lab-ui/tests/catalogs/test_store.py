@@ -1150,14 +1150,14 @@ class Reading(Remote):
 
     def test_a_subject_is_cleaned_and_clipped(self):
         long = "Make the thing that the people use do more of what they asked for in the first place " * 2
-        tip = self.commits(long, "Two\tspaces\x1b[31m red\x07 and‮ bidi", "   Padded   subject   ")
+        tip = self.commits(long, "Two\tspaces\x1b[31m red\x07 and\u202e bidi", "   Padded   subject   ")
         found = store.log(self.store, self.tip, tip, ["addons/echo"])
         self.assertEqual(found[0], "Padded subject")
         self.assertEqual(found[1], "Two spaces [31m red and bidi")
         self.assertTrue(150 < len(found[2]) <= 160, len(found[2]))
         self.assertTrue(found[2].startswith("Make the thing") and found[2].endswith("…"))
         for subject in found:
-            self.assertFalse(re.search(r"[\x00-\x1f\x7f‮]", subject), repr(subject))
+            self.assertFalse(re.search(r"[\x00-\x1f\x7f\u202e]", subject), repr(subject))
 
     def test_a_signature_check_that_the_person_asked_git_for_is_not_part_of_the_subjects(self):
         """`log.showSignature` in the configuration of the person prints gpg's lines among the subjects, and runs gpg for

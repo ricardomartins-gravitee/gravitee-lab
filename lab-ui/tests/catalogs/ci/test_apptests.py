@@ -109,7 +109,7 @@ class Files(Case):
     def test_the_guide_is_the_playgrounds_two_folders_above_the_app(self):
         folder = self.app({"guide.md": "# Guide", "apps/web/Dockerfile": ""})
         self.assertEqual(apptests.guide_of(os.path.join(folder, "apps", "web")), os.path.realpath(os.path.join(folder, "guide.md")))
-        self.assertEqual(apptests.guide_of("/nonexistent/apps/web"), None)
+        self.assertIsNone(apptests.guide_of("/nonexistent/apps/web"))
         self.assertEqual(apptests.guide_of(os.path.join(folder, "apps", "web"), folder), os.path.realpath(os.path.join(folder, "guide.md")))
 
     def test_a_guide_that_is_a_link_is_none(self):

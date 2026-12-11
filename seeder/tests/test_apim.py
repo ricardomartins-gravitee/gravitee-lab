@@ -352,7 +352,7 @@ class Playground(Seed):
     def record(self, name):
         return next(x for x in common.created() if x["name"] == name)
 
-    def keys(self):
+    def _keys(self):
         return {s["id"]: s["customApiKey"] for s in self.apim.subscriptions.values() if "customApiKey" in s}
 
 
@@ -493,9 +493,9 @@ class SecondRun(Converged):
         self.assertIn("API up to date: ACME LLM", self.output())
 
     def test_a_second_run_ends_with_the_same_objects_ids_and_keys(self):
-        before = (dict(self.apim.apis), dict(self.apim.applications), self.keys(), list(self.apim.deployed), common.created())
+        before = (dict(self.apim.apis), dict(self.apim.applications), self._keys(), list(self.apim.deployed), common.created())
         self.run_seed()
-        self.assertEqual((dict(self.apim.apis), dict(self.apim.applications), self.keys(), list(self.apim.deployed), common.created()), before)
+        self.assertEqual((dict(self.apim.apis), dict(self.apim.applications), self._keys(), list(self.apim.deployed), common.created()), before)
 
     def test_an_api_that_does_not_run_is_started_again_without_a_new_import(self):
         self.apim.apis["rest-id"]["state"] = "STOPPED"
@@ -641,10 +641,10 @@ class ChangedDefinition(Converged):
         self.assertEqual(self.record("ACME LLM")["id"], "llm-id")
 
     def test_a_replaced_api_gets_its_subscriptions_again_with_the_same_key(self):
-        keys = self.keys()
+        keys = self._keys()
         self.env(TARGET="http://another:11434")
         self.run_seed()
-        self.assertEqual(sorted(self.keys().values()), sorted(keys.values()))
+        self.assertEqual(sorted(self._keys().values()), sorted(keys.values()))
         self.assertEqual(len(self.apim.subscriptions), 2)
 
     def test_an_api_that_can_be_updated_is_updated_in_place_and_deployed_once(self):
@@ -657,7 +657,7 @@ class ChangedDefinition(Converged):
 
     def test_an_api_whose_update_fails_on_the_platform_is_never_deleted(self):
         """A 500 of a type that can be updated is the platform's trouble: the API keeps its keys, its subscriptions, its record."""
-        before, keys = self.record("Open API")["digest"], self.keys()
+        before, keys = self.record("Open API")["digest"], self._keys()
         self.platform.add({("PUT", V2 + "/apis/rest-id/_import/definition"): (500, {"message": "A technical error occurred"})})
         self.edit("apim/apis/rest.json", lambda text: text.replace('"name": "Open API"', '"name": "Open API", "description": "new"'))
         since = len(self.platform.calls)
@@ -666,7 +666,7 @@ class ChangedDefinition(Converged):
         changes = [(c.method, c.path) for c in self.platform.calls[since:] if c.method != "GET"]
         self.assertEqual(set(changes), {("PUT", V2 + "/apis/rest-id/_import/definition")}, "asked again, never stopped nor deleted")
         self.assertIn("rest-id", self.apim.apis)
-        self.assertEqual((self.record("Open API")["digest"], self.keys()), (before, keys))
+        self.assertEqual((self.record("Open API")["digest"], self._keys()), (before, keys))
 
     def test_an_update_that_fails_for_another_reason_stops_the_seed_and_keeps_the_digest(self):
         before = self.record("Open API")["digest"]
@@ -773,7 +773,7 @@ class Controlled(Playground):
         self.seed_files({"apim/apis/llm.json": GUARDED, "controls.yaml": CONTROLS})
         self.env(SEED_PROTECTIONS="off")
 
-    def steps(self):
+    def _steps(self):
         """{(phase, step): enabled} of the LLM proxy, as APIM holds them."""
         return {(phase, step["name"]): step.get("enabled", True)
                 for flow in self.apim.apis["llm-id"]["flows"] for phase in ("request", "response") for step in flow[phase]}
@@ -783,7 +783,7 @@ class Controlled(Playground):
         api = self.apim.apis["llm-id"]
         next(step for step in api["flows"][0][phase] if step["name"] == name)["enabled"] = enabled
 
-    def deployed(self):
+    def _deployed(self):
         return self.apim.apis["llm-id"]["deploymentState"] == "DEPLOYED"
 
 
@@ -791,7 +791,7 @@ class FirstRunControlled(Controlled):
 
     def test_the_api_is_imported_with_the_steps_of_its_controls_off_and_the_others_on(self):
         self.run_seed()
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
         self.assertEqual(self.apim.deployed.count("llm-id"), 1, "one import, one deployment: nothing is put back after it")
         self.assertEqual(self.apim.apis["llm-id"]["flows"], self.apim.apis["llm-id"]["definition"]["api"]["flows"],
                          "what it holds is what was imported")
@@ -833,11 +833,11 @@ class StartingTheLessonsOver(ControlledConverged):
         self.switch("request", "Prompt guard rails", True)
         self.switch("request", "PII filtering", True)
         self.apim.apis["llm-id"]["deploymentState"] = "DEPLOYED"
-        before = (dict(self.keys()), dict(self.apim.apis["llm-id"]["definition"]), self.record("ACME LLM")["digest"])
+        before = (dict(self._keys()), dict(self.apim.apis["llm-id"]["definition"]), self.record("ACME LLM")["digest"])
         self.assertEqual(self.run_seed(), IN_PLACE)
-        self.assertEqual(self.steps(), UNPROTECTED)
-        self.assertTrue(self.deployed())
-        self.assertEqual((self.keys(), self.apim.apis["llm-id"]["definition"], self.record("ACME LLM")["digest"]), before,
+        self.assertEqual(self._steps(), UNPROTECTED)
+        self.assertTrue(self._deployed())
+        self.assertEqual((self._keys(), self.apim.apis["llm-id"]["definition"], self.record("ACME LLM")["digest"]), before,
                          "not replaced: its keys, its subscriptions and its digest are the same")
         self.assertIn("Controls of ACME LLM put back, off: guard, pii", self.output())
         self.assertEqual(self.run_seed(), [])
@@ -846,37 +846,37 @@ class StartingTheLessonsOver(ControlledConverged):
         digest = self.record("ACME LLM")["digest"]
         self.env(SEED_PROTECTIONS="on")
         self.assertEqual(self.run_seed(), IN_PLACE)
-        self.assertEqual(self.steps(), PROTECTED)
+        self.assertEqual(self._steps(), PROTECTED)
         self.assertEqual(self.record("ACME LLM")["digest"], digest)
         self.assertEqual(self.run_seed(), [])
         self.env(SEED_PROTECTIONS="off")
         self.assertEqual(self.run_seed(), IN_PLACE)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
         self.assertEqual(self.apim.deployed.count("llm-id"), 3, "once for each of the three states, never for a run that changed nothing")
 
     def test_a_state_someone_saved_without_deploying_is_not_the_state_the_gateway_has(self):
         """Switched off again by hand after being deployed on: the saved steps are right and the gateway still runs them."""
         self.apim.apis["llm-id"]["deploymentState"] = "NEED_REDEPLOY"
         self.assertEqual(self.run_seed(), [("POST", V2 + "/apis/llm-id/deployments")])
-        self.assertTrue(self.deployed())
+        self.assertTrue(self._deployed())
 
     def test_a_step_someone_saved_on_without_deploying_is_off_again_and_deployed(self):
         self.switch("request", "Prompt guard rails", True)
         self.apim.apis["llm-id"]["deploymentState"] = "NEED_REDEPLOY"
         self.assertEqual(self.run_seed(), IN_PLACE)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
 
     def test_a_step_no_control_names_is_left_as_someone_made_it(self):
         self.switch("request", "Semantic cache", False)
         self.assertEqual(self.run_seed(), [])
-        self.assertIs(self.steps()[("request", "Semantic cache")], False)
+        self.assertIs(self._steps()[("request", "Semantic cache")], False)
 
     def test_a_step_someone_renamed_in_the_console_is_a_proxy_imported_again_from_its_file(self):
         self.apim.apis["llm-id"]["flows"][0]["request"][0]["name"] = "Guard"
         changes = self.run_seed()
         self.assertIn(("DELETE", V2 + "/apis/llm-id"), changes)
         self.assertEqual(changes.count(("POST", V2 + "/apis/_import/definition")), 1)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
         self.assertIn("! ACME LLM: control guard: no request step named 'Prompt guard rails'", self.output())
         self.assertEqual(self.run_seed(), [])
 
@@ -884,7 +884,7 @@ class StartingTheLessonsOver(ControlledConverged):
         self.apim.apis["llm-id"]["flows"] = []
         changes = self.run_seed()
         self.assertIn(("DELETE", V2 + "/apis/llm-id"), changes)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
 
     def refuse_the_update(self, *answers):
         """A guard rail someone switched on, and a platform that answers the update of the entity with `answers` (a status,
@@ -912,7 +912,7 @@ class StartingTheLessonsOver(ControlledConverged):
                 before, slept = len(self.platform.calls), len(self.clock.sleeps)
                 changes = self.run_seed()
                 self.assertIn(("DELETE", V2 + "/apis/llm-id"), changes)
-                self.assertEqual(self.steps(), UNPROTECTED)
+                self.assertEqual(self._steps(), UNPROTECTED)
                 asked = [(c.method, c.path) for c in self.platform.calls[before:]]
                 self.assertEqual(asked[:asked.index(("DELETE", V2 + "/apis/llm-id"))].count(("PUT", V2 + "/apis/llm-id")), 1,
                                  "a platform that does not offer it is not asked again")
@@ -948,7 +948,7 @@ class StartingTheLessonsOver(ControlledConverged):
                 slept = len(self.clock.sleeps)
                 self.assertEqual(self.run_seed(), [("PUT", V2 + "/apis/llm-id")] * (len(failures) + 1) + [("POST", V2 + "/apis/llm-id/deployments")])
                 self.assertEqual(self.clock.sleeps[slept:], [common.RETRY_PAUSE] * len(failures), "it waits between two tries")
-                self.assertEqual(self.steps(), UNPROTECTED)
+                self.assertEqual(self._steps(), UNPROTECTED)
                 self.assertEqual(self.record("ACME LLM")["id"], "llm-id")
                 first = failures[0]
                 said = common.trouble(first, common.TIMEOUT) if isinstance(first, Exception) else f"HTTP {first}"
@@ -999,7 +999,7 @@ class StartingTheLessonsOver(ControlledConverged):
                     slept = len(self.clock.sleeps)
                     self.assertEqual(self.run_seed(), [("PUT", V2 + "/apis/llm-id")] + [("POST", V2 + "/apis/llm-id/deployments")] * deployments)
                     self.assertEqual(self.clock.sleeps[slept:], [common.RETRY_PAUSE] * len(failures))
-                    self.assertEqual(self.steps(), UNPROTECTED)
+                    self.assertEqual(self._steps(), UNPROTECTED)
                     self.assertEqual(self.apim.apis["llm-id"]["deploymentState"], "DEPLOYED")
 
     def test_a_read_or_a_deployment_that_gets_no_answer_or_a_refusal_stops_the_seed_and_replaces_nothing(self):
@@ -1033,13 +1033,13 @@ class StartingTheLessonsOver(ControlledConverged):
         self.assertEqual(self.run_seed(), [("PUT", V2 + "/apis/llm-id"), ("POST", V2 + "/apis/llm-id/deployments"),
                                            ("POST", V2 + "/apis/llm-id/_start")])
         self.assertEqual(self.apim.deployed.count("llm-id"), deployed + 1)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
 
     def test_a_changed_file_still_replaces_the_api_and_imports_it_with_the_mode_applied(self):
         self.env(TARGET="http://another:11434")
         changes = self.run_seed()
         self.assertIn(("DELETE", V2 + "/apis/llm-id"), changes)
-        self.assertEqual(self.steps(), UNPROTECTED)
+        self.assertEqual(self._steps(), UNPROTECTED)
         self.assertEqual(self.run_seed(), [])
 
     def test_a_deployment_of_a_control_is_waited_for_when_asked_until_the_gateway_has_taken_it(self):
@@ -1084,17 +1084,17 @@ class SubscriptionControlled(Playground):
         changes = self.run_seed()
         self.assertEqual(self.dev(), ["PAUSED"])
         self.assertLess(changes.index(("POST", V2 + "/apis/llm-id/subscriptions")), changes.index(self.route("_pause")))
-        self.assertEqual(list(self.keys().values()), ["dev-key-0001"])
+        self.assertEqual(list(self._keys().values()), ["dev-key-0001"])
         self.assertIn(f"✓ Controls of {DEV} put back, on: kill (subscription paused)", self.output())
         self.assertEqual(self.run_seed(), [])
 
     def test_a_subscription_someone_paused_is_resumed_by_the_next_run_and_keeps_its_id_and_key(self):
         self.run_seed()
-        before = (self.record(DEV)["id"], self.keys())
+        before = (self.record(DEV)["id"], self._keys())
         next(s for s in self.apim.subscriptions.values() if s["planId"] == "llm-id-Developers")["status"] = "PAUSED"
         self.assertEqual(self.run_seed(), [self.route("_resume")])
         self.assertEqual(self.dev(), ["ACCEPTED"])
-        self.assertEqual((self.record(DEV)["id"], self.keys()), before)
+        self.assertEqual((self.record(DEV)["id"], self._keys()), before)
         self.assertIn(f"✓ Controls of {DEV} put back, off: kill (subscription resumed)", self.output())
 
     def test_the_other_mode_pauses_it_and_the_first_resumes_it(self):
@@ -1170,10 +1170,10 @@ class FailoverControlled(Playground):
         self.run_seed()
         self.failover()["enabled"] = True
         self.apim.apis["llm-id"]["deploymentState"] = "DEPLOYED"
-        keys, digest = dict(self.keys()), self.record("ACME LLM")["digest"]
+        keys, digest = dict(self._keys()), self.record("ACME LLM")["digest"]
         self.assertEqual(self.run_seed(), IN_PLACE)
         self.assertIs(self.failover()["enabled"], False)
-        self.assertEqual((self.keys(), self.record("ACME LLM")["digest"]), (keys, digest), "not replaced")
+        self.assertEqual((self._keys(), self.record("ACME LLM")["digest"]), (keys, digest), "not replaced")
         self.assertIn("Controls of ACME LLM put back, off: outage", self.output())
 
     def test_the_other_mode_switches_it_in_place(self):

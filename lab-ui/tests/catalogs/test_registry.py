@@ -1913,7 +1913,7 @@ class Hostile(Disk):
         self.assertIsNone(registry.config_problem())
         registry.write_config(registry.read_config())
         self.assertEqual((self.root / ".lab/catalogs.json").read_bytes(), written)   # and the same each time
-        self.lockfile(**{"acme-hub": lock_entry(name="Hub\ud800‮!", note="\ud800")})
+        self.lockfile(**{"acme-hub": lock_entry(name="Hub\ud800\u202e!", note="\ud800")})
         self.assertEqual(registry.lock_of("acme-hub")["name"], "Hub!")
         registry.set_lock("acme-hub", error="timeout")
         self.assertEqual(registry.lock_of("acme-hub")["note"], "\ud800")

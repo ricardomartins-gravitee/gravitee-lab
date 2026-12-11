@@ -193,7 +193,7 @@ def text_of(data: bytes) -> str:
 def garbled(text: str) -> bool:
     """Whether a decoded file is mostly not UTF-8 (a quarter or more of it is the replacement character): an image, a font,
     an archive. Random bytes spell every invisible character by chance, so ST11 leaves such a file alone when it holds NULs."""
-    return text.count("�") * 4 >= len(text) > 0
+    return text.count("\ufffd") * 4 >= len(text) > 0
 
 
 def line_of(offsets: List[int], position: int) -> int:
