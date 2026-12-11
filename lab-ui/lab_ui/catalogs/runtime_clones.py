@@ -242,11 +242,12 @@ def _volumes(config, inspected, resources):
                 if spec.get("Driver") != "local" or spec.get("Options") or not users <= ids:
                     raise ValueError("An anonymous volume is not exclusive local storage; cloning is held")
                 volumes[mount["Name"]] = "clone-" + key + "-" + hashlib.sha256(mount["Destination"].encode()).hexdigest()[:8]
-            if not declared:
-                volume = volumes[mount["Name"]]
-                config.setdefault("volumes", {})[volume] = {}
-                config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
-                    "target": mount["Destination"], "read_only": not mount["RW"]})
+            if declared:
+                continue
+            volume = volumes[mount["Name"]]
+            config.setdefault("volumes", {})[volume] = {}
+            config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
+                "target": mount["Destination"], "read_only": not mount["RW"]})
     return volumes
 
 

@@ -193,10 +193,11 @@ def select(unit: Loaded) -> Selection:
     wave_of = {name: at for at, wave in enumerate(waves) for name in wave}
     for name in sorted(once & set(wave_of)):
         first = min((wave_of[each] for each in kept if each in wave_of and name in completed(services[each])), default=None)
-        if first is not None and wave_of[name] < first:
-            waves[wave_of[name]].remove(name)
-            waves[first].append(name)
-            wave_of[name] = first
+        if not (first is not None and wave_of[name] < first):
+            continue
+        waves[wave_of[name]].remove(name)
+        waves[first].append(name)
+        wave_of[name] = first
     waves = [wave for wave in waves if wave]
     return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
 

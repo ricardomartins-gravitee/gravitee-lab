@@ -100,7 +100,7 @@
       <output class="sr-only" id="job-said"></output>
       <button class="activity meter" id="activity" hidden>
         <span class="activity-icon"></span><span id="activity-text"></span>
-        <span class="progress" data-progress="job" role="progressbar" aria-label="Activity progress" aria-valuemin="0" aria-valuemax="100" hidden><span></span></span>
+        <span class="progress" data-progress="job" hidden><progress class="sr-only" max="100" aria-label="Activity progress"></progress><span aria-hidden="true"></span></span>
       </button>
       <div class="sidebar-tools">
         <button class="icon-btn" id="welcome" aria-label="How Gravitee Lab works" data-tip="How Gravitee Lab works"><svg aria-hidden="true" focusable="false"><use href="#i-info"/></svg></button>
@@ -112,7 +112,8 @@
 
   <!-- Each page fills its own section -->
   <main id="content" tabindex="-1">
-    <div class="banner" id="banner" role="status" hidden></div>
+    <output class="sr-only" id="banner-said"></output>
+    <div class="banner" id="banner" hidden></div>
     <div class="boot" id="boot"></div>
     <section class="page" id="page-dashboard" hidden></section>
     <section class="page" id="page-playgrounds" hidden></section>
@@ -146,7 +147,7 @@
       <h2 class="drawer-title" id="job-title">Activity</h2>
       <span class="sub" id="job-time"></span>
       <div class="drawer-progress" id="job-progress" hidden>
-        <span class="progress" data-progress="job" role="progressbar" aria-label="Activity progress" aria-valuemin="0" aria-valuemax="100" hidden><span></span></span>
+        <span class="progress" data-progress="job" hidden><progress class="sr-only" max="100" aria-label="Activity progress"></progress><span aria-hidden="true"></span></span>
       </div>
       <button class="icon-btn" id="drawer-close" aria-label="Close" data-tip="Close"><svg aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
     </div>

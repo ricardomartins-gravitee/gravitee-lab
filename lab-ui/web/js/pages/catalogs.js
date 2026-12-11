@@ -92,7 +92,8 @@ const IMPACT = [["removed", "removed", "err"], ["renamed", "renamed", ""], ["new
 function impactHtml(impact) {
   return IMPACT.filter(([key]) => (impact?.[key] || []).length).map(([key, word, tone]) => {
     const items = impact[key], names = items.map((it) => (it.was ? `${it.was} → ${it.name}` : it.name)).join(", ");
-    return `<span class="pill${tone === "err" ? " err" : tone === "ok" ? " ok" : ""}" data-tip="${esc(names)}">${items.length} ${word}</span>`;
+    const cls = tone ? " " + tone : "";
+    return `<span class="pill${cls}" data-tip="${esc(names)}">${items.length} ${word}</span>`;
   }).join("");
 }
 
@@ -107,13 +108,20 @@ function actions(row) {
   // its paint)
   const other = ["update", "check"].includes(requested(row)) ? "" : working(row);
   const at = `catalog-op:${row.id}`;
+  const named = (action) => esc(`${action} ${row.name}`);
   let button = "";
-  if (row.kind === "suggested") button = actionButton({ key: `catalog-op:${row.id ?? row.url}`, verb: "add", label: "Add", cls: "act", attrs: `data-add aria-label="${esc(`Add ${row.name}`)}"${off(git)}` });
-  // Update opens what it changes first: the chevron after the word says it opens something
-  else if (updates(row)) button = actionButton({ key: at, verb: ["update", "check"], label: "Update", icon: "chevron", cls: "act opens", attrs: `data-update aria-haspopup="dialog" aria-label="${esc(`Update ${row.name}`)}"${off(other)}` });
-  else if (retries(row)) button = `<button type="button" class="btn act" data-retry aria-label="${esc(`Try again, ${row.name}`)}"${off(git || working(row))}>Try again</button>`;
+  if (row.kind === "suggested") {
+    button = actionButton({ key: `catalog-op:${row.id ?? row.url}`, verb: "add", label: "Add", cls: "act",
+      attrs: `data-add aria-label="${named("Add")}"${off(git)}` });
+  } else if (updates(row)) {
+    // The chevron says that Update opens a preview.
+    button = actionButton({ key: at, verb: ["update", "check"], label: "Update", icon: "chevron", cls: "act opens",
+      attrs: `data-update aria-haspopup="dialog" aria-label="${named("Update")}"${off(other)}` });
+  } else if (retries(row)) {
+    button = `<button type="button" class="btn act" data-retry aria-label="${named("Try again,")}"${off(git || working(row))}>Try again</button>`;
+  }
   const more = menu(row).length
-    ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(`More for ${row.name}`)}" aria-haspopup="true">${icon("more")}</button>` : GAP;
+    ? `<button class="icon-btn" data-more data-tip="More" aria-label="${named("More for")}" aria-haspopup="true">${icon("more")}</button>` : GAP;
   return `${button}<span class="row-icons">${more}</span>`;
 }
 
@@ -144,13 +152,19 @@ function about(row) {
   const git = row.kind === "git", folder = row.kind === "folder", uses = !row.listed && (row.uses_machine || []).length > 0;
   const where = row.address ? `<code>${esc(row.address)}</code>${copyButton(row.url || row.address, "Copy the address")}` : "";
   const count = Number(row.ignored) || 0;
+  const access = row.audience === "public" ? "Public" : "Private";
+  const gitFacts = git ? fact("Version", row.version && mono(row.version)) + fact("Commit", row.commit && mono(String(row.commit).slice(0, 7)))
+    + fact("Updated", esc(old(row.updated))) + fact("Checked", esc(old(row.checked)))
+    + fact("Access", row.audience && access + info(ACCESS, "Access")) : "";
+  const host = row.host === "allowed" ? "Allowed" : "Not allowed";
+  const local = (git || folder) && uses ? fact("Uses this machine", host + info(usesCard(row.uses_machine), "Uses this machine")) : "";
+  const noun = count === 1 ? "file" : "files";
+  const ignored = count ? fact("Ignored", `${count} ${noun}${info(IGNORED, "Ignored")}`) : "";
   return `<section class="panel">${heading("About")}${row.description ? '<p class="panel-row">' + esc(row.description) + "</p>" : ""}
     ${fact("Address", where)}
-    ${git ? fact("Version", row.version && mono(row.version)) + fact("Commit", row.commit && mono(String(row.commit).slice(0, 7)))
-      + fact("Updated", esc(old(row.updated))) + fact("Checked", esc(old(row.checked)))
-      + fact("Access", row.audience && `${esc(row.audience === "public" ? "Public" : "Private")}${info(ACCESS, "Access")}`) : ""}
-    ${(git || folder) && uses ? fact("Uses this machine", `${row.host === "allowed" ? "Allowed" : "Not allowed"}${info(usesCard(row.uses_machine), "Uses this machine")}`) : ""}
-    ${count ? fact("Ignored", `${count} ${count === 1 ? "file" : "files"}${info(IGNORED, "Ignored")}`) : ""}</section>`;
+    ${gitFacts}
+    ${local}
+    ${ignored}</section>`;
 }
 
 // The playgrounds imported from a file and kept as catalogs of their own: one place to the person, Imported, which lists each of them with its
@@ -176,8 +190,11 @@ const more = (attr, label) => `<button class="icon-btn panel-more" ${attr} data-
 
 function members(row) {
   if (row.kind !== "imports" || !row.members.length) return "";
-  const line = (m) => `<div class="panel-row panel-fact" data-member="${esc(m.id)}"><span>${esc(m.name)}</span><span class="panel-value">${
-    total(m.counts)} ${total(m.counts) === 1 ? "item" : "items"}${menu(m).length ? more("data-member-more", `More for ${m.name}`) : ""}</span></div>`;
+  const line = (m) => {
+    const count = total(m.counts), noun = count === 1 ? "item" : "items";
+    const actions = menu(m).length ? more("data-member-more", `More for ${m.name}`) : "";
+    return `<div class="panel-row panel-fact" data-member="${esc(m.id)}"><span>${esc(m.name)}</span><span class="panel-value">${count} ${noun}${actions}</span></div>`;
+  };
   return `<section class="panel">${heading("Imports")}${row.members.map(line).join("")}</section>`;
 }
 
@@ -186,8 +203,10 @@ function kept(row) {
   if (!list.length) return "";
   const line = (k) => {
     const names = k.items.map((one) => one.name).join(", ");
-    return `<div class="panel-row panel-fact" data-kept="${esc(k.folder)}"><span>${esc(names)}</span><span class="panel-value">${
-      esc([k.personal !== true ? `From ${k.from}` : "", old(k.at)].filter(Boolean).join(", "))}${more("data-kept-more", `More for the settings kept of ${names}`)}</span></div>`;
+    const source = k.personal !== true ? `From ${k.from}` : "";
+    const when = [source, old(k.at)].filter(Boolean).join(", ");
+    const actions = more("data-kept-more", `More for the settings kept of ${names}`);
+    return `<div class="panel-row panel-fact" data-kept="${esc(k.folder)}"><span>${esc(names)}</span><span class="panel-value">${esc(when)}${actions}</span></div>`;
   };
   return `<section class="panel">${heading("Kept settings")}${list.map(line).join("")}</section>`;
 }
@@ -216,8 +235,11 @@ function holds(row) {
     return at > 0 ? fact(text.slice(0, at), esc(text.slice(at + 2))) : fact(text, "&nbsp;");
   });
   if (!kinds.length && !blocked.length && !problems.length) return "";
-  const lists = kinds.map(([kind, name]) => `<div class="panel-row panel-fact"><span>${name}</span><span><button type="button" class="text-link" data-holds="${kind}"
-    aria-label="${esc(`Show ${row.counts[kind]} ${name.toLowerCase()}`)}">${row.counts[kind]}</button></span></div>`);
+  const lists = kinds.map(([kind, name]) => {
+    const count = row.counts[kind], label = `Show ${count} ${name.toLowerCase()}`;
+    return `<div class="panel-row panel-fact"><span>${name}</span><span><button type="button" class="text-link" data-holds="${kind}"
+    aria-label="${esc(label)}">${count}</button></span></div>`;
+  });
   return `<section class="panel">${lists.length ? heading("Holds") + lists.join("") : ""}${blocked.length || problems.length ? heading("Cannot run") + blocked.join("") + problems.join("") : ""}</section>`;
 }
 
@@ -226,7 +248,9 @@ function holds(row) {
 // Why stopping the allowance waits: an item that uses this machine is on (the server's `held` is for updating, going back and removing)
 function allowHeld(row) {
   const on = (row.uses_machine || []).map((u) => ["addon", "setup", "playground"].map((kind) => store.item(kind, u.id)).find(Boolean)).find((x) => x?.on || x?.up);
-  return on ? `${on.up ? "Stop" : "Turn off"} ${on.name} first` : "";
+  if (!on) return "";
+  const say = on.up ? "Stop" : "Turn off";
+  return `${say} ${on.name} first`;
 }
 
 // A request on a row: what it answers is said in the toast of its word, a refusal in the server's words. Its key is quiet: no button shows how
@@ -262,8 +286,15 @@ function menu(row) {
   const git = row.kind === "git", wait = offline(), held = row.held || {}, items = [], doing = working(row);
   // An entry that asks something of the Lab waits while the Lab is offline or a request is at work on the row, and says which
   const hold = (why) => ({ disabled: !!(wait || doing || why), reason: wait || doing || why });
-  if (git && !installed(row)) items.push({ label: "Try again", ...hold(downloading(row) ? "Downloading" : noGit() ? NO_GIT : ""), onSelect: () => tryAgain(row.id) });
-  else if (git) items.push({ label: "Check again", ...hold(noGit() ? NO_GIT : ""), onSelect: () => check(row) });
+  if (git) {
+    const gitWait = noGit() ? NO_GIT : "";
+    if (installed(row)) {
+      items.push({ label: "Check again", ...hold(gitWait), onSelect: () => check(row) });
+    } else {
+      const retryWait = downloading(row) ? "Downloading" : gitWait;
+      items.push({ label: "Try again", ...hold(retryWait), onSelect: () => tryAgain(row.id) });
+    }
+  }
   if (git) {
     const on = row.auto !== false;
     items.push({ label: on ? "Stop checking automatically" : "Check automatically", ...hold(""),
@@ -279,7 +310,11 @@ function menu(row) {
   // Where the Lab keeps an imported playground is its own business: no repository to open, no address to copy
   if (web && !row.imported) items.push({ label: "Open repository", href: web });
   if (!row.imported) items.push({ label: "Copy address", onSelect: () => copyAddress(row.url || row.address) });
-  if (git) items.push({ label: "Go back to previous version", ...hold(row.has_previous ? (held.undo === "No previous version" ? "" : held.undo) : "No previous version"), onSelect: () => openGoBack(row) });
+  if (git) {
+    const unavailable = "No previous version";
+    const reason = held.undo === unavailable ? "" : held.undo;
+    items.push({ label: "Go back to previous version", ...hold(row.has_previous ? reason : unavailable), onSelect: () => openGoBack(row) });
+  }
   if (row.state?.key === "damaged") items.push({ label: "Repair", ...hold(""), onSelect: () => repair(row) });
   if (items.length) items.push({ separator: true });   // Remove apart from what comes before it, when anything does
   items.push({ label: "Remove", danger: true, ...hold(held.remove), onSelect: () => openRemove(row) });

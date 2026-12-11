@@ -299,10 +299,11 @@ def _walk(base, rel, problems, machine):
     found, seen, todo = [], 0, [rel]
     parts = rel.split("/") if rel else []
     for number in range(1, len(parts)):   # a link on the way to it leads out of the folder
-        if os.path.islink(os.path.join(base, *parts[:number])):
-            problems.append(f"{'/'.join(parts[:number])} is a link. Fix: copy the folder itself; a catalog installs "
-                            "no link.")
-            return found
+        if not os.path.islink(os.path.join(base, *parts[:number])):
+            continue
+        problems.append(f"{'/'.join(parts[:number])} is a link. Fix: copy the folder itself; a catalog installs "
+                        "no link.")
+        return found
     while todo:
         here = todo.pop()
         full = os.path.join(base, here) if here else base

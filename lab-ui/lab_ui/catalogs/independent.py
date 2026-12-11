@@ -60,10 +60,11 @@ def read(pid):
         config = _configuration(pid)
         versions = config.get(VERSIONS, {})
         for key, tag in versions.items():
-            if key in value["services"] and key in config["services"]:
-                service = value["services"][key]
-                service["image"] = config["services"][key]["image"]
-                service.setdefault("display", {})["tag"] = tag
+            if not (key in value["services"] and key in config["services"]):
+                continue
+            service = value["services"][key]
+            service["image"] = config["services"][key]["image"]
+            service.setdefault("display", {})["tag"] = tag
         proof = value.get("tested") or {}
         for variable, key in proof.get("services", {}).items():
             if key in versions:
@@ -371,10 +372,11 @@ def _config(pid, gathered, previous, dry_run=False, snapshot=None):
                 or service.get("devices") or any(service.get(key) == "host" for key in ("pid", "ipc", "uts"))):
             raise ValueError("Sandboxes require their own networks and mounts")
         for key, network in (service.get("networks") or {}).items():
-            if old_name:
-                network = network or {}
-                network.setdefault("aliases", []).append(old_name)
-                service["networks"][key] = network
+            if not old_name:
+                continue
+            network = network or {}
+            network.setdefault("aliases", []).append(old_name)
+            service["networks"][key] = network
         for index, port in enumerate(service.get("ports", [])):
             original = str(port.get("published") or "0")
             if not original.isdigit():
@@ -528,10 +530,11 @@ def _record(pid, gathered, config, ports, binds, previous=None):
         if not saved:
             continue
         versions[variable] = saved[0]
-        if not variable.endswith("_REGISTRY"):
-            service_name = layers.service_of(gathered["found"], variable)[0]
-            if service_name in value["services"]:
-                judged[variable] = service_name
+        if variable.endswith("_REGISTRY"):
+            continue
+        service_name = layers.service_of(gathered["found"], variable)[0]
+        if service_name in value["services"]:
+            judged[variable] = service_name
     value["tested"] = {"versions": versions, "services": judged}
     value["location"] = _location(value)
     for key in ("clone_pending", "cloned_from", "previous_directory"):

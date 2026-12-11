@@ -101,7 +101,11 @@ const still = () => !!motion?.matches;
 // Docker's settings say it; the disk and Docker's data in decimal ones, as Finder and `docker system df` do.
 const gb = (bytes, binary = false) => (bytes / (binary ? 2 ** 30 : 1e9)).toFixed(1);
 
-const percent = (value) => (known(value) ? `${value < 10 ? value.toFixed(1) : Math.round(value)}%` : "—");
+function percent(value) {
+  if (!known(value)) return "—";
+  const number = value < 10 ? value.toFixed(1) : Math.round(value);
+  return `${number}%`;
+}
 
 // The rows of a block, one element each, kept from one draw to the next (keyed): a row that changes writes itself, and the
 // others keep the hover, the focus and an open menu. Each is {key, cls, html}.
@@ -114,7 +118,11 @@ function drawRows(el, rows) {
 
 // --- Versions ---------------------------------------------------------------------------
 
-const version = (value, muted = false) => (value ? `<span class="s-version${muted ? " muted" : ""}">${esc(value)}</span>` : NONE);
+function version(value, muted = false) {
+  if (!value) return NONE;
+  const tone = muted ? " muted" : "";
+  return `<span class="s-version${tone}">${esc(value)}</span>`;
+}
 
 // A version against the latest of its channel, as the state component: "Update available" in amber when a newer one is out (its
 // popover names it and where it is chosen), "Up to date", muted, when what runs is the newest of its channel (its popover which channel);
@@ -340,8 +348,10 @@ function cloudRow(state) {
   const wrong = platforms.find((p) => checks.has(p.id) && checks.get(p.id).state !== "ok");
   if (wrong) {
     const check = checks.get(wrong.id);
-    const action = asked.has(wrong.id) ? loading("Checking") : check.state === "invalid"
-      ? `<button class="btn" data-account="${esc(wrong.id)}">Replace ${esc(kindOf(wrong).token)}</button>` : `<button class="btn" data-recheck="${esc(wrong.id)}">Check again</button>`;
+    let action;
+    if (asked.has(wrong.id)) action = loading("Checking");
+    else if (check.state === "invalid") action = `<button class="btn" data-account="${esc(wrong.id)}">Replace ${esc(kindOf(wrong).token)}</button>`;
+    else action = `<button class="btn" data-recheck="${esc(wrong.id)}">Check again</button>`;
     const why = platforms.length > 1 && check.message ? `${wrong.name}: ${check.message}` : check.message;
     return row(accounts, accountStatus(check, why), action);
   }
@@ -514,15 +524,19 @@ function memoryBody() {
 // Storage's button counts what Docker stores again (`docker system df`, and Docker's versions with it); its tooltip says how old the count is
 function refreshButton(kept) {
   const age = kept?.read_at ? ago(kept.read_at * 1000) : "";
+  const when = age ? `, counted ${age} ago` : "";
   return actionButton({ key: "dashboard", verb: "refresh", icon: "restart", cls: "icon-btn",
-    attrs: `data-refresh data-tip="Count again${age ? `, counted ${age} ago` : ""}" aria-label="Count storage again"` });
+    attrs: `data-refresh data-tip="Count again${when}" aria-label="Count storage again"` });
 }
 
 // What `docker system df` counts, in the order it lists them: the key of its answer and the name a person reads
 const TYPES = [["images", "Images"], ["containers", "Containers"], ["volumes", "Volumes"], ["cache", "Build cache"]];
 
 // A type's size and what of it no container uses, in the same words in its part's popover and in the popover of what is unused
-const usage = (bytes, unused) => `${size(bytes)}, ${unused ? `${size(unused)} unused` : "all in use"}`;
+function usage(bytes, unused) {
+  const what = unused ? `${size(unused)} unused` : "all in use";
+  return `${size(bytes)}, ${what}`;
+}
 
 // What Docker stores by type, each with what no container uses of it, as `docker system df` says it, and what its tooltip says: its
 // name as a title, its size and how much of it is unused (volumes add that they can hold data). A type that takes nothing has no part.
@@ -548,7 +562,8 @@ function storageBody() {
   const card = { title: unusedWords, text: "What no container uses",
     rows: [{ lines: parts.map((part) => [{ who: part.name }, usage(part.bytes, part.unused)]) }],
     foot: parts.some((part) => part.key === "volumes" && part.unused) ? "Unused volumes can hold data: removing one loses it." : "" };
-  const unused = known(left) ? `<span class="dash-unused muted">${tipHtml(`${unusedWords}<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`, card)}</span>` : "";
+  const unusedLabel = `${unusedWords}<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`;
+  const unused = known(left) ? `<span class="dash-unused muted">${tipHtml(unusedLabel, card)}</span>` : "";
   if (kept) figureHtml = figure(size(kept.total?.size), "in Docker");
   else if (!down() && !failed && (!data || data.pending)) figureHtml = `<span class="dash-figure">${loading("Loading")}</span>`;
   return `<span class="dash-label">Storage</span>${figureHtml}<span class="dash-tail">${unused}${refreshButton(data?.data)}</span>`;
@@ -558,7 +573,9 @@ function storageBody() {
 // then Compose's, muted
 function engineBody() {
   const { engine, compose } = data?.docker || {};
-  return `<span class="dash-label">Docker</span> ${engine || compose ? figure(esc(engine || "—"), compose ? "Compose " + esc(compose) : "") : figure("—")}`;
+  const composeVersion = compose ? "Compose " + esc(compose) : "";
+  const versions = engine || compose ? figure(esc(engine || "—"), composeVersion) : figure("—");
+  return `<span class="dash-label">Docker</span> ${versions}`;
 }
 
 // What the line of Resources says while it is folded: the figures a person looks for, the load and the memory, from the same samples as the
@@ -566,8 +583,13 @@ function engineBody() {
 function summaryBody() {
   const item = (label, value) => `<span class="dash-res-item"><span class="dash-res-label">${label}</span> <span class="dash-res-value">${value}</span></span>`;
   const { engine, compose } = data?.docker || {};
-  const docker = failed && !data ? `<span class="dash-res-docker err-text" data-tip="${esc(failed)}" data-tip-cut>${esc(failed)}</span>`
-    : engine || compose ? `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${compose ? " <span>Compose " + esc(compose) + "</span>" : ""}</span>` : "";
+  let docker = "";
+  if (failed && !data) {
+    docker = `<span class="dash-res-docker err-text" data-tip="${esc(failed)}" data-tip-cut>${esc(failed)}</span>`;
+  } else if (engine || compose) {
+    const composeVersion = compose ? ` <span>Compose ${esc(compose)}</span>` : "";
+    docker = `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${composeVersion}</span>`;
+  }
   return `${item("CPU", '<span data-value="cpu">—</span>')}${item("Memory", '<span data-value="memory">—</span>')}${docker}`;
 }
 
@@ -683,7 +705,9 @@ function weighing(id, last) {
   const heaviest = [...each].sort((a, b) => (id === "cpu" ? b.cpu - a.cpu : b.memory - a.memory)).slice(0, HEAVY);
   const rows = heaviest.length ? [{ lines: heaviest.map((one) => [{ who: labelOf(one.name) }, id === "cpu" ? percent(one.cpu) : size(one.memory, true)]) }] : [];
   const left = id === "memory" && last && known(total) && total > last.memory ? `${size(total - last.memory, true)} left in Docker` : "";
-  return { title: heaviest.length ? "Heaviest containers" : last ? "Nothing runs" : "No load", rows, foot: left };
+  let title = last ? "Nothing runs" : "No load";
+  if (heaviest.length) title = "Heaviest containers";
+  return { title, rows, foot: left };
 }
 
 // How full Docker's memory is, as the figure says it: warm above WARN, and hot above FULL, as nothing is left for the next container

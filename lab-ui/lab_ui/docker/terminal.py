@@ -15,6 +15,7 @@ import struct
 import subprocess
 import termios
 import threading
+import time
 
 from . import compose
 
@@ -37,6 +38,7 @@ class Session:
         self.buffer, self.dropped, self.alive = bytearray(), 0, True
         self.start = (1 << 51) + secrets.randbelow(1 << 51)   # below 2**53: the page holds it as a number
         self.changed = threading.Condition()
+        self.process_lock = threading.Lock()
         self.held = threading.Lock()   # the terminal's number, used by one thread at a time: _read closes it once the shell ended
         master, slave = pty.openpty()
         self.master = master
@@ -67,7 +69,12 @@ class Session:
                     del self.buffer[:cut]
                     self.dropped += cut
                 self.changed.notify_all()
-        self.process.wait()
+        # Reaping shares the lock with signaling so the process ID cannot change hands between the check and send.
+        while True:
+            with self.process_lock:
+                if self.process.poll() is not None:
+                    break
+            time.sleep(0.05)
         with self.changed:
             self.alive = False
             self.changed.notify_all()
@@ -112,22 +119,23 @@ class Session:
             try:
                 if self.master >= 0:
                     fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-                if self.process.poll() is None:
-                    self.process.send_signal(signal.SIGWINCH)
+                with self.process_lock:
+                    if self.process.poll() is None:
+                        self.process.send_signal(signal.SIGWINCH)
             except OSError:
                 pass
 
     def close(self):
         """Hangs the session up, and ends it: a Lab UI started with nohup ignores SIGHUP, and its children inherit that. A shell
-        that ended is not signaled: its number may be another process's by now. It takes no lock: a write that waits for the
-        shell to read ends once the shell does."""
-        for number in (signal.SIGHUP, signal.SIGTERM):
-            if self.process.poll() is not None:
-                return
-            try:
-                os.killpg(self.process.pid, number)
-            except OSError:
-                pass
+        that ended is not signaled: its number may be another process's by now. Closing never waits on terminal writes."""
+        with self.process_lock:
+            for number in (signal.SIGHUP, signal.SIGTERM):
+                if self.process.poll() is not None:
+                    return
+                try:
+                    os.killpg(self.process.pid, number)
+                except OSError:
+                    pass
 
 
 def running(container):

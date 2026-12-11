@@ -613,9 +613,8 @@ def main(argv, out, err, **seams) -> int:
     problems: List[Problem] = []
     if prefix and not owner:
         problems.append(problem("PB05", CATALOG_MANIFEST, x=report.printable(prefix), y=f"{HOST}/<owner>/<repository>"))
-    if ref.kind == "tag":
-        if not releases.VERSION.fullmatch(ref.version):
-            raise Usage(f"{report.printable(ref.ref)} is not a version tag: vX.Y.Z")
+    if ref.kind == "tag" and not releases.VERSION.fullmatch(ref.version):
+        raise Usage(f"{report.printable(ref.ref)} is not a version tag: vX.Y.Z")
     platforms, standard = platforms_of(tree)
     problems += standard
     if problems:

@@ -167,7 +167,10 @@ export function renderShell() {
   const { html, calm } = banner(state), el = $("#banner");
   el.hidden = !html;
   el.classList.toggle("calm", calm);
-  if (setHTML(el, html)) paintActions(el);
+  if (setHTML(el, html)) {
+    $("#banner-said").textContent = el.textContent.trim();
+    paintActions(el);
+  }
   if (!state) return;
 
   // While the Lab UI does not answer, what it said last of its job is no longer known to be true: the chip

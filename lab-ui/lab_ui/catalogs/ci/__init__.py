@@ -391,6 +391,8 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
 
 def _stop(process) -> None:
     """Ends a command and everything it started (it leads a process group of its own)."""
+    if process.returncode is not None:
+        return
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except OSError:

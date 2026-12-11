@@ -288,24 +288,28 @@ class Gh:
         except OSError as error:
             raise Unusable("The GitHub command-line tool gh could not run: "
                            f"{clean(error.strerror or type(error).__name__)}.")
-        out, err = (done.stdout or "").strip(), (done.stderr or "").strip()
-        if len(out) > REPLY_LIMIT:
-            return Reply(0, {"message": "GitHub answered with more than 16 MB"})
-        try:
-            parsed = json.loads(out) if out else None
-        except (ValueError, RecursionError):          # not JSON, or nested deeper than Python reads
-            parsed = {"message": out[:300]}
-        if done.returncode == 0:
-            return Reply(200, parsed)
-        found = re.search(r"HTTP (\d{3})", err)
-        code = int(found.group(1)) if found else 0
-        if not code and isinstance(parsed, dict) and str(parsed.get("status", "")).isdigit():
-            code = int(parsed["status"])
-        if "gh auth login" in err or code == 401:
-            raise Unusable("Not signed in to GitHub. Run gh auth login, then run this again.")
-        if parsed is None:
-            parsed = {"message": err.splitlines()[0][:300] if err else ""}
-        return Reply(code, parsed)
+        return _read_gh_reply(done)
+
+
+def _read_gh_reply(done):
+    out, err = (done.stdout or "").strip(), (done.stderr or "").strip()
+    if len(out) > REPLY_LIMIT:
+        return Reply(0, {"message": "GitHub answered with more than 16 MB"})
+    try:
+        parsed = json.loads(out) if out else None
+    except (ValueError, RecursionError):          # not JSON, or nested deeper than Python reads
+        parsed = {"message": out[:300]}
+    if done.returncode == 0:
+        return Reply(200, parsed)
+    found = re.search(r"HTTP (\d{3})", err)
+    code = int(found.group(1)) if found else 0
+    if not code and isinstance(parsed, dict) and str(parsed.get("status", "")).isdigit():
+        code = int(parsed["status"])
+    if "gh auth login" in err or code == 401:
+        raise Unusable("Not signed in to GitHub. Run gh auth login, then run this again.")
+    if parsed is None:
+        parsed = {"message": err.splitlines()[0][:300] if err else ""}
+    return Reply(code, parsed)
 
 
 class Reads:
@@ -464,35 +468,53 @@ def _actor(value) -> tuple:
 
 
 def _unmet(kind: str, want: dict, instances: List[dict]) -> List[str]:
-    """What of `want` the live parameters of a rule do not meet, as `key=value`. A rule can be in several rulesets and all
-    of them apply, so the strictest value of each key counts."""
+    """What of want the effective rule does not meet, as key=value. All matching rulesets apply."""
     out = []
     for key, strict in sorted(want.items()):
         values = [item[key] for item in instances if key in item]
-        how = COMPARE.get((kind, key), "same")
-        numbers = [value for value in values if is_int(value)]
-        if not values:
-            out.append(f"{key}=null")
-        elif how == "min":
-            if not numbers or max(numbers) < strict:
-                out.append(f"{key}={clean(json.dumps(max(numbers) if numbers else values[0]))}")
-        elif how == "max":
-            if not numbers or min(numbers) > strict:
-                out.append(f"{key}={clean(json.dumps(min(numbers) if numbers else values[0]))}")
-        elif how in ("subset", "superset"):
-            sets = [{_canon(item) for item in value} for value in values if isinstance(value, list)]
-            wanted = {_canon(item) for item in as_list(strict)}
-            if how == "subset":
-                combined = set.intersection(*sets) if sets else set()
-                met = bool(sets) and combined <= wanted
-            else:
-                combined = set.union(*sets) if sets else set()
-                met = bool(sets) and wanted <= combined
-            if not met:
-                out.append(f"{key}=" + clean("[" + ", ".join(sorted(combined)) + "]" if sets else "null"))
-        elif not any(value == strict and type(value) is type(strict) for value in values):
-            out.append(f"{key}={clean(json.dumps(values[0]))}")
+        actual = _unmet_value(COMPARE.get((kind, key), "same"), strict, values)
+        if actual is not None:
+            out.append(f"{key}={clean(actual)}")
     return out
+
+
+def _unmet_value(how, strict, values):
+    if not values:
+        return "null"
+    if how in ("min", "max"):
+        return _unmet_threshold(how, strict, values)
+    if how in ("subset", "superset"):
+        return _unmet_members(how, strict, values)
+    if not any(value == strict and type(value) is type(strict) for value in values):
+        return json.dumps(values[0])
+    return None
+
+
+def _unmet_threshold(how, strict, values):
+    numbers = [value for value in values if is_int(value)]
+    if not numbers:
+        return json.dumps(values[0])
+    if how == "min":
+        actual = max(numbers)
+        unmet = actual < strict
+    else:
+        actual = min(numbers)
+        unmet = actual > strict
+    return json.dumps(actual) if unmet else None
+
+
+def _unmet_members(how, strict, values):
+    sets = [{_canon(item) for item in value} for value in values if isinstance(value, list)]
+    if not sets:
+        return "null"
+    wanted = {_canon(item) for item in as_list(strict)}
+    if how == "subset":
+        combined = set.intersection(*sets)
+        met = combined <= wanted
+    else:
+        combined = set.union(*sets)
+        met = wanted <= combined
+    return None if met else "[" + ", ".join(sorted(combined)) + "]"
 
 
 # ---------------------------------------------------------------- the audit
@@ -644,6 +666,13 @@ class _Audit:
     # --- repo.*
 
     def repo_settings(self):
+        self.default_branch()
+        self.merge_settings()
+        self.topics()
+        self.forking()
+        self.immutable_releases()
+
+    def default_branch(self):
         meta, repo = self.meta, self.repo
         branch = meta.get("default_branch")
         if branch == "main":
@@ -655,6 +684,8 @@ class _Audit:
         else:
             self.add(REPO_DEFAULT_BRANCH, MANUAL, now="GitHub did not say which branch it is")
 
+    def merge_settings(self):
+        meta, repo = self.meta, self.repo
         present = {key: meta[key] for key in MERGE if key in meta}
         differ = [key for key in MERGE if key in present and present[key] != MERGE[key]]
         if differ:
@@ -666,6 +697,8 @@ class _Audit:
         else:
             self.add(REPO_MERGE, OK)
 
+    def topics(self):
+        meta, repo = self.meta, self.repo
         topics = meta.get("topics")
         if not isinstance(topics, list):
             reply = self.reads.get(f"repos/{repo}/topics")
@@ -679,6 +712,8 @@ class _Audit:
             self.add(REPO_TOPIC, FAIL, now="topics: " + (", ".join(clean(name, 40) for name in topics) or "none"),
                      fix=[request("PUT", f"repos/{repo}/topics", {"names": wanted})])
 
+    def forking(self):
+        meta, repo = self.meta, self.repo
         allow = meta.get("allow_forking")
         if not isinstance(allow, bool):
             self.add(REPO_FORKING, MANUAL, now="allow_forking is not returned: administration rights are needed to read it")
@@ -697,6 +732,8 @@ class _Audit:
         else:
             self.add(REPO_FORKING, OK)
 
+    def immutable_releases(self):
+        repo = self.repo
         reply = self.reads.get(f"repos/{repo}/immutable-releases")
         if reply.code != 200:
             self.refused_or(REPO_IMMUTABLE_RELEASES, reply)
@@ -846,12 +883,9 @@ class _Audit:
 
     def secrets(self):
         repo = self.repo
-        stores = {}
-        for label, path in (("Actions", f"repos/{repo}/actions/secrets"), ("Dependabot", f"repos/{repo}/dependabot/secrets")):
-            reply, items = self.reads.pages(path, "secrets")
-            if reply.code != 200:
-                return self.unreadable(ACTIONS_SECRETS, reply)
-            stores[label] = set(names_of(items))
+        stores = self._secret_stores()
+        if stores is None:
+            return
         none = self.public or self.lab_is_public() is True
         title = "No secret" if none else TITLES[ACTIONS_SECRETS]
         have = [label for label, names in stores.items() if LAB_SECRET in names]
@@ -862,6 +896,16 @@ class _Audit:
         elif len(have) == 1:
             other = "Dependabot" if have[0] == "Actions" else "Actions"
             problems.append(f"{LAB_SECRET} is in {where} and not in the {other} store")
+        problems.extend(self._secret_store_problems(stores))
+        self.secret_state = f"{LAB_SECRET} is in {where}" if have else f"{LAB_SECRET} is in no store"
+        if not problems:
+            return self.add(ACTIONS_SECRETS, OK, title)
+        fix = f"Remove it from both stores: gh secret delete {LAB_SECRET} --repo {repo}, and the same with --app dependabot" \
+            if none and have else None
+        self.add(ACTIONS_SECRETS, FAIL if self.public and have else WARN, title, now="; ".join(problems), fix=fix)
+
+    def _secret_store_problems(self, stores):
+        problems = []
         standard = self.standard()
         wanted = {LAB_SECRET} | ({NEEDS_SECRET} if standard is not None and standard.needs else set())
         for label, names in stores.items():
@@ -870,12 +914,18 @@ class _Audit:
             extra = sorted(names - wanted)
             if extra:
                 problems.append(f"{label} also holds {', '.join(clean(name, 60) for name in extra)}")
-        self.secret_state = f"{LAB_SECRET} is in {where}" if have else f"{LAB_SECRET} is in no store"
-        if not problems:
-            return self.add(ACTIONS_SECRETS, OK, title)
-        fix = f"Remove it from both stores: gh secret delete {LAB_SECRET} --repo {repo}, and the same with --app dependabot" \
-            if none and have else None
-        self.add(ACTIONS_SECRETS, FAIL if self.public and have else WARN, title, now="; ".join(problems), fix=fix)
+        return problems
+
+    def _secret_stores(self):
+        repo = self.repo
+        stores = {}
+        for label, path in (("Actions", f"repos/{repo}/actions/secrets"), ("Dependabot", f"repos/{repo}/dependabot/secrets")):
+            reply, items = self.reads.pages(path, "secrets")
+            if reply.code != 200:
+                self.unreadable(ACTIONS_SECRETS, reply)
+                return None
+            stores[label] = set(names_of(items))
+        return stores
 
     def org_secrets(self):
         names = []
@@ -979,41 +1029,44 @@ class _Audit:
                      "remove this repository")
 
     def environment_policy(self, found: Dict[str, dict]):
-        repo, problems, requests = self.repo, [], []
+        problems, requests = [], []
         for name, wanted in ENVIRONMENTS.items():
-            item = found.get(name)
-            if item is None:
-                if name == "publish":
-                    problems.append("publish does not exist")
-                    requests.append(request("PUT", f"repos/{repo}/environments/publish",
-                                            {"deployment_branch_policy": dict(PUBLISH_POLICY)}))
-                    requests += [request("POST", f"repos/{repo}/environments/publish/deployment-branch-policies",
-                                         {"name": policy, "type": kind}) for policy, kind in wanted]
-                continue
-            if as_dict(item.get("deployment_branch_policy")).get("custom_branch_policies") is not True:
-                # Changing an environment that exists would send its reviewers with it: a person does it
-                problems.append(f"{name} deploys from any branch; in its settings, allow only " +
-                                ", ".join(f"{policy} ({kind})" for policy, kind in wanted))
-                continue
-            reply, policies = self.reads.pages(f"repos/{repo}/environments/{quote(name, safe='')}/deployment-branch-policies",
-                                               "branch_policies")
-            if reply.code != 200:
-                problems.append(f"{name}: {refusal(reply)}")
-                continue
-            have = {(as_dict(p)["name"], plain(as_dict(p).get("type")) or "branch") for p in policies
-                    if isinstance(as_dict(p).get("name"), str)}
-            extra = sorted(have - set(wanted), key=repr)
-            if extra:
-                problems.append(f"{name} also deploys from " + ", ".join(clean(policy, 40) for policy, _ in extra)
-                                + "; remove them in its settings")
-            for policy, kind in wanted:
-                if (policy, kind) not in have:
-                    problems.append(f"{name} does not allow {policy}")
-                    requests.append(request("POST", f"repos/{repo}/environments/{name}/deployment-branch-policies",
-                                            {"name": policy, "type": kind}))
+            self._environment_checks(name, found.get(name), wanted, problems, requests)
         if not problems:
             return self.add(ENVIRONMENTS_POLICY, OK)
         self.add(ENVIRONMENTS_POLICY, FAIL, now="; ".join(problems), fix=requests or None)
+
+    def _environment_checks(self, name, item, wanted, problems, requests):
+        repo = self.repo
+        if item is None:
+            if name == "publish":
+                problems.append("publish does not exist")
+                requests.append(request("PUT", f"repos/{repo}/environments/publish",
+                                        {"deployment_branch_policy": dict(PUBLISH_POLICY)}))
+                requests += [request("POST", f"repos/{repo}/environments/publish/deployment-branch-policies",
+                                     {"name": policy, "type": kind}) for policy, kind in wanted]
+            return
+        if as_dict(item.get("deployment_branch_policy")).get("custom_branch_policies") is not True:
+            # Changing an existing environment would also send its reviewers.
+            problems.append(f"{name} deploys from any branch; in its settings, allow only " +
+                            ", ".join(f"{policy} ({kind})" for policy, kind in wanted))
+            return
+        target = f"repos/{repo}/environments/{quote(name, safe='')}/deployment-branch-policies"
+        reply, policies = self.reads.pages(target, "branch_policies")
+        if reply.code != 200:
+            problems.append(f"{name}: {refusal(reply)}")
+            return
+        have = {(as_dict(p)["name"], plain(as_dict(p).get("type")) or "branch") for p in policies
+                if isinstance(as_dict(p).get("name"), str)}
+        extra = sorted(have - set(wanted), key=repr)
+        if extra:
+            problems.append(f"{name} also deploys from " + ", ".join(clean(policy, 40) for policy, _ in extra)
+                            + "; remove them in its settings")
+        for policy, kind in wanted:
+            if (policy, kind) not in have:
+                problems.append(f"{name} does not allow {policy}")
+                requests.append(request("POST", f"repos/{repo}/environments/{name}/deployment-branch-policies",
+                                        {"name": policy, "type": kind}))
 
     # --- rules.*
 
@@ -1035,7 +1088,10 @@ class _Audit:
                 self.add(id, MANUAL, now=f"there is no commit on {self.default or 'the default branch'} yet",
                          fix="Push it first: the signature rule would refuse an unsigned first commit")
             return
-        effective = [rule for rule in rules.body if isinstance(rule, dict) and isinstance(rule.get("type"), str)]
+        self._audit_branch_rules(rules.body)
+
+    def _audit_branch_rules(self, body):
+        effective = [rule for rule in body if isinstance(rule, dict) and isinstance(rule.get("type"), str)]
         by_type = {}
         for rule in effective:
             by_type.setdefault(rule["type"], []).append(as_dict(rule.get("parameters")))
@@ -1261,7 +1317,12 @@ class _Audit:
     # --- security.*, files.*, people.*
 
     def security(self):
-        repo, meta = self.repo, self.meta
+        self.secret_scanning()
+        self.dependabot()
+        self.private_reporting()
+
+    def secret_scanning(self):
+        meta, repo = self.meta, self.repo
         analysis = meta.get("security_and_analysis")
         hidden = "permissions" in meta and as_dict(meta.get("permissions")).get("admin") is not True
         if not isinstance(analysis, dict):
@@ -1278,6 +1339,9 @@ class _Audit:
             self.add(SECURITY_SCANNING, WARN if self.visibility != "public" else FAIL,
                      now=", ".join(f"{key}={clean(as_dict(analysis.get(key)).get('status'), 20)}" for key in ANALYSIS_KEYS),
                      fix=[request("PATCH", f"repos/{repo}", wanted)])
+
+    def dependabot(self):
+        repo = self.repo
         alerts = self.reads.get(f"repos/{repo}/vulnerability-alerts")
         updates = self.reads.get(f"repos/{repo}/automated-security-fixes")
         problems, requests = [], []
@@ -1294,6 +1358,9 @@ class _Audit:
             self.unreadable(SECURITY_DEPENDABOT, unread)
         else:
             self.add(SECURITY_DEPENDABOT, OK)
+
+    def private_reporting(self):
+        repo = self.repo
         if self.visibility != "public":
             return self.add(SECURITY_REPORTING, NA, now="public repositories only; SECURITY.md names the channel")
         reply = self.reads.get(f"repos/{repo}/private-vulnerability-reporting")
@@ -1406,27 +1473,27 @@ def apply(repo: str, runner: Callable, findings: list, yes: bool) -> List[Applie
             chain.setdefault(id, []).append(key)
     out, stopped = [], set()
     for key, req, ids in steps:
-        method, path, body = req["method"], req["path"], req.get("body")
-        reason = None
-        if not allowed(repo, method, path, body):
-            reason = "this is not a request repo-settings makes"
-        elif any(earlier in stopped for id in ids for earlier in chain[id][:chain[id].index(key)]):
-            reason = "an earlier request of the same fix was not made"
-        if reason is not None:
-            out.append(Applied(method, path, body, "skipped", reason))
+        earlier = (step for id in ids for step in chain[id][:chain[id].index(key)])
+        result = _apply_request(repo, runner, req, earlier, stopped, yes)
+        out.append(result)
+        if result.outcome in ("skipped", "refused"):
             stopped.add(key)
-        elif not yes:
-            out.append(Applied(method, path, body, "planned", ""))
-        else:
-            reply = runner(method, path, body)
-            if 200 <= reply.code < 300:
-                out.append(Applied(method, path, body, "done", ""))
-            else:
-                # Code 0 is no answer at all (a timeout, a flood, a connection that failed): not a request that was made.
-                # A push ruleset on a plan without push rules is refused in the plan's words: it is not for this repository
-                out.append(Applied(method, path, body, "skipped" if plan_limit(reply) else "refused", refusal(reply)))
-                stopped.add(key)
     return out
+
+
+def _apply_request(repo, runner, req, earlier, stopped, yes):
+    method, path, body = req["method"], req["path"], req.get("body")
+    if not allowed(repo, method, path, body):
+        return Applied(method, path, body, "skipped", "this is not a request repo-settings makes")
+    if any(step in stopped for step in earlier):
+        return Applied(method, path, body, "skipped", "an earlier request of the same fix was not made")
+    if not yes:
+        return Applied(method, path, body, "planned", "")
+    reply = runner(method, path, body)
+    if 200 <= reply.code < 300:
+        return Applied(method, path, body, "done", "")
+    outcome = "skipped" if plan_limit(reply) else "refused"
+    return Applied(method, path, body, outcome, refusal(reply))
 
 
 # ---------------------------------------------------------------- output

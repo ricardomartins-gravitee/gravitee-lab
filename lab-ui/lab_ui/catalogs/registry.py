@@ -1057,10 +1057,11 @@ def scan(data):
             return {}   # a tab in an indent is not YAML
         lines.append((len(lead), content))
     for start, (indent, content) in enumerate(lines):
-        if indent == 0:
-            inline = _catalog_line(content)
-            if inline is not None:
-                break
+        if indent != 0:
+            continue
+        inline = _catalog_line(content)
+        if inline is not None:
+            break
     else:
         return {}
     if inline:   # the block on the line of its key: a flow mapping, else something this does not read

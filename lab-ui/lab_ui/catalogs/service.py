@@ -1600,13 +1600,14 @@ def preflight(found, closure):
             if error.code == "damaged":
                 _mark_damaged(ns)
             raise Refused(error.code, error.message, error.status, **error.detail) from None
-        if changed:
-            _mark_damaged(ns)
-            unit = bare.unit_key(changed[0])
-            name = next((resolve.shown(one["name"], NAME_CUT) for kind, uid, one in units
-                         if _key(kind, uid) == unit), registry.name_of(ns))
-            raise Refused("damaged", f"{name} changed on disk after it was installed. Repair {registry.name_of(ns)}, "
-                          "then start it again.", 409, id=ns, files=changed)
+        if not changed:
+            continue
+        _mark_damaged(ns)
+        unit = bare.unit_key(changed[0])
+        name = next((resolve.shown(one["name"], NAME_CUT) for kind, uid, one in units
+                     if _key(kind, uid) == unit), registry.name_of(ns))
+        raise Refused("damaged", f"{name} changed on disk after it was installed. Repair {registry.name_of(ns)}, "
+                      "then start it again.", 409, id=ns, files=changed)
 
 
 def _folder_name(text):

@@ -1077,7 +1077,7 @@ export const serviceOpen = (name) => openButton(store.state.links.filter((l) => 
 // A bar for what store.progress(key) measures, next to its spinner or its state. Its markup never changes: the
 // element survives a refresh, and its width glides from one value to the next.
 export function progressBar(key) {
-  return `<span class="progress" data-progress="${esc(key)}" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden><span></span></span>`;
+  return `<span class="progress" data-progress="${esc(key)}" hidden><progress class="sr-only" max="100" aria-label="Progress"></progress><span aria-hidden="true"></span></span>`;
 }
 
 // Sets every bar under `root`: hidden while nothing is measured; and the latest line of the running job where a page
@@ -1087,8 +1087,8 @@ export function paintProgress(root = document) {
   for (const bar of $$("[data-progress]", root)) {
     const value = store.progress(bar.dataset.progress), percent = (value || 0) * 100;
     bar.hidden = value === null;
-    bar.setAttribute("aria-valuenow", Math.round(percent));
-    bar.firstElementChild.style.width = `${percent}%`;
+    $("progress", bar).setAttribute("value", String(Math.round(percent)));
+    $("span", bar).style.width = `${percent}%`;
   }
   for (const line of $$("[data-job-line]", root)) line.textContent = store.running()?.detail || "";
 }
