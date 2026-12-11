@@ -165,7 +165,7 @@ def _moved_containers(pid, value, previous):
         directory = row["directory"]
         if row["project"] != project or directory not in (str(previous), str(current)) or row["service"] not in value["services"]:
             raise ValueError("A container does not belong to this sandbox")
-        if not (directory == str(previous)):
+        if directory != str(previous):
             continue
         if row["state"] not in ("exited", "created"):
             raise ValueError("Stop the sandbox before moving the Lab")
@@ -567,7 +567,7 @@ def containers(pid):
     value = read(pid)
     if not value:
         return {}
-    rc, out, err = compose.run([*compose.COMPOSE, "-p", name(pid), "ps", "--all", "--format", "json"],
+    rc, out, _ = compose.run([*compose.COMPOSE, "-p", name(pid), "ps", "--all", "--format", "json"],
                                cwd=compose.scratch(), timeout=15)
     if rc:
         raise compose.ComposeError("Docker could not read the sandbox")

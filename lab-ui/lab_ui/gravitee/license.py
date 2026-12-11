@@ -326,7 +326,7 @@ def named(features):
     pulled). From the model info() last read: never Docker."""
     packs, left, names = _known["packs"] or {}, set(features), []
     while left and packs:
-        name = max(sorted(packs), key=lambda pack: (len(left & packs[pack]), -len(packs[pack])))
+        name = max(sorted(packs), key=lambda pack, remaining=left: (len(remaining & packs[pack]), -len(packs[pack])))
         if not left & packs[name]:
             break
         names.append(name)

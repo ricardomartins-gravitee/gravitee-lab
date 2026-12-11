@@ -58,7 +58,7 @@ function say(html) {
 // Why what the images of a product bundle is not known: "Bundled plugins unknown", then the server's reason. An image
 // not pulled, with what pulls it; Docker not answering; anything else in the error tone.
 function unknown(answer) {
-  const why = esc(/^Bundled plugins unknown/.test(answer.bundled_error) ? answer.bundled_error
+  const why = esc(String(answer.bundled_error).startsWith("Bundled plugins unknown") ? answer.bundled_error
     : `Bundled plugins unknown: ${answer.bundled_error}`);
   if (answer.pull) {
     return `${why} ${actionButton({ key: "platform", verb: "pull", label: "Pull images",

@@ -361,7 +361,7 @@ function pickTag(button, c) {
         set(c.version_key, followed.version);
       } else {
         // A tag of its own ends the link to another component, registry included
-        if (c.kind === "gravitee" && /^\$\{/.test(valueOf(c.registry_key) || "")) set(c.registry_key, regOf(c));
+        if (c.kind === "gravitee" && String(valueOf(c.registry_key) || "").startsWith("${")) set(c.registry_key, regOf(c));
         set(c.version_key, value);
       }
       draw();
@@ -399,9 +399,8 @@ function refocusField(c, field) {
 // A component that is on takes its images from Azure, the draft's registry included: a login is needed to pull them.
 // The server names the registry for any Azure one in the files, a default or what is off too. What is saved is the
 // server's to say (`azure_in_use`); a draft is only known here.
-const AZURE = /\.azurecr\.io$/;
 const azureInUse = () => (!dirty() ? images.azure_in_use
-  : images.components.some((c) => c.enabled && AZURE.test((regOf(c) || "").split("/")[0])));
+  : images.components.some((c) => c.enabled && (regOf(c) || "").split("/")[0].endsWith(".azurecr.io")));
 
 // The registry that asks for a login, with its state and its button; nothing while no component that is on uses it
 function paintRegistry() {

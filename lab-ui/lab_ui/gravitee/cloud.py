@@ -72,6 +72,19 @@ def _text(value):
     return value if isinstance(value, str) and value else None
 
 
+def _claim_payload(token):
+    if not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    data = parts[1]
+    try:
+        return json.loads(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))
+    except (ValueError, RecursionError):
+        return None
+
+
 def claims(token):
     """What a token says about itself, read without being checked: {kind, organization, environment, expiry, gateway,
     cpg}. `kind` is "cloud" (a Cloud Token: scopes automation and rest), "gateway" (the token of a hybrid gateway:
@@ -80,12 +93,7 @@ def claims(token):
     that issued it ("eu"), which names where Cloud Gate is: only one label of a host name is taken, so that no claim
     can send a token to another address. A claim that is missing or of another type is None. It never raises, and
     nothing else of the token is answered."""
-    parts = token.split(".") if isinstance(token, str) else []
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))) \
-            if len(parts) == 3 else None
-    except (ValueError, RecursionError):   # a ValueError: not base64, not UTF-8, not JSON
-        payload = None
+    payload = _claim_payload(token)
     if not isinstance(payload, dict):
         return {"kind": "unknown", "organization": None, "environment": None, "expiry": None, "gateway": None,
                 "cpg": None}

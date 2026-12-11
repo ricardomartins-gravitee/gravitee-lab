@@ -766,7 +766,7 @@ export function openAdd({ address: known = "", name = "", host = false } = {}) {
 const announced = new Map();
 
 store.subscribe(() => {
-  for (const [id, one] of [...announced]) {
+  for (const [id, one] of announced) {
     const found = catalogRows().find((c) => c.id === id && c.kind !== "suggested");
     if (found?.commit && typeof found.progress !== "number") {
       announced.delete(id);

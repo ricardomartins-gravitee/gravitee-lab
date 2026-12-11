@@ -1125,7 +1125,7 @@ class _Audit:
             (hidden if odd is None else loose if odd else bound).update(types)
         if need <= bound:
             return self.add(RULES_TAGS, OK)
-        if not need <= bound | loose | hidden:
+        if need.difference(bound, loose, hidden):
             now = ("missing: " + ", ".join(sorted(need - bound - loose - hidden))) if active else \
                 "the tag ruleset does not reach every tag" if narrow else "no active tag ruleset"
             return self.add(RULES_TAGS, FAIL, now=now, fix=self.ruleset_fix("tags"))

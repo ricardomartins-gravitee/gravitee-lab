@@ -423,7 +423,7 @@ class AccessManagement:
         for spec in applications:
             method = self._oauth(spec).get("tokenEndpointAuthMethod", "client_secret_basic")
             if method in ("client_secret_basic", "client_secret_post"):
-                wait_until(SECTION, f"Application '{spec['name']}' on the gateway", lambda: signs_in(gateway, spec, method))
+                wait_until(SECTION, f"Application '{spec['name']}' on the gateway", lambda spec=spec, method=method: signs_in(gateway, spec, method))
 
 
 def signs_in(gateway, spec, method):

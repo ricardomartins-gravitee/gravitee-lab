@@ -48,6 +48,14 @@ def _state(key, label, running=False):
     return {"key": key, "label": label, "running": running}
 
 
+def _running_state(container):
+    health = container.get("health")
+    # A restarted service returns to the normal running state once its check is healthy.
+    if container.get("restarts", 0) > 1 and health != "healthy":
+        return _state("issue", "Keeps restarting", running=True)
+    return _state(*HEALTH.get(health, ("running", "Running")), running=True)
+
+
 def service_state(container, oneshot, job_running):
     """The state of a service from its container: {key, label, running}. `running` says the container runs now:
     a one-shot that ended well is "done", without running; one that was stopped or killed before its end did not do its
@@ -56,10 +64,7 @@ def service_state(container, oneshot, job_running):
         return _state("absent", "Not created")
     status, code = container.get("state") or "unknown", container.get("exit_code")
     if status == "running":
-        # Docker started it again more than once and it is not healthy since: it dies again and again
-        if container.get("restarts", 0) > 1 and container.get("health") != "healthy":
-            return _state("issue", "Keeps restarting", running=True)
-        return _state(*HEALTH.get(container.get("health"), ("running", "Running")), running=True)
+        return _running_state(container)
     if status in ("restarting", "paused"):
         return _state("issue", status.capitalize(), running=True)
     if status == "created":   # on its way while a job runs, made and never started otherwise

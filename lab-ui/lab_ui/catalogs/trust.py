@@ -182,7 +182,12 @@ NOT_SECRET = re.compile(r"(?:URL|URI|PATH|FILE|TYPE|ENDPOINT|ENABLED|HOST|PORT|M
                         r"|TIMEOUT|TIMEOUTMS)$", re.I)
 TOKEN_NAME = "APIM_TOKEN"   # what a deploy to a place hands the seed
 SEED_MOUNTS = ("/seed", "/state")   # the only places a seed service mounts: its data, and what it records
-LOADER_VARIABLE = re.compile(r"(?:PYTHON|LD_|DYLD_|OPENSSL_|GCONV_)|(?:PATH|HOME|LOCPATH|NLSPATH)$")
+LOADER_PREFIXES = ("PYTHON", "LD_", "DYLD_", "OPENSSL_", "GCONV_")
+LOADER_NAMES = {"PATH", "HOME", "LOCPATH", "NLSPATH"}
+
+
+def _loader_variable(name):
+    return name.startswith(LOADER_PREFIXES) or name.removesuffix("\n") in LOADER_NAMES
 
 
 def _number(code):
@@ -343,7 +348,7 @@ _KEY = re.compile(r"""(?<![\w.$-])(["']?)(include|extends|env_file|label_file)\1
 _LOOSE = re.compile(r"""(["']?)(include|extends|env_file|label_file)\1[ \t]*:""")   # as _KEY, on a line that a fold has glued to another
 _NOT_TEXT = re.compile("[\x00\ufffd\ud800-\udfff]")   # what a file that is not UTF-8 (UTF-16 is read by Compose) leaves behind
 _DIRECTIVE = re.compile(r"^%TAG", re.M)   # a tag handle can spell !!binary without the word
-_EXPLICIT = re.compile(r"(?:^[ \t]*(?:[-?][ \t]+)*\?|[\[{,][ \t]*\?)(?=[ \t]|$)", re.M)   # `? key`: the key may be anywhere
+_EXPLICIT = re.compile(r"(?:^[ \t]*(?:[-?][ \t]+)*\?|[\[{,][ \t]*\?)(?![^ \t\n])", re.M)   # `? key`: the key may be anywhere
 _ALIAS_KEY = re.compile(r"(?:^|(?<=[\s\[{,]))\*[^\s,\[\]{}:*]+[ \t]*:(?=[ \t]|$)", re.M)   # `*name : value`
 _TAG = re.compile(r"(?:^|(?<=[\s\[{,:?-]))![^\s,\[\]{}]*", re.M)
 _SPACE = re.compile(r"[ \t]*")
@@ -1096,7 +1101,7 @@ def _runs_seeder(service, seeder, base, images, resolve):
             or service.get("configs") or service.get("secrets"):
         return False
     if any(volume.get("target") not in SEED_MOUNTS for volume in _volumes(service)) \
-            or any(LOADER_VARIABLE.match(name) for name in _seed_environment(service)):
+            or any(_loader_variable(name) for name in _seed_environment(service)):
         return False
     build = service.get("build")
     if build is None:

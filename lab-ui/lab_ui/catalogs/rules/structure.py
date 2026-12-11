@@ -301,7 +301,7 @@ def _contents(tree, entries, ctx: Context) -> List[Problem]:
                 found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
         if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
             found.append(problem(RULES, "ST12", path))
-        if not (name == ".gitattributes"):
+        if name != ".gitattributes":
             continue
         lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
         if lfs:

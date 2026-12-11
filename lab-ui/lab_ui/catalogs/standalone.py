@@ -98,6 +98,13 @@ def _kept(gathered):
     return kept
 
 
+def _file_defaults(file):
+    try:
+        return compose.variables(file)
+    except (OSError, ValueError):
+        return []
+
+
 def _defaults(gathered):
     """{variable: its default in the files} of every variable the core and the playground's files name, those they include
     too. Set in the environment Compose reads them in, they come before the .env files of this machine (the Lab's, an item's):
@@ -106,13 +113,10 @@ def _defaults(gathered):
     found = {}
     for file in files:
         for each in (gathered["reach"].get(file) or {}).get("files") or [file]:
-            try:
-                rows = compose.variables(each)
-            except (OSError, ValueError):
-                continue
-            for row in rows:
-                if row["key"] not in found or (not found[row["key"]] and row.get("default")):
-                    found[row["key"]] = row.get("default") or ""
+            for row in _file_defaults(each):
+                key, default = row["key"], row.get("default")
+                if key not in found or (not found[key] and default):
+                    found[key] = default or ""
     return found
 
 

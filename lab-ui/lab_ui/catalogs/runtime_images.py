@@ -94,7 +94,7 @@ def _plan(project, pid, values, *, live):
             raise ValueError(f"{component['id']} requires {required} or later")
         for name in names:
             repository, previous = images.tagged(captured[name])
-            if not (tag != previous):
+            if tag == previous:
                 continue
             next_config.setdefault(independent.VERSIONS, {})[name] = tag
             service = next_config["services"][name]

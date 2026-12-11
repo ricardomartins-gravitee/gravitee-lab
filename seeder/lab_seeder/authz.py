@@ -189,12 +189,12 @@ def sync(api):
                             "domain")
         job = (answer.json() or {}).get("jobId") if answer.status_code == 202 else None
 
-        def ended():
+        def ended(job=job, started=answer.status_code == 202):
             said = api.get("/users/sync").json()
             if job and said.get("jobId") not in (None, job):   # the status of an earlier sync, until this one is listed
                 raise SeedError("the sync has not started")
             status = said.get("status")
-            if status in SYNC_FAILED and answer.status_code == 202:
+            if status in SYNC_FAILED and started:
                 raise Gone(f"The sync of Access Management into Authorization Management ended as {status}: "
                            f"{excerpt(said.get('error') or 'no reason given')}")
             if status != "SUCCESS" and status not in SYNC_FAILED:   # another sync that ended, well or not, lets this one start
@@ -578,7 +578,7 @@ def catalog_entities(gamma, wanted):
             description = (item.get("extensions") or {}).get("description") if kind == "mcp-server" else definition.get("description")
             entity_id = entry_id(item, kind)
             bodies.append(imported(entity_id, entity_type, entry_name(item, kind), item["id"], description))
-            if not (kind == "mcp-server"):
+            if kind != "mcp-server":
                 continue
             for tool in gamma.aim.rows("/catalog/mcp-tools", CATALOG, parentId=item["id"]):
                 said = tool.get("definition") or {}

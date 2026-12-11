@@ -151,6 +151,12 @@ def _seed_names(uid, safe=False):
     return sorted(names + [path for path in APIM_HERE if os.path.lexists(folder / path)])
 
 
+def _plugin_types(items):
+    if not isinstance(items, list):
+        return []
+    return [item["type"] for item in items if isinstance(item, dict) and isinstance(item.get("type"), str)]
+
+
 def plugins_used(definition):
     """The plugins an API definition needs, by kind: {entrypoint, endpoint, policy, resource: {ids}}, wherever it writes
     them: the entrypoints of its listeners, its endpoint groups and their endpoints, its resources, the policy of each step
@@ -171,9 +177,7 @@ def plugins_used(definition):
         if isinstance(security, dict) and isinstance(security.get("type"), str):
             found["policy"].add(security["type"].lower().replace("_", "-"))
         for key, kind in TYPED.items():
-            listed = node.get(key)
-            found[kind].update(item["type"] for item in (listed if isinstance(listed, list) else ())
-                               if isinstance(item, dict) and isinstance(item.get("type"), str))
+            found[kind].update(_plugin_types(node.get(key)))
         todo += [value for key, value in node.items() if key != "configuration"]
     return found
 

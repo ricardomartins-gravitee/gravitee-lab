@@ -90,7 +90,7 @@ const JobView = (() => {
     const list = $("#job-steps");
     list.hidden = steps.size === 0;
     const groups = ["Build", "Image", "Network", "Volume", "Container"].map((kind) => [kind, [...steps.values()].filter((s) => s.kind === kind)]);
-    const download = (s) => !over && s.kind === "Image" && !s.warn && /^Pulling/.test(s.status)
+    const download = (s) => !over && s.kind === "Image" && !s.warn && s.status.startsWith("Pulling")
       && pulls?.images.find((found) => found.image === s.image && found.state !== "pulled" && found.state !== "failed");
     // The rows are kept from one render to the next and only what changed in them is written: a row that is drawn again would
     // start its spinner over at every byte that arrives, and it would never turn
@@ -108,7 +108,7 @@ const JobView = (() => {
           cls = "failed";
         } else if (DONE.test(s.status)) {
           cls = "ok";
-        } else if (over || /^Interrupted/.test(s.status)) {
+        } else if (over || s.status.startsWith("Interrupted")) {
           cls = "idle";
         }
         const going = download(s);

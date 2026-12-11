@@ -1493,7 +1493,7 @@ export function paintActions(root = document) {
     shown.set(id, look);
   }
   // Painted whole, the page tells which keys are still drawn: one that comes back later starts from what it is then
-  if (root === document) for (const id of [...shown.keys()]) if (!buttons.some((x) => x.id === id)) shown.delete(id);
+  if (root === document) for (const id of shown.keys()) if (!buttons.some((x) => x.id === id)) shown.delete(id);
 }
 
 

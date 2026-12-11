@@ -443,7 +443,7 @@ class Run:
         found = {}
         for name in names:
             container = (state["services"].get(name) or {}).get("container") or name
-            rc, out, err = self.shell(["docker", "logs", "--tail", str(LOG_LINES), container], timeout=30)
+            _, out, err = self.shell(["docker", "logs", "--tail", str(LOG_LINES), container], timeout=30)
             found[name] = (out + err).strip()
         return found
 

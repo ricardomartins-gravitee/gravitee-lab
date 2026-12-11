@@ -105,7 +105,7 @@ def initialize(ids):
             identity = old.get("id")
             if not paths.is_id(identity):
                 continue
-            if paths.is_id(identity) and identity not in stored:
+            if identity not in stored:
                 rid = "runtime-" + uuid.uuid4().hex
                 pid = old.get("playground", identity)
                 label, index = "Independent", 1
@@ -117,7 +117,7 @@ def initialize(ids):
                 stored[identity] = rid
             row = rows[stored[identity]]
             project = old.get("project")
-            if not ("project" not in row and project):
+            if "project" in row or not project:
                 continue
             if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
                 row["project"] = project

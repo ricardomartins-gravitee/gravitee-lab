@@ -81,7 +81,7 @@ def reason(pid):
 
 
 def _execute(command, timeout=600):
-    rc, out, err = compose.run(command, timeout=timeout)
+    rc, out, _ = compose.run(command, timeout=timeout)
     if rc:
         # Configuration, API responses and archived files can contain secrets.
         raise JobFailed("Could not copy the sandbox; its source was preserved")
@@ -319,7 +319,7 @@ def _snapshot(job, project, source, target, config):
             for port in service.get("ports", []):
                 port["published"] = str(translate[str(port["published"])])
             for mount in service.get("volumes", []):
-                if not (mount["type"] == "bind"):
+                if mount["type"] != "bind":
                     continue
                 path = Path(mount["source"])
                 if not path.is_relative_to(root):

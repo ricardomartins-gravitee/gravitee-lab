@@ -92,7 +92,7 @@ def _owned(pid, resources):
                 raise ValueError("A Docker resource has ambiguous ownership; cleanup is held")
             if kind == "networks" and (set(row["containers"]) | network_users[row["id"]]) - ids:
                 raise ValueError("A network is used outside this sandbox; cleanup is held")
-            if not (kind == "volumes"):
+            if kind != "volumes":
                 continue
             if row["driver"] != "local" or row["options"] or not row["created"]:
                 raise ValueError("A volume is not private local storage; cleanup is held")

@@ -802,7 +802,7 @@ def _check_folder(asked):
     ticket, staged = secrets.token_hex(8), None
     contract = understood.levels()
     try:
-        kept, ignored = bare.selected(install.walk(asked.path))
+        _, ignored = bare.selected(install.walk(asked.path))
         with _one_stage():
             staged = install.stage(asked, f"new-{ticket}", None, "", [], 0)
             meta = _read_meta(staged, asked, contract, [])

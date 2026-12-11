@@ -69,7 +69,7 @@ let pane = null;   // the file the popup was opened on, whose pane it shows
 // A .env opens as a form: the core's, or an add-on's own. A playground's guide is markdown: Compose does not check it,
 // and nothing runs from it
 const isEnv = (path) => /(^|\/)\.env$/.test(path || "");
-const isGuide = (path) => /\/guide\.md$/.test(path || "");
+const isGuide = (path) => String(path || "").endsWith("/guide.md");
 const text = (doc) => (doc.model ? doc.model.getValue() : doc.value);
 const dirtyKeys = (env) => (env ? Object.keys(env.values).filter((k) => env.values[k] !== env.saved[k]) : []);
 const unsaved = (path) => {

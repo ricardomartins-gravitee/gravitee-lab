@@ -128,7 +128,7 @@ export function actionOf(href) {
 
 // What an action does for the person: an id that starts with `open-` shows something to look at (a page of a console), any
 // other does something in the playground. The guide draws the first with an eye and the second with a play icon
-export const isLook = (id) => /^open-/.test(id);
+export const isLook = (id) => String(id).startsWith("open-");
 
 // Whether an address loaded in a frame makes a new page, which says again that it listens: one with a fragment may only move
 // within the page it is on

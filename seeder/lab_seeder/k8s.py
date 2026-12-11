@@ -194,7 +194,7 @@ def seed():
     wait_until(SECTION, "the Kubernetes API", lambda: cluster.call("GET", "/readyz", timeout=10), final=REFUSED)
     for doc in docs:
         api_version, kind, namespace, name = identity(doc)
-        wait_until(SECTION, f"the cluster to know {kind}", lambda: cluster.resource(api_version, kind))
+        wait_until(SECTION, f"the cluster to know {kind}", lambda api_version=api_version, kind=kind: cluster.resource(api_version, kind))
         if cluster.resource(api_version, kind)[1] and not namespace:   # namespaced
             raise SeedError(f"{label(doc)}: a {kind} needs metadata.namespace")
         if apply(cluster, generated(cluster, doc)):   # recorded before the wait: the next run finds what the operator refused as there before

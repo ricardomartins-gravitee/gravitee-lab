@@ -289,7 +289,7 @@ function barHtml(flag) {
 // The tabs as the state declares them, from one refresh to the next: a tab still declared keeps its frame
 function sync(flag) {
   // A tab no longer declared, or declared at another address (a file edited while it runs), is another UI: made again
-  for (const [id, panel] of [...panels]) {
+  for (const [id, panel] of panels) {
     if (id !== DETAILS && !tabs.some((tab) => tab.id === id && tab.url === panel.tab.url)) {
       clearTimeout(panel.timer);
       panel.el.remove();

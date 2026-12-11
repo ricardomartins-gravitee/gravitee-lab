@@ -67,7 +67,7 @@ def usage(fresh=False):
     """Volumes are exclusive per sandbox; images and caches are machine-wide, without double-counting shared layers."""
     def read():
         detail = json.loads(ask("system", "df", "--verbose", "--format", JSON_FORMAT))
-        rc, out, err = compose.run(["docker", "system", "df", "--format", JSON_FORMAT], timeout=60)
+        rc, out, _ = compose.run(["docker", "system", "df", "--format", JSON_FORMAT], timeout=60)
         if rc:
             raise compose.ComposeError("Docker could not read image and cache usage")
         summary = [json.loads(line) for line in out.splitlines() if line]
@@ -112,6 +112,16 @@ def copy_command(source, target, kind="volume"):
             'test -z "$(ls -A /to)" || exit 21; cp -a /from/. /to/']
 
 
+def _writable_bind_sources(container):
+    for mount in container.get("mounts", []):
+        if mount.get("Type") == "bind" and mount.get("RW"):
+            # Docker Desktop may include the VM's /host_mnt prefix in a host path.
+            source = mount["Source"]
+            if source.startswith("/host_mnt/"):
+                source = source.removeprefix("/host_mnt")
+            yield Path(source).resolve()
+
+
 def bind_writers(folders):
     """Containers writing overlapping host folders, without reading their environments."""
     found = set()
@@ -122,12 +132,7 @@ def bind_writers(folders):
         return found
     for line in ask("container", "inspect", "--format", template, *ids).splitlines():
         container = json.loads(line)
-        for mount in container.get("mounts", []):
-            if mount.get("Type") != "bind" or not mount.get("RW"):
-                continue
-            # Docker Desktop may show its host path with the VM's /host_mnt prefix.
-            source = mount["Source"]
-            path = Path(source.removeprefix("/host_mnt") if source.startswith("/host_mnt/") else source).resolve()
+        for path in _writable_bind_sources(container):
             if any(path == root or path in root.parents or root in path.parents for root in roots):
                 found.add(container["id"])
     return found
