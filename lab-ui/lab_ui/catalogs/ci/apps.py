@@ -29,11 +29,12 @@ Python 3.9 and later, standard library only."""
 
 import os
 import time
+from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from .. import report
 from ..report import Problem
-from . import (apptests, Loaded, Unavailable, cell, conclude, docker_ready, entry, fence, host_platform, load, parse_units, parsed, parser,
+from . import (appcoverage, apptests, Loaded, Unavailable, Usage, cell, conclude, docker_ready, entry, fence, host_platform, load, parse_units, parsed, parser,
                problem, refusals, run_docker, seconds, tail)
 from .build import app_of, specs_of
 
@@ -62,7 +63,8 @@ def node_unavailable(reason: str) -> Unavailable:
     return Unavailable(text)
 
 
-def run_all(units: Sequence[Loaded], specs, runner: Optional[Callable] = None, sleep: Optional[Callable] = None) -> List[Result]:
+def run_all(units: Sequence[Loaded], specs, runner: Optional[Callable] = None, sleep: Optional[Callable] = None,
+            reports: Optional[appcoverage.Reports] = None) -> List[Result]:
     """Runs the tests of each spec (an image `ci build` makes) and answers the results in order. Unavailable when an image is
     not here, because it was not built, or when the Node image the JavaScript tests need cannot be had (asked once, before the
     first test: after the new tries of a pull that Docker Hub or the network refused)."""
@@ -88,7 +90,7 @@ def run_all(units: Sequence[Loaded], specs, runner: Optional[Callable] = None, s
             results.append(Result(spec.unit, name, spec.path, apptests.Outcome("none"), 0.0))
             continue
         guide = apptests.guide_of(spec.context, folders.get(spec.unit) or None)
-        outcome = apptests.run_app(spec.context, spec.image, run, node, guide, found)
+        outcome = apptests.run_app(spec.context, spec.image, run, node, guide, found, reports)
         results.append(Result(spec.unit, name, spec.path, outcome, time.monotonic() - started))
     return results
 
@@ -135,9 +137,19 @@ def main(argv, out, err, **seams) -> int:
     built)."""
     found = parser("test", "Run the tests of each app in its own image, offline.", units=True)
     found.add_argument("--app", default=None, help="test only this app (the folder of its build context)")
+    found.add_argument("--coverage-dir", type=Path, help="write coverage into a new output directory")
+    found.add_argument("--coverage-tool", type=Path, help="read-only directory containing the coverage.py package")
     args = parsed(found, argv)
+    if bool(args.coverage_dir) != bool(args.coverage_tool):
+        raise Usage("give --coverage-dir and --coverage-tool together")
     names = parse_units(args.units)
     root = os.path.abspath(args.path)
+    reports = None
+    if args.coverage_dir is not None:
+        try:
+            reports = appcoverage.Reports(Path(root), args.coverage_dir, args.coverage_tool)
+        except (ValueError, OSError) as error:
+            raise Usage(str(error)) from None
     loading = load(root, names)
     problems = refusals(loading.refused, "tested")
     specs, more, _ = specs_of(loading.units, host_platform(), root, seams.get("lab"), args.app, local=True)
@@ -146,10 +158,12 @@ def main(argv, out, err, **seams) -> int:
     if specs:
         runner = seams.get("runner")
         docker_ready(runner)
-        results = run_all(loading.units, specs, runner, seams.get("sleep"))
+        results = run_all(loading.units, specs, runner, seams.get("sleep"), reports)
         problems += findings(results)
     out.write("\n".join(lines_of(results)) + "\n")
     for each in results:
+        if reports is not None and each.outcome.output.startswith(appcoverage.PYTHON_TOO_OLD + "\n"):
+            out.write(f"{report.printable(each.app)}: {appcoverage.PYTHON_TOO_OLD}\n")
         if each.outcome.status == "failed":
             lines = tail(each.outcome.output, TAIL)
             out.write(f"The last {len(lines)} lines of the tests of {report.printable(each.app)}:\n")

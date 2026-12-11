@@ -30,6 +30,7 @@ from tests.data.standard.support import LAB_COMMIT, NEWER_COMMIT, params, render
 
 LEVEL = standard.LEVEL   # the level this Lab ships: what a test of the current level reads
 SONAR_WORKFLOW = ".github/workflows/sonarqube.yml"
+COVERAGE_ACTION = ".github/actions/coverage/action.yml"
 
 ANY_PLACEHOLDER = re.compile(r"__[A-Z][A-Z0-9_]*[A-Z0-9]__")
 
@@ -51,6 +52,8 @@ def at(level):
            for path, data in files.items() if path not in later}
     out[".github/standard.json"] = out[".github/standard.json"].replace(b'"standard": %d' % standard.LEVEL, b'"standard": %d' % level)
     out[".github/workflows/ci.yml"] = out[".github/workflows/ci.yml"].replace(b"timeout-minutes: 15", b"timeout-minutes: 14", 1)
+    if SONAR_WORKFLOW in out and level < 21:
+        out[SONAR_WORKFLOW] = out[SONAR_WORKFLOW].replace(b"timeout-minutes: 45", b"timeout-minutes: 20", 1)
     if SONAR_WORKFLOW in out and level < 20:
         out[SONAR_WORKFLOW] = b"".join(line for line in out[SONAR_WORKFLOW].splitlines(keepends=True) if b"--tmpfs " not in line)
     return out
@@ -593,9 +596,9 @@ class Drift(Case):
 
     def test_a_catalog_behind_is_sd03_a_warning_and_a_missing_file_of_a_later_level_is_behind_not_missing(self):
         found = self.check(at(1))
-        self.assertEqual(where(found, "SD03"), [".github/rulesets/history.json", ".github/rulesets/tag-history.json",
+        self.assertEqual(where(found, "SD03"), [COVERAGE_ACTION, ".github/rulesets/history.json", ".github/rulesets/tag-history.json",
                                                 ".github/workflows/ci.yml", ".github/workflows/nightly.yml", SONAR_WORKFLOW])
-        self.assertEqual(codes(found), ["SD03"] * 5)
+        self.assertEqual(codes(found), ["SD03"] * 6)
         self.assertEqual({each.severity for each in found}, {"warning"})
         self.assertIn(f".github/workflows/nightly.yml is from standard 1; this Lab has {LEVEL}. Fix: catalog.py upgrade --write.",
                       [each.message for each in found])
@@ -703,7 +706,8 @@ class Drift(Case):
 
     def test_a_file_a_level_changed_is_behind_below_it_and_edited_by_hand_at_it(self):
         self.assertEqual([(each.code, each.severity, each.path) for each in self.check(at(LEVEL - 1))],
-                         [("SD03", "warning", ".github/workflows/ci.yml"), ("SD03", "warning", SONAR_WORKFLOW)])
+                         [("SD03", "warning", COVERAGE_ACTION), ("SD03", "warning", ".github/workflows/ci.yml"),
+                          ("SD03", "warning", SONAR_WORKFLOW)])
         same = edited(render(), ".github/workflows/ci.yml", lambda text: text.replace("    name: Checks\n", ""))
         self.assertEqual([(each.code, each.severity) for each in self.check(same)], [("SD02", "error")])
 
@@ -937,7 +941,7 @@ class Commands(Case):
         lab = self.lab()
         code, out, err = self.new("--maintainers", "@acme/maintainers", "--license", "Apache-2.0", "--images", "ghcr.io/acme/lab-hub", lab=lab.root)
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out.split("\n")[0], "Created Acme Hub in " + str(self.work / "hub") + f" (standard {LEVEL}, 33 files)")
+        self.assertEqual(out.split("\n")[0], "Created Acme Hub in " + str(self.work / "hub") + f" (standard {LEVEL}, 34 files)")
         self.assertIn('  1. cd ' + str(self.work / "hub") + ' && git init -b main && git add . && git commit -m "Create the catalog"', out)
         self.assertIn("  2. gh repo create OWNER/hub --private --source . --push", out)
         self.assertIn("  3. make settings                see what GitHub still has to set\n"
@@ -1085,7 +1089,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update",
-                                              SONAR_WORKFLOW: "update"})
+                                              SONAR_WORKFLOW: "update", COVERAGE_ACTION: "add"})
         self.assertEqual([each["level"] for each in plan["notes"]], [LEVEL])
         self.assertTrue(plan["pending"])
         self.assertEqual((plan["have"], plan["level"]), (LEVEL - 1, LEVEL))
@@ -1095,7 +1099,7 @@ class Upgrading(Case):
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/standard.json": "update", ".github/workflows/ci.yml": "update",
                                               ".github/workflows/nightly.yml": "add", ".github/rulesets/history.json": "add",
-                                              ".github/rulesets/tag-history.json": "add", SONAR_WORKFLOW: "add"})
+                                              ".github/rulesets/tag-history.json": "add", SONAR_WORKFLOW: "add", COVERAGE_ACTION: "add"})
         self.assertEqual([each["level"] for each in plan["notes"]], list(range(2, LEVEL + 1)))
         written = standard.upgrade_apply(repo.root, plan)
         self.assertNotIn(".github/workflows/publish.yml", written)
@@ -1115,7 +1119,7 @@ class Upgrading(Case):
         text = standard.describe(self.plan(repo))
         self.assertEqual(text.split("\n")[0], f"Acme Hub is on standard 7. This Lab has standard {LEVEL}.")
         self.assertIn("\nWhat is new in standard 8\n  The catalog's own runs on main", text)
-        self.assertTrue(text.endswith(f"\nWill change\n  add      {SONAR_WORKFLOW}\n"
+        self.assertTrue(text.endswith(f"\nWill change\n  add      {COVERAGE_ACTION}\n  add      {SONAR_WORKFLOW}\n"
                                       "  update   .github/standard.json\n  update   .github/workflows/ci.yml"), text)
         self.assertNotIn("Nothing to upgrade", text)
 
@@ -1131,7 +1135,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         written = standard.upgrade_apply(repo.root, plan)
-        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
+        self.assertEqual(written, [COVERAGE_ACTION, ".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
         self.assertEqual(standard.marker_level((repo.root / ".catalog/standard.mk").read_text(), ".catalog/standard.mk"), LEVEL - 1)   # no byte changed
         self.assertEqual((repo.root / ".github/workflows/ci.yml").read_bytes(), render()[".github/workflows/ci.yml"])
         self.assertEqual((repo.root / SONAR_WORKFLOW).read_bytes(), render()[SONAR_WORKFLOW])

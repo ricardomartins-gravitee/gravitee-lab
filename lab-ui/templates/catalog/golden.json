@@ -1,7 +1,8 @@
 {
-  "level": 20,
+  "level": 21,
   "managed": {
     ".catalog/standard.mk": "480f937fc1b7f0e037c2230567ee3e182ebeebb9e1aba5fc0cbd6f1286646173",
+    ".github/actions/coverage/action.yml": "1db69f43496751d3f0ab70fc4acd1ae6bfe364646171f8ffbbcc5be6366cef20",
     ".github/actions/lab/action.yml": "3c793855d08738f99d74b4569fdad455fcd3d96ddef0358a684802c625bf1cdb",
     ".github/dependabot.yml": "e7b1cf0969f193aed064323bd71ab73a5a3f5be889302fbd9294e9b70dffd2cb",
     ".github/rulesets/default-branch.json": "fe042ea2040071a0b2835f6d90cc36c0a8f41c6328a4f0758a80623c9ac80faa",
@@ -14,7 +15,7 @@
     ".github/workflows/e2e.yml": "a4809b3d408a699f23cb2fce1c0d3ac28282bd35c2302d11e2687a7a41d8c0f1",
     ".github/workflows/nightly.yml": "e8efcd1456e5faaf240ecb7ffa10d4d164c20fb0f59611055badd8db1e655c32",
     ".github/workflows/publish.yml": "facb1f4116e3e191004be486f54cc9145af250164ddb7845032b177feea4a0be",
-    ".github/workflows/sonarqube.yml": "52a8b149ab89f0d7a17ba5746f407a6f4be53aea83c3c512e63ec37dedf7bf2e",
+    ".github/workflows/sonarqube.yml": "9bb3236463f6fb7a44e9de301f513b37220a359a7bb1afee7a53c3c4d9ad1c27",
     ".github/workflows/versions.yml": "28658fa7f92d6ffbc4bc44463dfc5390dbdbed0e0c7d41b1ba6b9973ad8d9961"
   }
 }
