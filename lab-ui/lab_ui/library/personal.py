@@ -110,13 +110,17 @@ def _chosen(project, kind, ids, ns):
         raise ValueError(f"The {NOUNS[kind]}s must be a list of ids")
     ids, units = sorted(set(ids or [])), project[kind + "s"]
     declared = set((registry.inputs().get(ns) or {}).get("requires_catalogs") or ()) if ns else set()
+    declared.add(ns)
     for uid in ids:
         if uid not in units:
             raise ValueError(f"No such {NOUNS[kind]}: {uid}")
-        if ns and units[uid]["personal"]:
-            raise ValueError(f"{units[uid]['name']} is of this machine: share it first")
-        if ns and paths.origin(uid) not in (ns, *declared):
-            raise ValueError(f"{units[uid]['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
+        if not ns:
+            continue
+        unit = units[uid]
+        if unit["personal"]:
+            raise ValueError(f"{unit['name']} is of this machine: share it first")
+        if paths.origin(uid) not in declared:
+            raise ValueError(f"{unit['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
     return ids
 
 

@@ -372,8 +372,10 @@ def _token(uid, environment, env):
     if not token:
         return {"state": "unset"}
     expiry = cloud.claims(token)["expiry"]
-    state = "expired" if expiry is not None and expiry <= time.time() else \
-        "refused" if (uid, environment) in _refused else "valid"
+    if expiry is not None and expiry <= time.time():
+        state = "expired"
+    else:
+        state = "refused" if (uid, environment) in _refused else "valid"
     return {"state": state, **({"expires": expiry} if expiry is not None else {})}
 
 

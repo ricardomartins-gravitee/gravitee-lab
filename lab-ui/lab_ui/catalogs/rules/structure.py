@@ -318,9 +318,9 @@ def _files(entries, ctx: Context) -> List[Problem]:
     """ST17, ST20, ST21 and ST22: by name and by mode."""
     found: List[Problem] = []
     have = {each.path for each in entries}
-    for path in (() if ctx.partial else REQUIRED if ctx.git else REQUIRED_FOLDER):
-        if path not in have:
-            found.append(problem(RULES, "ST17", path, file=path))
+    if not ctx.partial:
+        required = REQUIRED if ctx.git else REQUIRED_FOLDER
+        found.extend(problem(RULES, "ST17", path, file=path) for path in required if path not in have)
     if ctx.git and not ctx.partial:
         found += [problem(RULES, "ST17", path, 0, WARNING, file=path) for path in ADVISED if path not in have]
     for entry in entries:

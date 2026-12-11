@@ -462,19 +462,22 @@ class History:
         return result.out
 
     def commits(self) -> List[Commit]:
-        if self._commits is None:
-            self._commits = []
-            out = self._log("-z", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B")
-            if out is not None:
-                parts = out.split(b"\0")
-                if parts and parts[-1] == b"":
-                    parts.pop()
-                if len(parts) % 6:
-                    self.note = "the commits could not be read (unexpected output of git)"
-                for at in range(0, len(parts) - len(parts) % 6, 6):
-                    sha, *rest = [part.decode("utf-8", "replace") for part in parts[at:at + 6]]
-                    if _SHA.fullmatch(sha):
-                        self._commits.append(Commit(sha, *rest))
+        if self._commits is not None:
+            return list(self._commits)
+        self._commits = []
+        out = self._log("-z", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B")
+        if out is None:
+            return []
+        parts = out.split(b"\0")
+        if parts[-1] == b"":
+            parts.pop()
+        complete = len(parts) - len(parts) % 6
+        if complete != len(parts):
+            self.note = "the commits could not be read (unexpected output of git)"
+        for at in range(0, complete, 6):
+            sha, *rest = [part.decode("utf-8", "replace") for part in parts[at:at + 6]]
+            if _SHA.fullmatch(sha):
+                self._commits.append(Commit(sha, *rest))
         return list(self._commits)
 
     def _text(self) -> str:

@@ -226,8 +226,11 @@ def _docker():
     except compose.ComposeError:
         text = ""
     found = _version(text)
-    engine = (DOCKER_DESKTOP if DOCKER_DESKTOP in (info["os"] or "") else "OrbStack" if info["os"] == "OrbStack"
-              else "Docker Engine")
+    engine = "Docker Engine"
+    if DOCKER_DESKTOP in (info["os"] or ""):
+        engine = DOCKER_DESKTOP
+    elif info["os"] == "OrbStack":
+        engine = "OrbStack"
     if found is None and Path(BREW_COMPOSE).is_file():
         return _check("docker", "error", title, "Compose is installed, and Docker does not find it",
                       [_action("link-compose", COPY_COMMAND, True, copy=LINK_COMPOSE)]), info

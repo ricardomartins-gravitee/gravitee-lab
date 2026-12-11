@@ -419,7 +419,8 @@ def _why(entry, parts):
         return "ST06"
     if base in AGENT_FILES or (base == COPILOT and len(parts) > 1 and parts[-2].lower() == ".github"):
         return "ST07"
-    return "ST09" if entry.size > (TEXT_FILE if base.endswith(TEXT_SUFFIXES) else OTHER_FILE) else None
+    limit = TEXT_FILE if base.endswith(TEXT_SUFFIXES) else OTHER_FILE
+    return "ST09" if entry.size > limit else None
 
 
 def refusal(entry: Entry) -> Optional[str]:
@@ -571,9 +572,13 @@ def changed_parts(changed: Iterable[str]) -> Dict[str, List[str]]:
     found = {}
     for path in changed:
         parts, key = path.split("/"), unit_key(path)
-        if key is not None:
-            part = parts[1] if key.startswith("setup:") else parts[2] + ("/" if len(parts) > 3 else "")
-            found.setdefault(key, set()).add(part)
+        if key is None:
+            continue
+        if key.startswith("setup:"):
+            part = parts[1]
+        else:
+            part = parts[2] + ("/" if len(parts) > 3 else "")
+        found.setdefault(key, set()).add(part)
     return {key: sorted(parts) for key, parts in found.items()}
 
 

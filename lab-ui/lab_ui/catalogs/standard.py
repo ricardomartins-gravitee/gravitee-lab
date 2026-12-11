@@ -556,9 +556,14 @@ def _managed(tree, images: bool, modules: Iterable[str]) -> Iterable[Tuple[dict,
                                   or when.startswith(SEED_MODULE_PREFIX) and when[len(SEED_MODULE_PREFIX):] not in modules):
             continue
         if kind == "file":
-            kind = "owned" if marker_level(text, entry["path"]) is None \
-                else "current" if comparable(text) == comparable(_source("managed", entry["path"])) else "differs"
+            kind = _managed_state(entry["path"], text)
         yield entry, kind, text
+
+
+def _managed_state(path, text):
+    if marker_level(text, path) is None:
+        return "owned"
+    return "current" if comparable(text) == comparable(_source("managed", path)) else "differs"
 
 
 def drift(tree) -> List[Problem]:

@@ -310,7 +310,9 @@ def _upgrade(work: _Work, repo: str, branch: str, folder: Path) -> Upgraded:
     work.run(["checkout", "--quiet", "-b", name], cwd=str(folder))
     work.run(["add", "-A", "--", "."], cwd=str(folder))
     # The commit is the maintainer's own, unsigned (a branch is not required to be signed), with no trailer
-    notes = "\n".join(lines[1:]) + (("\n\n" if len(lines) > 1 else "") + log if log else "")
+    notes = "\n".join(lines[1:])
+    if log:
+        notes += ("\n\n" if len(lines) > 1 else "") + log
     work.run(["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject] + (["-m", notes] if notes else []), cwd=str(folder))
     now = work.run(["ls-remote", "--", url, f"refs/heads/{branch}"]).split()
     if not now or now[0] != base:

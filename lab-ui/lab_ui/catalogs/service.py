@@ -1361,8 +1361,11 @@ def _emptying_line(found, ns, key, on, running, name=None):
     without being on; the stopped containers of one that is off go with Remove containers. `name`: what the version it is
     moved from calls it, when the project no longer shows it."""
     name = resolve.shown(name, NAME_CUT) if name else _unit_name(found, ns, key)
-    return f"Turn off {name} first" if key in on else f"Stop {name} first" if key in running \
-        else f"Remove the containers of {name} first"
+    if key in on:
+        return f"Turn off {name} first"
+    if key in running:
+        return f"Stop {name} first"
+    return f"Remove the containers of {name} first"
 
 
 def _named(ns, error):

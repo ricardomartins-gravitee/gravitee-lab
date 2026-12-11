@@ -185,7 +185,9 @@ def status(result: Result, options: Optional[Options] = None) -> int:
     options = options or Options()
     if any(each.severity == ERROR for each in result.problems):
         return 1
-    return (2 if options.ci else 1) if result.skipped else 0
+    if not result.skipped:
+        return 0
+    return 2 if options.ci else 1
 
 
 def _header(base: str, commits: int, options: Options, history, ctx: Context, lost: str) -> str:

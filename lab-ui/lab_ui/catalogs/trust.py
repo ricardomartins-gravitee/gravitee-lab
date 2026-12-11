@@ -1054,7 +1054,8 @@ def sum_surfaces(surfaces):
                 seen["keys"] = sorted(set(seen["keys"]) | set(entry["keys"]))
             else:
                 total["core"].append(dict(entry, keys=list(entry["keys"])))
-    total["seed"] = "custom" if "custom" in seeds else ("official" if seeds else None)
+    if seeds:
+        total["seed"] = "custom" if "custom" in seeds else "official"
     return total
 
 

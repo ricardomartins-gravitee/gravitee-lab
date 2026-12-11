@@ -1019,8 +1019,10 @@ def _license(c, containers):
     unapplied = license.unapplied(c["project"], containers, found["digest"])
     applied = not unapplied
     status = found["status"]
-    tone = "err" if status in ("unreadable", "invalid", "expired") else "warn" if status == "expiring" or not applied \
-        else ""
+    if status in ("unreadable", "invalid", "expired"):
+        tone = "err"
+    else:
+        tone = "warn" if status == "expiring" or not applied else ""
     return {"status": status, "expires": found["expires"], "days_left": found["days_left"],
             "problem": found["problem"], "tone": tone, "applied": applied,
             "reason": unapplied_line(c["project"], unapplied, status != "none")}

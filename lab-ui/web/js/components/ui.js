@@ -329,7 +329,8 @@ export function openMenu(button, items) {
   menu.innerHTML = items.map((it, i) => {
     if (it.separator) return '<div class="menu-sep" role="separator"></div>';
     const hint = it.disabled && it.reason || it.hint;   // a disabled entry says why
-    const body = `${it.dot === undefined ? "" : '<span class="dot-status ' + esc(it.dot) + '"></span>'}<span>${esc(it.label)}</span>`
+    const status = it.dot === undefined ? "" : `<span class="dot-status ${esc(it.dot)}"></span>`;
+    const body = `${status}<span>${esc(it.label)}</span>`
       + (hint ? `<span class="menu-hint">${esc(hint)}</span>` : "");
     const attrs = `class="menu-item ${it.danger ? "danger" : ""}" role="menuitem" data-i="${i}"`;
     if (!safeHref(it.href) || it.disabled) return `<button ${attrs} ${it.disabled ? "disabled" : ""}>${body}</button>`;

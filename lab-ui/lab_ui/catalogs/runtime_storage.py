@@ -208,5 +208,5 @@ def cleanup(pid, operation, fingerprint):
             record = independent.read(pid)
             record["active"] = False
             independent._write(independent.folder(pid) / RUNTIME_RECORD, record)
-    return JOBS.start("Delete containers, keep data" if operation == "containers" else "Delete sandbox and data" if operation == "delete" else "Delete data, keep sandbox", [run],
-                      key=f"playground:{pid}", verb="delete")
+    titles = {"containers": "Delete containers, keep data", "delete": "Delete sandbox and data"}
+    return JOBS.start(titles.get(operation, "Delete data, keep sandbox"), [run], key=f"playground:{pid}", verb="delete")
