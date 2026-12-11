@@ -107,9 +107,10 @@ def uptime(status):
     "14 d", "Exited (0) About an hour ago" -> "1 h ago". Its first minute is one text, "< 1 min": Docker counts it in
     seconds, which would change the state at every poll while a job starts containers."""
     text = re.sub(r"^Up |^(Exited|Restarting) \(\d+\) | \((healthy|unhealthy|health: starting)\)$", "", status or "")
-    text = re.sub(r"Less than a second|(?<!\d)\d+ seconds?", "< 1 min", text, flags=re.I)
+    text = re.sub(r"Less than a second", "< 1 min", text, flags=re.I)
+    text = re.sub(r"(\d+)( seconds?)?", lambda part: "< 1 min" if part[2] else part[0], text, flags=re.I)
     text = re.sub(r"About an? ", "1 ", text, flags=re.I)
-    text = re.sub(r"(?<!\d)(\d+) weeks?", lambda weeks: f"{int(weeks.group(1)) * 7} d", text)
+    text = re.sub(r"(\d+)( weeks?)?", lambda part: f"{int(part[1]) * 7} d" if part[2] else part[0], text)
     for word, unit in DURATIONS:
         text = re.sub(rf" {word}s?", f" {unit}", text)
     return text

@@ -1192,7 +1192,7 @@ class GatewayCase(LabUI):
 
     GATEWAY = "/api/platforms/my-account/gateways/gw-1"
 
-    def elsewhere(self):
+    def _elsewhere(self):
         """The gateway runs, for another place, and so do the apps: the one it serves is Test."""
         self.state = test_layers.on(self.project, ["hyssop"], "hotels")
         self.running = test_layers.up("hyssop", playgrounds=["hotels"], project=self.project)
@@ -1210,7 +1210,7 @@ class GatewayRoutes(GatewayCase):
         self.place.assert_called_once_with(self.project, "my-account", "gw-1")
 
     def test_a_gateway_that_serves_another_place_says_what_changes(self):
-        self.elsewhere()
+        self._elsewhere()
         status, _, body = self.request("GET", f"{self.GATEWAY}/plan")
         plan = layers.plan(self.project, self.state, self.running, "addon", "hyssop", "start", place=self.where)
         self.assertEqual((status, json.loads(body)), (200, layers.dialog(plan)))
@@ -1283,7 +1283,7 @@ class GatewayRoutes(GatewayCase):
             step.assert_not_called()
 
     def test_a_gateway_whose_token_is_gone_by_the_job_fails_in_the_words_of_the_refusal(self):
-        self.elsewhere()
+        self._elsewhere()
         self.swap.side_effect = paths.NotFound("No add-on runs a gateway of My Account")
         accepted = [layers.key("addon", "hyssop")]
         self.assertEqual(self.request("POST", f"{self.GATEWAY}/start", {"accept": accepted})[0], 200)

@@ -131,12 +131,10 @@ function show(doc) {
 async function loadMonaco() {
   await loadScript(`${MONACO}/vs/loader.js`, MONACO_LOADER_HASH);
   // Monaco's web worker must come from this page's origin: wrap the CDN one
-  window.MonacoEnvironment = {
-    getWorkerUrl: () => `data:text/javascript;charset=utf-8,${encodeURIComponent(
-      `self.MonacoEnvironment={baseUrl:'${MONACO}/'};importScripts('${MONACO}/vs/base/worker/workerMain.js');`)}`,
-  };
-  window.require.config({ paths: { vs: `${MONACO}/vs` } });
-  return new Promise((resolve, reject) => window.require(["vs/editor/editor.main"], () => resolve(window.monaco), reject));
+  const worker = `self.MonacoEnvironment={baseUrl:'${MONACO}/'};importScripts('${MONACO}/vs/base/worker/workerMain.js');`;
+  globalThis.MonacoEnvironment = { getWorkerUrl: () => `data:text/javascript;charset=utf-8,${encodeURIComponent(worker)}` };
+  globalThis.require.config({ paths: { vs: `${MONACO}/vs` } });
+  return new Promise((resolve, reject) => globalThis.require(["vs/editor/editor.main"], () => resolve(globalThis.monaco), reject));
 }
 
 // Editor colors from the page's own tokens, so both follow the light / dark theme. Text takes the tokens made for text

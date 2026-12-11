@@ -55,7 +55,7 @@ class Folder(Case):
     def text(self, path):
         return (self.root / path).read_text(encoding="utf-8")
 
-    def own(self):
+    def _own(self):
         """Whoami and Sandbox, of this machine, with their files, and the setup Mine."""
         own(self.project)
         self.project["setups"]["local/mine"]["file"] = MINE
@@ -68,7 +68,7 @@ class Folder(Case):
         """The catalog `ns` of the fixtures as a folder of the person's (a copy: the repository is not touched)."""
         return fixtures.install(self, ns, "folder", **how)
 
-    def tree(self):
+    def _tree(self):
         """Every file of the project folder, to see that nothing else changed."""
         return sorted(file.relative_to(self.root).as_posix() for file in self.root.rglob("*") if file.is_file())
 
@@ -94,15 +94,15 @@ class Setups(Folder):
         self.assertIn('  description: "Say \\"hi\\" \\\\ \N{ROCKET}"\n', text)
 
     def test_save_setup_renamed_moves_the_file(self):
-        self.own()
+        self._own()
         copy = compose.write_target(SANDBOX, "cloud", {})   # what Sandbox runs on a platform, which the on file names
         self.write(paths.ON_FILE, f'include:\n  - {{path: "{copy}", project_directory: "{LOCAL}/playgrounds/sandbox"}}\n')
         # Asked first, it says the other file it writes again, and writes nothing
-        before = self.tree()
+        before = self._tree()
         said = {"file": f"{LOCAL}/setups/other-name.yml", "changes": [SANDBOX], "id": "local/other-name"}
         self.assertEqual(personal.save_setup(self.project, "Other name", "", ["kiosk"], sid="local/mine",
                                              check_only=True), said)
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
         saved = personal.save_setup(self.project, "Other name", "", ["kiosk"], sid="local/mine")
         self.assertEqual(saved, said)
         self.assertFalse((self.root / MINE).exists())
@@ -117,7 +117,7 @@ class Setups(Folder):
 
     def test_a_setup_kept_in_a_folder_catalog_is_written_there(self):
         self.catalog("fixture")
-        self.own()
+        self._own()
         saved = personal.save_setup(self.project, "Team demo", "", ["kiosk"], category="Other", catalog="fixture")
         self.assertEqual(saved, {"file": f"{FIXTURE}/setups/team-demo.yml", "changes": [], "id": "team-demo"},
                          "the first catalog owns the bare ids")
@@ -148,26 +148,26 @@ class Setups(Folder):
 
     def test_a_setup_is_shared_from_its_menu_not_saved_as_shared(self):
         self.catalog("fixture")
-        self.own()
-        before = self.tree()
+        self._own()
+        before = self._tree()
         with self.assertRaisesRegex(ValueError, "Share it from its menu"):
             personal.save_setup(self.project, "Mine", "", ["kiosk"], sid="local/mine", catalog="fixture")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
     def test_a_setup_the_on_file_names_keeps_its_name(self):
         # A person may write it there: renamed, the on file would name a file that is gone
-        self.own()
+        self._own()
         self.write(paths.ON_FILE, f"include:\n  - {MINE}\n")
-        before = self.tree()
+        before = self._tree()
         with self.assertRaisesRegex(RuntimeError, "Turn it off first"):
             personal.save_setup(self.project, "Other name", "", ["kiosk"], sid="local/mine")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
         # Saved under its name, it stays where the on file finds it
         self.assertEqual(personal.save_setup(self.project, "Mine", "", ["kazoo"], sid="local/mine"),
                          {"file": MINE, "changes": [], "id": "local/mine"})
 
     def test_save_setup_refusals(self):
-        self.own()
+        self._own()
         for name, addons, sid, message in (
                 ("", ["kiosk"], None, "Give the setup a name"),
                 ("x" * 61, ["kiosk"], None, "Give the setup a name of 60 characters at most"),
@@ -226,7 +226,7 @@ services:
         self.assertEqual(self.text(f"{LOCAL}/addons/whoami/README.md"), "# Whoami\n\nSays who answers\n")
         # Compose checked it with the project, as the editor does
         self.assertEqual(self.compose.call_args[0][0][-2:], ["config", "-q"])
-        self.assertEqual(self.tree().count(WHOAMI), 1)
+        self.assertEqual(self._tree().count(WHOAMI), 1)
         self.assertFalse((self.root / f"{LOCAL}/addons/whoami/.compose.yml.check.yml").exists())
 
     def test_without_a_port_or_a_tag(self):
@@ -259,23 +259,23 @@ services:
 
     def test_only_a_folder_catalog_that_can_be_written_takes_new_items(self):
         self.catalog("fixture")
-        before = self.tree()
+        before = self._tree()
         for chosen in ("nope", "acme-hub", "../x", 3):
             with self.subTest(catalog=chosen), self.assertRaises(CatalogError) as raised:
                 self.create(catalog=chosen)
             self.assertEqual((raised.exception.code, raised.exception.status), ("not_editable", 400))
         self.assertEqual(raised.exception.message, "3 cannot take new items from the Lab. Choose Personal or a folder catalog.")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
     def test_a_catalog_that_is_a_repository_is_not_editable_by_name(self):
         gitfixture.require()
         fixtures.install(self, "partner", "git")
-        before = self.tree()
+        before = self._tree()
         with self.assertRaises(CatalogError) as raised:
             self.create(catalog="partner")
         self.assertEqual(raised.exception.code, "not_editable")
         self.assertEqual(raised.exception.message, "Partner fixture cannot take new items from the Lab. Choose Personal or a folder catalog.")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
     def test_a_folder_that_cannot_be_written_or_is_not_there_is_not_editable_either(self):
         gone = self.catalog("partner")
@@ -306,7 +306,7 @@ services:
         # Two image versions the project has: the platform's, and the one of an add-on's database
         self.project["services"]["apim-gateway"]["raw_image"] = "graviteeio/apim-gateway:${APIM_VERSION:-4.12.20}"
         self.project["services"]["orchard"]["raw_image"] = "postgres:${ORCHARD_POSTGRES_VERSION:-17.9}"
-        before = self.tree()
+        before = self._tree()
         for fields, message in (
                 ({"name": " "}, "Give the add-on a name of 60 characters at most"),
                 ({"name": "x" * 61}, "Give the add-on a name of 60 characters at most"),
@@ -336,7 +336,7 @@ services:
                 ({"port": "9092:80"}, "Port 9092 is published by Kazoo")):
             with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, message):
                 self.create(**fields)
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
     def test_a_name_another_catalog_has_is_taken_too(self):
         self.catalog("partner")   # holds the add-on Ledger
@@ -344,11 +344,11 @@ services:
             self.create("Ledger")
 
     def test_what_compose_refuses_leaves_nothing(self):
-        before = self.tree()
+        before = self._tree()
         self.compose.return_value = (1, "", 'container name "gio-whoami" is already in use by service kazoo\n')
         with self.assertRaisesRegex(ValueError, "Invalid compose file: container name .* already in use"):
             self.create()
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
         self.assertFalse((self.root / f"{LOCAL}/addons/whoami").exists())
 
 
@@ -358,7 +358,7 @@ class Playgrounds(Folder):
         return personal.create_playground(self.project, name, description, category, list(setups), list(addons), **more)
 
     def test_a_playground_includes_setups_then_add_ons_and_has_a_guide(self):
-        self.own()
+        self._own()
         (self.root / SANDBOX).unlink()
         (self.root / SANDBOX).parent.rmdir()
         created = self.create(setups=["overlook", "local/mine"], addons=["local/whoami", "kazoo"])
@@ -394,20 +394,20 @@ services: {}
 
     def test_what_a_catalog_keeps_has_a_category_like_an_add_on(self):
         self.catalog("fixture")
-        before = self.tree()
+        before = self._tree()
         with self.assertRaisesRegex(ValueError, "Choose a category"):
             self.create(category="", catalog="fixture")
         with self.assertRaisesRegex(ValueError, "Choose a category"):
             personal.save_setup(self.project, "Team demo", "", ["kiosk"], catalog="fixture")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
         # Of this machine, it may have none
         self.create(category="")
         personal.save_setup(self.project, "Team demo", "", ["kiosk"])
 
     def test_refusals(self):
         self.catalog("fixture")
-        self.own()
-        before = self.tree()
+        self._own()
+        before = self._tree()
         for fields, message in (
                 ({"name": ""}, "Give the playground a name of 60 characters at most"),
                 ({"name": "Welcome"}, "Another playground has this name"),
@@ -427,19 +427,19 @@ services: {}
         self.compose.return_value = (1, "", "services.x must be a mapping\n")
         with self.assertRaisesRegex(ValueError, "Invalid compose file: services.x must be a mapping"):
             self.create("Other")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
 
 class Deleted(Folder):
 
     def setUp(self):
         super().setUp()
-        self.own()
+        self._own()
         self.write(f"{LOCAL}/addons/whoami/.env", "TOKEN=1\n")
         self.write(f"{LOCAL}/playgrounds/sandbox/seed/apim/apis/one.json", "{}")
 
     def test_a_setup_is_its_file_an_add_on_or_a_playground_its_folder(self):
-        before = self.tree()
+        before = self._tree()
         self.assertEqual(personal.delete(self.project, "playground", "local/sandbox"), {})
         self.assertFalse((self.root / f"{LOCAL}/playgrounds/sandbox").exists())
         del self.project["playgrounds"]["local/sandbox"]
@@ -448,7 +448,7 @@ class Deleted(Folder):
         personal.delete(self.project, "setup", "local/mine")
         # Nothing else went
         gone = {WHOAMI, f"{LOCAL}/addons/whoami/.env", SANDBOX, f"{LOCAL}/playgrounds/sandbox/seed/apim/apis/one.json", MINE}
-        self.assertEqual(self.tree(), sorted(set(before) - gone))
+        self.assertEqual(self._tree(), sorted(set(before) - gone))
 
     def test_it_loses_its_star_and_what_started_well_on_it(self):
         self.write(".lab/starred.json", json.dumps({"playground": ["local/sandbox", "welcome"], "addon": ["local/whoami"]}))
@@ -458,7 +458,7 @@ class Deleted(Folder):
         self.assertEqual(sorted(json.loads(self.text(".lab/tested.json"))), ["welcome"])
 
     def test_only_what_belongs_to_this_machine(self):
-        before = self.tree()
+        before = self._tree()
         for kind, uid, noun in (("addon", "kazoo", "add-ons"), ("addon", "local/../kazoo", "add-ons"),
                                 ("addon", "local/", "add-ons"), ("addon", "local/whoami/../../kazoo", "add-ons"),
                                 ("setup", "overlook", "setups"), ("setup", "local/../overlook", "setups"),
@@ -467,10 +467,10 @@ class Deleted(Folder):
                 personal.delete(self.project, kind, uid)
         with self.assertRaisesRegex(paths.NotFound, "No such add-on: local/gone"):
             personal.delete(self.project, "addon", "local/gone")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
 
     def test_not_while_it_is_on_or_used(self):
-        before = self.tree()
+        before = self._tree()
         with self.assertRaisesRegex(RuntimeError, "Used by Sandbox"):
             personal.delete(self.project, "addon", "local/whoami")
         self.project["playgrounds"]["local/sandbox"]["setups"] = ["local/mine"]
@@ -486,15 +486,15 @@ class Deleted(Folder):
         for kind, uid in (("playground", "local/sandbox"), ("addon", "local/whoami"), ("setup", "local/mine")):
             with self.subTest(uid=uid), self.assertRaisesRegex(RuntimeError, "Stop it first"):
                 personal.delete(self.project, kind, uid)
-        self.assertEqual(self.tree(), sorted([*before, paths.ON_FILE]))
+        self.assertEqual(self._tree(), sorted([*before, paths.ON_FILE]))
 
     def test_what_is_off_and_still_runs_is_stopped_first(self):
         # Its stop failed, or it was started from Containers: deleted, its containers would run on with no file
-        before = self.tree()
+        before = self._tree()
         self.containers.return_value = ({"whoami": {"state": "running"}}, None)
         with self.assertRaisesRegex(RuntimeError, "^Stop it first$"):
             personal.delete(self.project, "addon", "local/whoami")
-        self.assertEqual(self.tree(), before)
+        self.assertEqual(self._tree(), before)
         on = {"playground": None, "effective": [], "setups": []}
         self.assertEqual(personal.held(self.project, on, "addon", "local/whoami", running=True), "Stop it first")
         # A setup owns no container: what of its add-ons runs is theirs
@@ -507,7 +507,7 @@ class Deleted(Folder):
     def test_a_playground_that_holds_a_record_in_a_place_is_not_deleted_before_what_it_created_there(self):
         # It deployed to a Development environment: deleting it would take the record, and what it created there could not
         # be deleted any more
-        before = self.tree()
+        before = self._tree()
         state = self.root / paths.unit_folder("playground", "local/sandbox") / ".state/my-account/dev-env"
         state.mkdir(parents=True)
         (state / "created.json").write_text(json.dumps([{"kind": "api", "label": "APIs"}]), encoding="utf-8")
@@ -527,7 +527,7 @@ class Deleted(Folder):
                                        deployed=[{**deployed[0], "created": []}]), "")
         delete()
         self.assertFalse((self.root / SANDBOX).exists())
-        self.assertNotEqual(self.tree(), before)
+        self.assertNotEqual(self._tree(), before)
 
 
 class Following(Folder):
@@ -535,7 +535,7 @@ class Following(Folder):
 
     def setUp(self):
         super().setUp()
-        self.own()
+        self._own()
 
     def test_an_include_of_what_moved_names_its_new_place(self):
         self.write(MINE, "include:\n  - ../addons/whoami/compose.yml   # mine\n  - ../../fixture/addons/kiosk/compose.yml\n")

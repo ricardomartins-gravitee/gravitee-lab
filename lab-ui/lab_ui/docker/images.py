@@ -341,10 +341,27 @@ def _hub_tags(repository):
     return tags
 
 
+def _challenge_fields(said):
+    """Quoted fields of a registry challenge, consumed once in order."""
+    fields, offset = {}, 0
+    word = re.compile(r"\w+")
+    while (key := word.search(said, offset)) is not None:
+        offset = key.end()
+        if not said.startswith('="', offset):
+            continue
+        value = offset + 2
+        end = said.find('"', value)
+        if end < 0:
+            break
+        fields[key.group()] = said[value:end]
+        offset = end + 1
+    return fields
+
+
 def _realm(said):
     """The address where anyone gets a token, from the WWW-Authenticate a registry answers a request without one with;
     None when it names none."""
-    asked = dict(re.findall(r'(?<!\w)(\w+)="([^"]*)"', said or ""))
+    asked = _challenge_fields(said or "")
     if not asked.get("realm", "").startswith("https://"):
         return None
     query = urllib.parse.urlencode({key: asked[key] for key in ("service", "scope") if key in asked})

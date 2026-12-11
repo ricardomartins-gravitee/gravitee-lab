@@ -238,53 +238,48 @@ class _Reader(object):
     # ------------------------------------------------------------ lines
 
     def _read(self) -> None:
-        lines, i, count = self.lines, 0, len(self.lines)
-        while i < count:
-            row = lines[i]
-            text = row.lstrip(" ")
-            col = len(row) - len(text)
-            if not text or text[0] == "#":
+        i = 0
+        while i < len(self.lines):
+            content = self._indented_line(i)
+            if content is None:
                 i += 1
                 continue
-            if text[0] == "\t":
-                inner = text.lstrip(" \t")
-                if not inner or inner[0] == "#":
-                    i += 1
-                    continue
-                self.flag(i + 1, "a tab in the indentation")
-                col, text = len(row) - len(inner), inner
-            if col == 0 and text[:3] in ("---", "...") and text[3:4] in ("", " ", "\t"):
-                tail = text[3:].lstrip(" \t")
-                if (text.startswith("---") and self.started) or (tail and tail[0] != "#"):
-                    self.flag(i + 1, "a second document, or a document marker with something after it")
-                self.ended = self.ended or text.startswith("...")
-                i += 1
-                continue
-            if col == 0 and text[0] == "%":
-                self.flag(i + 1, "a directive")
+            col, text = content
+            if col == 0 and self._directive(i + 1, text):
                 i += 1
                 continue
             if self.ended:
                 self.flag(i + 1, "something after the end of the document")
             i = self._line(i, col, text)
 
+    def _indented_line(self, i):
+        row = self.lines[i]
+        text = row.lstrip(" ")
+        if not text or text[0] == "#":
+            return None
+        if text[0] == "\t":
+            text = text.lstrip(" \t")
+            if not text or text[0] == "#":
+                return None
+            self.flag(i + 1, "a tab in the indentation")
+        return len(row) - len(text), text
+
+    def _directive(self, number, text):
+        if text[:3] in ("---", "...") and text[3:4] in ("", " ", "\t"):
+            tail = text[3:].lstrip(" \t")
+            if (text.startswith("---") and self.started) or (tail and tail[0] != "#"):
+                self.flag(number, "a second document, or a document marker with something after it")
+            self.ended = self.ended or text.startswith("...")
+            return True
+        if text[0] == "%":
+            self.flag(number, "a directive")
+            return True
+        return False
+
     def _place(self, number: int, col: int, dash: bool) -> Optional[Tuple[_Frame, bool]]:
-        """The frame a line belongs to, and whether the line is the value of that frame's pending entry or item."""
-        stack = self.stack
-        while True:
-            if not stack:
-                if self.started:
-                    self.flag(number, "a line to the left of the document")
-                    return None
-                self.started = True
-                node = _Node("seq" if dash else "map", number, col)
-                frame = _Frame(node.kind, col, node)
-                self.root = node
-                stack.append(frame)
-                if dash:
-                    self.flag(number, "a sequence where a mapping belongs")
-                return frame, False
-            top = stack[-1]
+        """The frame a line belongs to, and whether it fills that frame's pending entry or item."""
+        while self.stack:
+            top = self.stack[-1]
             if col > top.col:
                 if top.pending is None:
                     self.flag(number, "indentation that belongs to no key")
@@ -292,17 +287,32 @@ class _Reader(object):
                 return top, True
             if col == top.col:
                 if top.kind == "map":
-                    if not dash:
-                        return top, False
-                    if top.pending is not None:
-                        return top, True         # a sequence at the column of its key
-                    self.flag(number, "a sequence item among the keys of a mapping")
-                    return None
+                    return self._place_mapping(number, top, dash)
                 if dash:
                     return top, False
-                stack.pop()
-                continue
-            stack.pop()
+            self.stack.pop()
+        return self._start_frame(number, col, dash)
+
+    def _place_mapping(self, number, frame, dash):
+        if not dash:
+            return frame, False
+        if frame.pending is not None:
+            return frame, True   # a sequence at the column of its key
+        self.flag(number, "a sequence item among the keys of a mapping")
+        return None
+
+    def _start_frame(self, number, col, dash):
+        if self.started:
+            self.flag(number, "a line to the left of the document")
+            return None
+        self.started = True
+        node = _Node("seq" if dash else "map", number, col)
+        frame = _Frame(node.kind, col, node)
+        self.root = node
+        self.stack.append(frame)
+        if dash:
+            self.flag(number, "a sequence where a mapping belongs")
+        return frame, False
 
     def _open(self, frame: _Frame, kind: str, number: int, col: int) -> _Frame:
         """Opens the mapping or sequence that is the value of the frame's pending entry or item."""
@@ -519,23 +529,7 @@ class _Doc(object):
         self._collect()
 
     def _collect(self) -> None:
-        stack = [self.root]
-        while stack:
-            node = stack.pop()
-            if node.kind == "map":
-                self.entries.extend(node.entries)
-                stack.extend(entry.value for entry in reversed(node.entries))
-                for entry in node.entries:
-                    if entry.value.kind in ("scalar", "flow"):
-                        self.leaves.append((entry.name.lower(), entry.value))
-                    if "${{" in entry.name:    # an expression where a name belongs is text to read like any other
-                        key = _Node("scalar", entry.line, entry.col)
-                        key.parts, key.text = [(entry.line, entry.name)], entry.name
-                        self.leaves.append((entry.name.lower(), key))
-            elif node.kind == "seq":
-                stack.extend(reversed(node.items))
-                holder = node.owner.name.lower() if node.owner is not None else ""
-                self.leaves.extend((holder, item) for item in node.items if item.kind in ("scalar", "flow"))
+        self._walk_nodes()
         self.entries.sort(key=lambda entry: (entry.line, entry.col))
         self.leaves.sort(key=lambda leaf: (leaf[1].line, leaf[1].col))
         if self.root.kind == "map" and self.kind == "workflow":
@@ -543,20 +537,45 @@ class _Doc(object):
                 if entry.name == "jobs" and entry.value.kind == "map":
                     self.jobs.extend(_Job(job.name, job.line, job.value) for job in entry.value.entries
                                      if job.value.kind == "map")
-        levels = [("step", self._steps())]
+        self._read_spelling("step", self._steps())
         if self.kind == "workflow":
-            levels += [("workflow", [self.root]), ("job", [job.node for job in self.jobs])]
-        for level, maps in levels:
-            spelling = {name.lower(): name for name in KNOWN[level]}
-            for node in maps:
-                for entry in node.entries:
-                    right = spelling.get(entry.name.lower())
-                    if right is not None and right != entry.name:
-                        self.unreadable.setdefault(entry.line, "%s is spelt with other letters than %s" % (entry.name, right))
+            self._read_spelling("workflow", [self.root])
+            self._read_spelling("job", [job.node for job in self.jobs])
         for entry in self.entries:
             if entry.name.lower() == "permissions" and entry.value.kind == "scalar" \
                     and entry.value.text.strip().lower() in ("write-all", "read-all"):
                 self.unreadable.setdefault(entry.line, "permissions: %s" % entry.value.text.strip())
+
+    def _walk_nodes(self):
+        stack = [self.root]
+        while stack:
+            node = stack.pop()
+            if node.kind == "map":
+                self.entries.extend(node.entries)
+                stack.extend(entry.value for entry in reversed(node.entries))
+                self._map_leaves(node)
+            elif node.kind == "seq":
+                stack.extend(reversed(node.items))
+                holder = node.owner.name.lower() if node.owner is not None else ""
+                self.leaves.extend((holder, item) for item in node.items if item.kind in ("scalar", "flow"))
+
+    def _map_leaves(self, node):
+        for entry in node.entries:
+            name = entry.name.lower()
+            if entry.value.kind in ("scalar", "flow"):
+                self.leaves.append((name, entry.value))
+            if "${{" in entry.name:   # the name can itself contain an expression
+                key = _Node("scalar", entry.line, entry.col)
+                key.parts, key.text = [(entry.line, entry.name)], entry.name
+                self.leaves.append((name, key))
+
+    def _read_spelling(self, level, maps):
+        spelling = {name.lower(): name for name in KNOWN[level]}
+        for node in maps:
+            for entry in node.entries:
+                right = spelling.get(entry.name.lower())
+                if right is not None and right != entry.name:
+                    self.unreadable.setdefault(entry.line, "%s is spelt with other letters than %s" % (entry.name, right))
 
     def _steps(self) -> List[_Node]:
         out = []
@@ -930,21 +949,24 @@ _CACHE_INPUTS = ("cache", "bundler-cache", "enable-cache")
 _CACHED_BY_DEFAULT = {"actions/setup-go": "cache", "astral-sh/setup-uv": "enable-cache"}
 
 
+def _action_caches(doc, entry):
+    action = entry.value.text.split("@", 1)[0].strip().lower()
+    if action == "actions/cache" or action.startswith("actions/cache/"):
+        return True
+    for each, switch in _CACHED_BY_DEFAULT.items():
+        if action == each or action.startswith(each + "/"):
+            inputs = doc.get(entry.map, "with")
+            return not _is_off(doc.get(inputs.value, switch) if inputs is not None else None)
+    return False
+
+
 @_rule("WF17")
 def _wf17(doc):
     seen = set()
     for entry in doc.entries:
         name, node = entry.name.lower(), entry.value
-        if name == "uses" and node.kind == "scalar":
-            action = node.text.split("@", 1)[0].strip().lower()
-            if action == "actions/cache" or action.startswith("actions/cache/"):
-                seen.add(entry.line)
-            for each, switch in _CACHED_BY_DEFAULT.items():
-                if not (action == each or action.startswith(each + "/")):
-                    continue
-                inputs = doc.get(entry.map, "with")
-                if not _is_off(doc.get(inputs.value, switch) if inputs is not None else None):
-                    seen.add(entry.line)
+        if name == "uses" and node.kind == "scalar" and _action_caches(doc, entry):
+            seen.add(entry.line)
         elif name in _CACHE_INPUTS and doc.in_with(entry) and node.kind != "null" and not _is_off(entry):
             seen.add(entry.line)
     for found in _CACHE.finditer(doc.blob()[0]):
@@ -960,26 +982,38 @@ _EXPRESSION_TOKEN = re.compile(r"\$\{\{|\}\}|'")
 
 
 def _expressions(text: str) -> List[str]:
-    """The bodies of the `${{ }}` in a value; one that is not closed runs to the end. An expression ends at the first `}}`, and
-    also at the first `}}` outside a string literal, which is where GitHub ends it: both bodies are read, so that a secret after
-    `format('}}', ...)` is not cut off. The second body holds the first as its beginning, so nothing the first shows is lost."""
-    out, pos = [], 0
+    """Read both closing-delimiter interpretations: the first '}}', and the first one outside a string literal."""
+    out = list(_first_expression_bodies(text))
+    if not out:
+        return out
+    if text.count("'") > MAX_QUOTES:
+        # Read to the end when there are too many strings to follow individually.
+        return [text[text.index("${{") + 3:]]
+    seen = set(out)
+    for body in _quoted_expression_bodies(text):
+        if body not in seen:
+            seen.add(body)
+            out.append(body)
+    return out
+
+
+def _first_expression_bodies(text):
+    pos = 0
     while True:
         start = text.find("${{", pos)
         if start < 0:
-            break
+            return
         end = text.find("}}", start + 3)
         if end < 0:
-            out.append(text[start + 3:])
-            break
-        out.append(text[start + 3:end])
+            yield text[start + 3:]
+            return
+        yield text[start + 3:end]
         pos = end + 2
-    if out and text.count("'") > MAX_QUOTES:
-        # too many strings to follow one by one: from the first `${{` to the end is read as the expression, which holds every
-        # reading of where it ends
-        return [text[text.index("${{") + 3:]]
-    seen, start, quoted = set(out), -1, False
-    for found in _EXPRESSION_TOKEN.finditer(text) if out else ():
+
+
+def _quoted_expression_bodies(text):
+    start, quoted = -1, False
+    for found in _EXPRESSION_TOKEN.finditer(text):
         token = found.group()
         if start < 0:
             if token == "${{":
@@ -987,14 +1021,10 @@ def _expressions(text: str) -> List[str]:
         elif token == "'":
             quoted = not quoted
         elif token == "}}" and not quoted:
-            body = text[start:found.start()]
-            if body not in seen:
-                seen.add(body)
-                out.append(body)
+            yield text[start:found.start()]
             start = -1
-    if start >= 0 and text[start:] not in seen:
-        out.append(text[start:])
-    return out
+    if start >= 0:
+        yield text[start:]
 
 
 def _blank_strings(expression: str) -> str:
@@ -1027,26 +1057,33 @@ _ENV_FILE = re.compile(r"GITHUB_ENV|GITHUB_PATH|::set-env|::add-path", re.I)
 _TOOLKIT = re.compile(r"\b(?:exportVariable|addPath)\b")
 
 
+def _env_command_lines(doc):
+    for node in _run_scalars(doc):
+        for number, text in node.parts:
+            if _ENV_FILE.search(text) and not text.lstrip().startswith("#"):
+                yield number
+
+
+def _script_environment_lines(doc):
+    for entry in doc.entries:
+        if entry.name.lower() != "script" or entry.value.kind != "scalar" or not doc.in_with(entry):
+            continue
+        if doc.action_of(doc.holder(entry)) != "actions/github-script":
+            continue
+        yield from (number for number, text in entry.value.parts if "${{" in text)
+        for number, text in entry.value.parts:
+            if (_ENV_FILE.search(text) or _TOOLKIT.search(text)) and not text.lstrip().startswith("//"):
+                yield number
+
+
 @_rule("WF19")
 def _wf19(doc):
     seen = set()
-    for node in _run_scalars(doc):
-        for number, text in node.parts:
-            if _ENV_FILE.search(text) and not text.lstrip().startswith("#") and number not in seen:
+    for lines in (_env_command_lines(doc), _script_environment_lines(doc)):
+        for number in lines:
+            if number not in seen:
                 seen.add(number)
                 yield number, {}
-    for entry in doc.entries:
-        if entry.name.lower() == "script" and entry.value.kind == "scalar" and doc.in_with(entry) \
-                and doc.action_of(doc.holder(entry)) == "actions/github-script":
-            node = entry.value
-            lines = [number for number, text in node.parts if "${{" in text]
-            for number, text in node.parts:
-                if (_ENV_FILE.search(text) or _TOOLKIT.search(text)) and not text.lstrip().startswith("//"):
-                    lines.append(number)
-            for number in lines:
-                if number not in seen:
-                    seen.add(number)
-                    yield number, {}
 
 
 _UNSECURE = re.compile(r"ACTIONS_ALLOW_UNSECURE_COMMANDS", re.I)
@@ -1069,14 +1106,19 @@ def _wf20(doc):
                 and doc.action_of(doc.holder(entry)) == "actions/download-artifact":
             found.setdefault(entry.line, "%s on download-artifact reads an artifact of another run, which someone may have "
                                          "written" % entry.name)
+    for line, message in _secret_expression_uses(doc):
+        found.setdefault(line, message)
+    for line in sorted(found):
+        yield line, {"what": found[line]}
+
+
+def _secret_expression_uses(doc):
     for name, node in doc.leaves:
         for expression in map(_blank_strings, filter(_WORD_SECRETS.search, _expressions_in(name, node.text))):
             if _BRACKET.search(expression):
-                found.setdefault(node.line, "secrets[ reads a secret by a name that is computed")
+                yield node.line, "secrets[ reads a secret by a name that is computed"
             elif _WHOLE.search(expression):
-                found.setdefault(node.line, "the secrets context is used as a whole and hands over every secret")
-    for line in sorted(found):
-        yield line, {"what": found[line]}
+                yield node.line, "the secrets context is used as a whole and hands over every secret"
 
 
 @_rule("WF21")

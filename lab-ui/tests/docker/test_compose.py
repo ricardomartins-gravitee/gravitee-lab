@@ -1043,7 +1043,7 @@ class Commands(Case):
             return self.pidfile.is_file() and self.pidfile.read_text(encoding="utf-8").endswith("\n")
         self.assertTrue(settled(written, 10), "the command did not start")
 
-    def child(self):
+    def _child(self):
         """The id that the command recorded; that process is ended when the test ends, whatever the test found."""
         self.started()
         pid = int(self.pidfile.read_text(encoding="utf-8"))
@@ -1085,7 +1085,7 @@ class Run(Commands):
     def test_past_its_time_it_is_ended_with_everything_it_started(self):
         answer = compose.run(["sh", "-c", f"sleep {FOREVER} & echo $! > {shlex.quote(str(self.pidfile))}; wait"], timeout=1)
         self.assertEqual(answer, (124, "", "sh did not answer within 1 s"))
-        pid = self.child()
+        pid = self._child()
         self.assertTrue(settled(lambda: not alive(pid)), "what the command started is still running")
         self.assertEqual(compose._running, set())
 
@@ -1096,7 +1096,7 @@ class Run(Commands):
         with mock.patch.object(subprocess.Popen, "communicate", interrupted):
             with self.assertRaises(KeyboardInterrupt):
                 compose.run(["sh", "-c", f"{self.record}; exec sleep {FOREVER}"], timeout=FOREVER)
-        pid = self.child()
+        pid = self._child()
         self.assertTrue(settled(lambda: not alive(pid)))
         self.assertEqual(compose._running, set())
 
@@ -1128,7 +1128,7 @@ class Run(Commands):
             compose.run(["sh", "-c", f"{self.record}; exec sleep {FOREVER}"], timeout=FOREVER)))
         thread.start()
         self.addCleanup(thread.join, 10)
-        pid = self.child()
+        pid = self._child()
         self.assertTrue(settled(lambda: compose._running, 10))
         compose._end()
         thread.join(10)
@@ -1177,7 +1177,7 @@ class Spawn(Commands):
 
     def test_asked_to_end_it_ends_with_what_it_started(self):
         process = self.spawned(f"sleep {FOREVER} & echo $! > {shlex.quote(str(self.pidfile))}; wait")
-        pid = self.child()
+        pid = self._child()
         compose.end(process)
         self.assertEqual(process.wait(10), -signal.SIGTERM)
         self.assertTrue(settled(lambda: not alive(pid)), "what the command started is still running")
@@ -1185,13 +1185,13 @@ class Spawn(Commands):
     def test_one_that_does_not_end_when_asked_is_killed(self):
         self.patch(compose, "GRACE", 0.2)
         process = self.spawned(f"trap '' TERM; {self.record}; while :; do sleep 0.1; done")
-        self.child()
+        self._child()
         compose.end(process)
         self.assertEqual(process.wait(10), -signal.SIGKILL)
 
     def test_it_is_ended_when_the_lab_ui_exits_and_not_started_after(self):
         process = self.spawned(f"{self.record}; exec sleep {FOREVER}")
-        pid = self.child()
+        pid = self._child()
         compose.stop_running()
         self.assertEqual(process.wait(10), -signal.SIGKILL)
         self.assertTrue(settled(lambda: not alive(pid)))

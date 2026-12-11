@@ -724,8 +724,15 @@ def version() -> Optional[Tuple[int, int, int]]:
         result = run(["--version"], timeout=10, limit=4096)
     except (CatalogError, OSError, OutputLimit):
         return None
-    found = re.search(r"(?<!\d)(\d+)\.(\d+)(?:\.(\d+))?", result.out.decode("utf-8", "replace")) if result.code == 0 else None
-    return tuple(int(part or 0) for part in found.groups()) if found else None
+    if result.code != 0:
+        return None
+    text = result.out.decode("utf-8", "replace")
+    version_number = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+    for digits in re.finditer(r"\d+", text):
+        found = version_number.match(text, digits.start())
+        if found:
+            return tuple(int(part or 0) for part in found.groups())
+    return None
 
 
 def require() -> Tuple[int, int, int]:

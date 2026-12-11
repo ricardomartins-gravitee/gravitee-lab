@@ -2,18 +2,19 @@
 // UI which address it is on, so that Reload loads the page the person is on, not the one the UI started at: a page cannot read the
 // address of a page served on another port, it can only be told it.
 (function () {
-  if (window.parent === window) return;
+  const parent = globalThis.parent;
+  if (parent === globalThis.self) return;
   const labOrigins = ["http://localhost:9000", "http://127.0.0.1:9000"];
   function tell() {
     // The browser delivers only to the matching Lab origin, even when the parent sends no referrer.
     for (const origin of labOrigins) {
-      window.parent.postMessage({ type: "gravitee-lab:location", url: location.href }, origin);
+      parent.postMessage({ type: "gravitee-lab:location", url: location.href }, origin);
     }
   }
   ["pushState", "replaceState"].forEach(function (method) {
-    var original = history[method];
+    const original = history[method];
     history[method] = function () {
-      var result = original.apply(this, arguments);
+      const result = original.apply(this, arguments);
       tell();
       return result;
     };

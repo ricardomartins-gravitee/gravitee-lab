@@ -128,12 +128,12 @@ export function loadStyle(href, integrity) {
 // Libraries give globals. Once the editor has been opened, its loader offers `define` to every script and they would register with it
 // instead: it is put aside while `load` loads them.
 export async function withoutDefine(load) {
-  const define = window.define;
-  if (define) window.define = undefined;
+  const define = globalThis.define;
+  if (define) globalThis.define = undefined;
   try {
     await load();
   } finally {
-    if (define) window.define = define;
+    if (define) globalThis.define = define;
   }
 }
 

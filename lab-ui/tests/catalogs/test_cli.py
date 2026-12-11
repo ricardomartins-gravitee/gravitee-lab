@@ -110,7 +110,7 @@ class Tool(Case):
             (target / rel).write_text(text, encoding="utf-8")
         return target
 
-    def config(self):
+    def _config(self):
         return registry.read_config()
 
     def link_of(self, ns):
@@ -127,16 +127,16 @@ class Linking(Tool):
         link = self.link_of(PARTNER)
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.readlink(link), str(folder))
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry["id"], entry["kind"], entry["path"]), (PARTNER, "folder", str(folder)))
         self.assertNotIn("host", entry)
         self.assertEqual(registry.units_of(PARTNER)["addon"], ["ledger"])
 
     def test_it_never_reconciles_the_default_file(self):
         # In the CI of a catalog there is no first run: the listed catalog is not downloaded because another is linked
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.run_tool("link", str(self.author()))
-        self.assertEqual([one["id"] for one in self.config()["catalogs"]], [PARTNER])
+        self.assertEqual([one["id"] for one in self._config()["catalogs"]], [PARTNER])
         self.assertEqual([row["id"] for row in defaults.not_added()], ["fixture"])
 
     def test_linking_again_changes_nothing(self):
@@ -153,7 +153,7 @@ class Linking(Tool):
             code, out, err = self.run_tool("link", str(folder))
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "The Lab cannot link folders on this system. Use WSL 2.\n")
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.assertEqual(sorted(p.name for p in (self.root / ".lab/catalogs").iterdir()), [])
         # The link is made under another name and renamed over the place: no one sees it half made
         with mock.patch.object(os, "replace", wraps=os.replace) as replaced:
@@ -166,7 +166,7 @@ class Linking(Tool):
         folder = self.author("fixture")
         code, out, err = self.run_tool("link", str(folder), "--allow-machine")
         self.assertEqual((code, out, err), (0, "fixture\n", ""))
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry["kind"], entry["path"]), ("folder", str(folder)))
         self.assertNotIn("host", entry, "a listed catalog needs no allowance, and none is written")
         self.assertTrue(defaults.listed(entry))
@@ -180,7 +180,7 @@ class Linking(Tool):
         self.assertEqual(registry.inputs()[PARTNER]["state"], "noaccess")
         code, out, err = self.run_tool("link", str(folder))
         self.assertEqual((code, out, err), (0, "partner\n", ""))
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry["id"], entry["kind"], entry["path"]), (PARTNER, "folder", str(folder)))
         self.assertNotIn("url", entry)
         self.assertIs(entry.get("host"), True, "the allowance it had is not lost")
@@ -201,10 +201,10 @@ class Linking(Tool):
     def test_the_allowance_is_set_for_a_catalog_that_is_not_listed_and_is_kept_when_linking_again(self):
         folder = self.author()
         self.run_tool("link", str(folder), "--allow-machine")
-        self.assertIs(self.config()["catalogs"][0]["host"], True)
+        self.assertIs(self._config()["catalogs"][0]["host"], True)
         self.assertEqual(registry.inputs()[PARTNER]["host"], "allowed")
         self.run_tool("link", str(folder))
-        self.assertIs(self.config()["catalogs"][0]["host"], True, "not taken back by linking again")
+        self.assertIs(self._config()["catalogs"][0]["host"], True, "not taken back by linking again")
 
     def test_a_folder_that_is_not_a_catalog_is_refused_for_the_reason(self):
         empty = self.work / "empty"
@@ -218,7 +218,7 @@ class Linking(Tool):
                 (str(elsewhere), 2, "Docker cannot share this folder. Move it under your home folder.")):
             with self.subTest(argument=argument):
                 self.assertEqual(self.run_tool("link", argument), (code, "", line + "\n"))
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
 
     def test_what_the_reading_of_catalog_yml_refuses_is_said_line_by_line(self):
         folder = self.author(files={"catalog.yml": "x-gravitee-catalog:\n  schema: 1\n  name: ''\n"})
@@ -226,7 +226,7 @@ class Linking(Tool):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err.splitlines()[:2], ["catalog.yml: id is required.",
                                                 "catalog.yml: name must be text: the name that is shown."])
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.assertFalse(os.path.lexists(self.link_of(PARTNER)))
 
     def test_what_a_catalog_yml_wrote_never_moves_the_cursor_of_the_terminal(self):
@@ -260,7 +260,7 @@ class Linking(Tool):
         self.run_tool("link", str(first))
         self.assertEqual(self.run_tool("link", str(second))[:2], (0, "partner\n"))
         self.assertEqual(os.readlink(self.link_of(PARTNER)), str(second))
-        self.assertEqual(self.config()["catalogs"][0]["path"], str(second))
+        self.assertEqual(self._config()["catalogs"][0]["path"], str(second))
         self.assertTrue((first / "catalog.yml").is_file(), "the folder that was linked is never touched")
         self.write(".lab/on.yml", "include:\n  - .lab/catalogs/partner/addons/ledger/compose.yml\n")
         before = snapshot(self.root)
@@ -293,7 +293,7 @@ class Unlinking(Tool):
         before = snapshot(folder)
         self.assertEqual(self.run_tool("unlink", PARTNER), (0, "Unlinked partner.\n", ""))
         self.assertFalse(os.path.lexists(self.link_of(PARTNER)))
-        self.assertEqual(self.config()["catalogs"], [])
+        self.assertEqual(self._config()["catalogs"], [])
         self.assertEqual(snapshot(folder), before)
 
     def test_a_catalog_that_is_not_a_link_is_none_to_unlink(self):
@@ -332,7 +332,7 @@ class Shadowing(Tool):
         code, out, err = self.run_tool("link", str(folder))
         self.assertEqual((code, out, err), (0, "Linked partner. Edit it in place; stop with catalog.py unlink partner\n", ""))
         self.assertTrue(self.link_of(PARTNER).is_symlink())
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry["kind"], entry["path"]), ("folder", str(folder)))
         self.assertEqual(entry["shadows"]["url"], self.installed.remote.url)
         self.assertIs(registry.lock_of(PARTNER).get("shadowed"), True)
@@ -341,7 +341,7 @@ class Shadowing(Tool):
     def test_the_working_copy_takes_the_allowance_asked_for_as_it_stands_in(self):
         code, out, err = self.run_tool("link", str(self.author()), "--allow-machine")
         self.assertEqual((code, out, err), (0, "Linked partner. Edit it in place; stop with catalog.py unlink partner\n", ""))
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry.get("host"), entry["shadows"]["url"]), (True, self.installed.remote.url))
         self.assertEqual(registry.inputs()[PARTNER]["host"], "allowed")
 
@@ -364,7 +364,7 @@ class Shadowing(Tool):
         self.assertEqual(self.run_tool("link", str(folder))[:2], (0, "other\n"))
         self.assertFalse(registry.lock_of(PARTNER).get("shadowed"))
         self.assertFalse(self.link_of(PARTNER).is_symlink())
-        self.assertEqual([one["id"] for one in self.config()["catalogs"]], [PARTNER, "other"])
+        self.assertEqual([one["id"] for one in self._config()["catalogs"]], [PARTNER, "other"])
 
     def test_unlink_gives_the_install_back_as_it_was(self):
         before = contents(self.link_of(PARTNER))
@@ -373,7 +373,7 @@ class Shadowing(Tool):
         self.assertEqual(self.run_tool("unlink", PARTNER), (0, "Unlinked partner.\n", ""))
         self.assertFalse(self.link_of(PARTNER).is_symlink())
         self.assertEqual(contents(self.link_of(PARTNER)), before)
-        [entry] = self.config()["catalogs"]
+        [entry] = self._config()["catalogs"]
         self.assertEqual((entry["kind"], entry["url"]), ("git", self.installed.remote.url))
         self.assertNotIn("shadowed", registry.lock_of(PARTNER))
 
@@ -508,7 +508,7 @@ class Starting(Tool):
     def test_the_next_start_is_a_first_run_when_the_file_that_lists_the_catalogs_is_gone(self):
         code, out, err = self.run_tool("reset")
         self.assertEqual((code, out, err), (0, "The next start is a first run.\n", ""))
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.assertEqual(registry.entries(), [])
         self.assertFalse(os.path.lexists(self.link_of(PARTNER)))
         self.assertFalse(os.path.lexists(self.link_of("fixture")))
@@ -517,7 +517,7 @@ class Starting(Tool):
 
     def test_with_empty_the_lab_adds_nothing_at_all(self):
         self.assertEqual(self.run_tool("reset", "--empty"), (0, "The catalogs are empty.\n", ""))
-        self.assertEqual(self.config(), {"schema": 1, "catalogs": []})
+        self.assertEqual(self._config(), {"schema": 1, "catalogs": []})
         self.assertEqual(self.run_tool("reset", "--empty")[:2], (0, "The catalogs are empty.\n"))
 
     def test_it_is_refused_while_an_item_of_a_catalog_is_on_and_nothing_is_changed(self):
@@ -571,9 +571,9 @@ class Reset(Tool):
     """Without a catalog on the machine: the first run and the opt-out before the first start."""
 
     def test_before_the_first_start_the_opt_out_writes_the_empty_list(self):
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.assertEqual(self.run_tool("reset", "--empty"), (0, "The catalogs are empty.\n", ""))
-        self.assertEqual(self.config(), {"schema": 1, "catalogs": []})
+        self.assertEqual(self._config(), {"schema": 1, "catalogs": []})
 
     def test_a_git_catalog_goes_with_its_settings_kept(self):
         gitfixture.require()
@@ -581,7 +581,7 @@ class Reset(Tool):
         fixtures.install(self, PARTNER, kind="git", store=True)
         (self.link_of(PARTNER) / "addons/ledger/.env").write_text("SECRET=1\n", encoding="utf-8")
         self.assertEqual(self.run_tool("reset")[0], 0)
-        self.assertIsNone(self.config())
+        self.assertIsNone(self._config())
         self.assertEqual(registry.read_lock()["catalogs"], {})
         self.assertEqual((self.link_of(PARTNER) / "addons/ledger/.env").read_text(encoding="utf-8"), "SECRET=1\n")
         self.assertFalse((self.link_of(PARTNER) / "addons/ledger/compose.yml").exists(), "the content goes")
@@ -885,7 +885,7 @@ class Linked(Tool):
         code, out, err = self.run_tool("check")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, Reading.HEADER + "✓ catalog.yml\n✓ addons/ledger/compose.yml\n\nAll good\n")
-        self.assertIsNone(self.config(), "and it was not linked")
+        self.assertIsNone(self._config(), "and it was not linked")
 
 
 class Refused(Tool):
@@ -1390,7 +1390,7 @@ class NeedsCompose(Tool):
                     self.assertEqual(self.run_tool(*argv), (2, "", self.WANTED), argv)
         with mock.patch.object(compose, "plugin", return_value=None):
             self.assertEqual(self.run_tool("link", str(folder)), (2, "", self.WANTED), "no plugin of Docker to run")
-        self.assertIsNone(self.config(), "nothing was linked")
+        self.assertIsNone(self._config(), "nothing was linked")
 
     def test_a_compose_of_version_5_or_later_is_enough(self):
         for said in ("5.0.1\n", "v5.6.0\n", "6.1.2"):

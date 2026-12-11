@@ -97,7 +97,7 @@ class Disk(Case):
         os.utime(file, (past, past))
         return file
 
-    def tree(self):
+    def _tree(self):
         return sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
 
 
@@ -345,7 +345,7 @@ class ConfigWrite(Disk):
         for label, config in table.items():
             with self.subTest(label), self.assertRaises(ValueError):
                 registry.write_config(config)
-            self.assertEqual(self.tree(), [])
+            self.assertEqual(self._tree(), [])
 
     def test_an_address_with_a_user_name_is_refused_with_the_line_of_section_11(self):
         for url in ("https://user:token@example.invalid/a.git", "https://token@example.invalid/a.git"):
@@ -354,7 +354,7 @@ class ConfigWrite(Disk):
             self.assertEqual((raised.exception.code, raised.exception.status), ("bad_address_secret", 400))
             self.assertEqual(raised.exception.message,
                              "Remove the user name and token from the address. Git uses the sign-in of this machine.")
-        self.assertEqual(self.tree(), [])
+        self.assertEqual(self._tree(), [])
         registry.write_config({"schema": 1, "catalogs": [git_entry("acme-hub", url="git@example.invalid:team/a.git")]})
 
     def test_a_file_that_cannot_be_read_is_set_aside_and_never_overwritten(self):
@@ -578,7 +578,7 @@ class LockWrite(Disk):
 
     def test_dropping_where_there_is_no_lock_writes_nothing(self):
         registry.drop_lock("acme-hub")
-        self.assertEqual(self.tree(), [".lab", ".lab/catalogs.flock"] if (self.root / ".lab").exists() else [])
+        self.assertEqual(self._tree(), [".lab", ".lab/catalogs.flock"] if (self.root / ".lab").exists() else [])
 
     def test_a_lock_that_cannot_be_read_is_set_aside_before_a_change(self):
         self.raw(".lab/catalogs.lock", b"{ half")
@@ -1699,7 +1699,7 @@ class ReadersWrite(Disk):
                      lambda: registry.check_namespace("fixture", listed=["fixture"]),
                      lambda: registry.web_url(git_entry("fixture")), lambda: registry.display_address("acme/x")):
             call()
-        self.assertEqual(self.tree(), ["catalogs.default.json"])
+        self.assertEqual(self._tree(), ["catalogs.default.json"])
 
     def test_the_readers_work_when_the_project_folder_is_gone(self):
         other = Path(tempfile.mkdtemp())

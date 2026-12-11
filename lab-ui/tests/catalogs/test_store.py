@@ -532,7 +532,7 @@ class Remote(Case):
         """The store filled from the remote: its tip."""
         return store.fetch(self.address, "main", self.store)
 
-    def prefetched(self):
+    def _prefetched(self):
         """The same, the first time by a fetch and after that by a copy of what that fetch made: the same objects and
         references, for a tenth of the time. Its tip."""
         cache = gitfixture.home() / "fetched" / "hub.git"
@@ -968,7 +968,7 @@ class Reading(Remote):
 
     def setUp(self):
         super().setUp()
-        self.tip = self.prefetched()
+        self.tip = self._prefetched()
 
     def test_the_listing_is_every_file_of_the_commit_with_its_mode_and_size(self):
         entries = store.listing(self.store, self.tip)
