@@ -737,7 +737,7 @@ def _wf05(doc):
         if doc.get(job.node, "uses") is not None:
             continue
         entry = doc.get(job.node, "timeout-minutes")
-        if entry is None or entry.value.kind != "scalar" or not re.fullmatch(r"[1-9][0-9]{0,4}", entry.value.text.strip()):
+        if entry is None or entry.value.kind != "scalar" or not re.fullmatch(r"[1-9]\d{0,4}", entry.value.text.strip(), flags=re.ASCII):
             yield job.line, {"job": job.name}
 
 
@@ -800,8 +800,8 @@ _PIPE = re.compile(r"\|&?")
 _PIECES = re.compile(r";|&&|\|\||\n")
 _QUOTED = re.compile(r"\"[^\"]{0,2000}\"|'[^']{0,2000}'")    # a `;` inside quotes is a letter of a word, and ends no pipeline
 _GROUP_END = re.compile(r"[^|]*[})][^|]*\|")     # a group closes before the first pipe
-_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-_VERSION = re.compile(r"[0-9][0-9.]*\Z")
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=", flags=re.ASCII)
+_VERSION = re.compile(r"\d[0-9.]*\Z", flags=re.ASCII)
 _QUOTES = re.compile(r"['\"\\]")
 
 

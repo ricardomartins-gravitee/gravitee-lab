@@ -62,8 +62,8 @@ ENTRY_KEYS = ("id", "kind", "url", "path", "branch", "auto", "host", "added", "s
 _NS = re.compile(paths.NS)
 _NAME = re.compile(paths.NAME)
 _SHA = re.compile(r"[0-9a-f]{40}")
-_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+_VERSION = re.compile(r"\d+\.\d+\.\d+", flags=re.ASCII)
+_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", flags=re.ASCII)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 # The state of a catalog that its last failure names, by the code of the catalogue of errors
@@ -1062,7 +1062,7 @@ def scan(data):
         found["description"] = shown(block["description"], 90)
     if isinstance(block.get("version"), str) and _VERSION.fullmatch(block["version"]):
         found["version"] = block["version"]
-    if isinstance(block.get("lab"), str) and re.fullmatch(r"[0-9]{1,6}", block["lab"]):
+    if isinstance(block.get("lab"), str) and re.fullmatch(r"\d{1,6}", block["lab"], flags=re.ASCII):
         found["lab"] = int(block["lab"])
     if block.get("host_access") == "true":
         found["host_access"] = True

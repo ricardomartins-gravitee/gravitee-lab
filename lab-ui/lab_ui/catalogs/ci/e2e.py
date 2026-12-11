@@ -54,7 +54,7 @@ from .smoke import needs_settings
 LICENSE_VARIABLE = "GRAVITEE_LICENSE"
 MAIN = "refs/heads/main"
 SHA = re.compile(r"[0-9a-f]{40}")
-NUMBER = re.compile(r"[0-9]{1,7}")
+NUMBER = re.compile(r"\d{1,7}", flags=re.ASCII)
 WORD = re.compile(r"(addon|playground|setup):(?:@([a-z][a-z0-9-]{0,22}[a-z0-9])/)?([a-z0-9-]{1,100})")
 SHOWN_PATHS = 5
 MAX_WORDS = 256

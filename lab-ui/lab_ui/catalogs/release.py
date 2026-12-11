@@ -28,7 +28,7 @@ from . import gitx
 from .report import printable
 
 CATALOG = "catalog.yml"
-VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
+VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})", flags=re.ASCII)
 TAG = re.compile("v" + VERSION.pattern)
 LINE = re.compile(r"(?P<head>[ \t]+[\"']?version[\"']?[ \t]*:[ \t]*)(?P<quote>[\"']?)"
                   r"(?P<number>[0-9]+\.[0-9]+\.[0-9]+)(?P=quote)(?P<tail>[ \t]*(?:#.*)?\r?)")

@@ -965,7 +965,7 @@ def reads(texts, raw=None, merged=()):
 # What the seeder itself gives the seed files of an environment, with no value of the seed service's own: seeder/lab_seeder/common.py
 # PROVIDED, which a test keeps equal
 PROVIDED = ("ENV_ID", "ENV_NAME")
-SEED_VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")   # the seeder's own (seeder/lab_seeder/common.py)
+SEED_VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_]\w*)(?::-([^}]*))?\}", flags=re.ASCII)   # the seeder's own (seeder/lab_seeder/common.py)
 
 
 def seed_reads(texts):

@@ -68,10 +68,10 @@ _ODD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]")
 # A line at the left edge that is a key of the block (or any `x-` extension, which Compose ignores), quoted or not
 _EXTENSION = re.compile(r"""["']?x-""")
 _START = re.compile(r"---(?:[ \t]+#.*|[ \t]*)")   # the line that opens a document, alone or with a comment
-_VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}")
+_VERSION = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}", flags=re.ASCII)
 _NS = re.compile(paths.NS)
 _LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]*)*")
-_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+")
+_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)
 _SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _UNIT = re.compile(r"(addon|setup|playground):[a-z0-9-]+")
 
@@ -583,7 +583,7 @@ def with_legacy(text: str, lab: Optional[int]) -> str:
     have = found.get("lab")
     if lab is None:
         written = have[1].group("value").strip().strip("\"'") if have else ""
-        lab = int(written) if re.fullmatch(r"[0-9]+", written) else 1   # isdigit takes ², which int refuses
+        lab = int(written) if re.fullmatch(r"\d+", written, flags=re.ASCII) else 1   # isdigit takes ², which int refuses
     wanted = {"schema": SCHEMA, "lab": lab}
     for key, (at, match) in found.items():
         lines[at] = f"{match.group('head')}{wanted[key]}{match.group('tail')}"

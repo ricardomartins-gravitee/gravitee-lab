@@ -231,7 +231,7 @@ def marker_level(text: str, path: str) -> Optional[int]:
 # ---------------------------------------------------------------------------------------------------------------------
 
 _LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
-_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*){1,10}")
+_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*){1,10}", flags=re.ASCII)
 _REPOSITORY = re.compile(r"[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ID = re.compile(paths.NS)
@@ -618,7 +618,7 @@ def _entry(path: str, action: str, kind: str, why: str = "", content: Optional[b
     return {"path": path, "action": action, "class": kind, "why": why, "content": content}
 
 
-RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rev\.([1-9][0-9]*))?")
+RELEASE_TAG = re.compile(r"v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-rev\.([1-9]\d*))?", flags=re.ASCII)
 
 
 def _lab_git(lab):

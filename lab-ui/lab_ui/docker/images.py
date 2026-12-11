@@ -18,7 +18,7 @@ from .. import paths
 from ..products import AZURE, GHCR
 from .jobs import JOBS, JobFailed
 
-TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
+TAG = re.compile(r"\w[A-Za-z0-9._-]{0,127}", flags=re.ASCII)
 REGISTRY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*")
 DOCKER_HUB = ("docker.io", "index.docker.io")
 ITEM = re.compile(rf"(?:{'|'.join(paths.KINDS)}):{paths.ID}")   # the key of an item's row: "playground:<id>"

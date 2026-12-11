@@ -140,7 +140,7 @@ def fail(code: str, address: Optional[Address] = None, **fields) -> CatalogError
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
-_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,31}")   # never a dash first: ssh would read the address as an option
+_USER = re.compile(r"\w[A-Za-z0-9._-]{0,31}", flags=re.ASCII)   # never a dash first: ssh would read the address as an option
 _SEGMENT = re.compile(r"[A-Za-z0-9._~+-]+")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://(.*)", re.S)
 _SCP = re.compile(r"([^@:/\s]+)@([^:/@\s]+):(.+)", re.S)
@@ -184,7 +184,7 @@ def _host_of(text):
             return None
         if re.fullmatch(r"[0-9.]+", host) and not _is_ipv4(host):
             return None
-    if port is not None and not (re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) < 65536):
+    if port is not None and not (re.fullmatch(r"\d{1,5}", port, flags=re.ASCII) and 0 < int(port) < 65536):
         return None
     return host, port
 

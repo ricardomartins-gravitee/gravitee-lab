@@ -59,7 +59,7 @@ KINDS = {"github": "a GitHub token", "aws": "an AWS access key", "slack": "a Sla
 _KEY = re.compile(r"-----BEGIN (?:[A-Z]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----")
 # A token starts where no letter or digit comes before it: an underscore, a dash or `=` before it hides nothing (`\b` would
 # not see a token after `KEY_`, because an underscore is a word character)
-_GITHUB = re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})", re.ASCII)
+_GITHUB = re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{50,})", re.ASCII)
 _AWS = re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Za-z])", re.ASCII)
 _SLACK = re.compile(r"(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,}", re.ASCII)
 _GOOGLE = re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])", re.ASCII)

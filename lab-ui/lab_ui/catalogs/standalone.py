@@ -46,7 +46,7 @@ from . import exports, resolve
 from .registry import CatalogError
 
 MARK = "@@{}@@"                     # a setting a person keeps, while Compose reads the files: written back as ${NAME:-default}
-MARKED = re.compile(r"@@([A-Za-z_][A-Za-z0-9_]*)@@")
+MARKED = re.compile(r"@@([A-Za-z_]\w*)@@", flags=re.ASCII)
 FROZEN = re.compile(r"_(VERSION|REGISTRY|PULL_POLICY)$")   # set by the archive: the tested versions, how the images come
 CERTS = "certs/mtls"                # the demo certificates of the gateway, made for each archive
 KEYSTORE = "MTLS_KEYSTORE_PASSWORD"  # their password: the default, since they are made with it

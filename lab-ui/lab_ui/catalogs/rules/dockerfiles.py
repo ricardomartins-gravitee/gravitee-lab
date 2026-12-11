@@ -58,7 +58,7 @@ _DIRECTIVE = re.compile(r"#\s{0,8}([A-Za-z]{1,16})\s{0,8}=\s{0,8}(\S.{0,512})\Z"
 _HEREDOC = re.compile(r"(?<!\S)[0-9]{0,9}<<(-?)\s{0,4}([\"']?)([A-Za-z_][A-Za-z0-9_]{0,64})\2|\"(?:[^\"\\]|\\.?)*(?:\"|\Z)|'[^']*(?:'|\Z)"
                       r"|\\.[^\s\"'\\]*")
 _SOURCE_URL = re.compile(r"(?:https?://|git@|git://|ssh://)|\.git(?:#|\Z)", re.I)
-_ARG_USE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]{0,64})(?::?-([^}${]{0,256}))?\}|([A-Za-z_][A-Za-z0-9_]{0,64}))")
+_ARG_USE = re.compile(r"\$(?:\{([A-Za-z_]\w{0,64})(?::?-([^}${]{0,256}))?\}|([A-Za-z_]\w{0,64}))", flags=re.ASCII)
 _PAIR = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]{0,255})=(\"[^\"]*\"|'[^']*'|\S+)")
 _ROOT = ("root", "0")
 

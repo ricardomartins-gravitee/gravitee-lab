@@ -58,7 +58,7 @@ TEXT = (".yaml", ".yml", ".json", ".md", ".gapl", ".cedar", ".txt")   # whatever
 # The pattern of Compose for a value of the seed service: ${NAME}, ${NAME-default}, ${NAME:-default}, and $$ for a dollar
 COMPOSE_VARIABLE = re.compile(r"\$(?:\$|\{[A-Za-z_]\w*(?::?-([^}]*))?\})")
 # A default opened and, when nothing closes it, read to the end of the text by every pattern of the seeder
-OPENING = re.compile(r"\$\$?\{[A-Za-z_][A-Za-z0-9_]*:-")
+OPENING = re.compile(r"\$\$?\{[A-Za-z_]\w*:-", flags=re.ASCII)
 
 SMALL = 256 * 1024         # the most an image of a theme may weigh: a theme is one document of the database
 LIMIT = 1024 * 1024        # the most of a file that is read, as the Lab's readers do (Tree.read)

@@ -615,7 +615,7 @@ ENGINE_PATHS = ("docker-compose.yml", ".env.example", "Makefile", "contract.lock
                 "lab-ui/lab_ui/", "lab-ui/server.py", "lab-ui/catalog.py", "certs/", "lab-ui/frames/", ".github/actions/",
                 ".github/workflows/e2e.yml", ".github/scripts/e2e_matrix.py", ".github/scripts/image_manifests.py")
 # A commit or a branch, as git is asked for it: no option can start with one of these characters
-REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./@^~-]{0,199}")
+REF = re.compile(r"\w[A-Za-z0-9_./@^~-]{0,199}", flags=re.ASCII)
 
 
 class PlanError(Exception):

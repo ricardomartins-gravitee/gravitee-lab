@@ -128,14 +128,18 @@ def check_upstream_auth(spec, where):
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise SeedError(f"{where}: upstreamAuth is a list of mappings")
     for entry in entries:
-        for value in entry.values():
-            if value is not None and not isinstance(value, (str, list, dict)):   # a number, a boolean or a date, as YAML reads it
-                raise SeedError(f"{where}: upstreamAuth: a value is read as {type(value).__name__}, not as text: "
-                                "quote the variable in the file, '${NAME}'")
-            if not value or isinstance(value, str) and not value.strip():
-                raise SeedError(f"{where}: upstreamAuth: each value is nonempty")
-        if not all(isinstance(entry.get(key), str) for key in ("api", "type")):
-            raise SeedError(f"{where}: upstreamAuth: each entry names its api and type")
+        _check_upstream_auth_entry(entry, where)
+
+
+def _check_upstream_auth_entry(entry, where):
+    for value in entry.values():
+        if value is not None and not isinstance(value, (str, list, dict)):   # a number, a boolean or a date, as YAML reads it
+            raise SeedError(f"{where}: upstreamAuth: a value is read as {type(value).__name__}, not as text: "
+                            "quote the variable in the file, '${NAME}'")
+        if not value or isinstance(value, str) and not value.strip():
+            raise SeedError(f"{where}: upstreamAuth: each value is nonempty")
+    if not all(isinstance(entry.get(key), str) for key in ("api", "type")):
+        raise SeedError(f"{where}: upstreamAuth: each entry names its api and type")
 
 
 def fill(value, slug):
@@ -344,12 +348,14 @@ def live_tools(detail):
     """The tools a studio serves, as Gamma gives the studio: each endpoint of its API holds the specification of the tools
     of one source, each tool with its catalog id, its entity id and its alias. The same tool once."""
     found, seen = [], set()
-    for group in detail.get("endpointGroups") or []:
-        for endpoint in group.get("endpoints") or []:
-            for tool in (((endpoint.get("configuration") or {}).get("specification") or {}).get("tools") or []):
-                if tool.get("id") and tool["id"] not in seen:
-                    seen.add(tool["id"])
-                    found.append(tool)
+    endpoints = (endpoint for group in detail.get("endpointGroups") or [] for endpoint in group.get("endpoints") or [])
+    for endpoint in endpoints:
+        specification = (endpoint.get("configuration") or {}).get("specification") or {}
+        for tool in specification.get("tools") or []:
+            tool_id = tool.get("id")
+            if tool_id and tool_id not in seen:
+                seen.add(tool_id)
+                found.append(tool)
     return found
 
 

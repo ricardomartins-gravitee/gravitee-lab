@@ -151,7 +151,7 @@ def setting(name, default=None):
 # --- Seed files -------------------------------------------------------------------------
 
 # ${VAR} or ${VAR:-default}, as in docker compose; $${ stays a literal ${
-VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_]\w*)(?::-([^}]*))?\}", flags=re.ASCII)
 # What render replaces: a variable, or any `$${` that is no variable's, which is how a page writes an expression of its own
 # (`$${api.name}`) and has it left as `${api.name}`
 TOKEN = re.compile(r"\$\$\{(?![A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\})|" + VARIABLE.pattern)

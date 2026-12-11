@@ -31,7 +31,7 @@ from ..catalogs.registry import CatalogError
 from ..catalogs.report import spelled
 from ..docker import jobs
 
-TAG = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rev\.([1-9][0-9]*))?")
+TAG = re.compile(r"v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-rev\.([1-9]\d*))?", flags=re.ASCII)
 MAIN = "refs/remotes/origin/main"   # where the versions are: a tag elsewhere is not offered
 CHECK_EVERY = 6 * 3600   # seconds between two fetches of the tags in the background
 FETCH_WAIT = 60          # seconds a fetch may take

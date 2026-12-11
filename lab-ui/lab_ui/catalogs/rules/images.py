@@ -43,7 +43,7 @@ RULES = table([
 # The second message of IM02: the image is outside the prefix of the catalog
 MORE = {"IM02": ("{service}: the image {image} is outside {prefix}. Fix: name it {prefix}/{unit}-{app}.",)}
 
-_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^${}]*)\}")
+_DEFAULT = re.compile(r"\$\{[A-Za-z_]\w*:?-([^${}]*)\}", flags=re.ASCII)
 _VARIABLE = re.compile(r"\$\{|\$[A-Za-z_]")
 _REMOTE = re.compile(r"(?:https?://|git@|git://|ssh://|github\.com/)", re.I)
 

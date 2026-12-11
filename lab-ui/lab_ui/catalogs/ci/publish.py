@@ -72,7 +72,7 @@ TAG = re.compile(r"refs/tags/(v[^\s]{1,100})")
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}")
 # What a record holds, which release-notes reads back
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-IMAGE = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+")
+IMAGE = re.compile(r"[a-z0-9.-]+(?::\d+)?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)
 LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
 HOST = "ghcr.io"
 SOURCE = "org.opencontainers.image.source"

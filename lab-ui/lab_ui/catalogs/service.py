@@ -616,12 +616,16 @@ def _needs_of(judged, mine, meta):
     catalog they need is a reason to add it."""
     declared = (meta.get("requires") or {}).get("catalogs") or {}
     found = {}
-    for k, uid in mine:
-        for need in judged[k][uid].get("needs_catalogs") or ():
-            if need.get("reason") == "missing" and need["id"] not in found:
-                want = declared.get(need["id"]) if isinstance(declared.get(need["id"]), dict) else {}
-                found[need["id"]] = {"id": need["id"], "name": need.get("name") or want.get("name") or need["id"],
-                                     "url": need.get("url") or want.get("url"), "min": need.get("min") or want.get("min")}
+    needs = (need for kind, uid in mine for need in judged[kind][uid].get("needs_catalogs") or ())
+    for need in needs:
+        if need.get("reason") != "missing" or need["id"] in found:
+            continue
+        uid = need["id"]
+        want = declared.get(uid)
+        if not isinstance(want, dict):
+            want = {}
+        found[uid] = {"id": uid, "name": need.get("name") or want.get("name") or uid,
+                      "url": need.get("url") or want.get("url"), "min": need.get("min") or want.get("min")}
     return [found[name] for name in sorted(found)]
 
 

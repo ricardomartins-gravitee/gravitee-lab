@@ -217,7 +217,7 @@ def newlines(text: str) -> List[int]:
 MAX_LINE = 65536     # a line longer than this is not read as YAML
 MAX_NODES = 200000   # nodes of one file
 MAX_JOIN = 100       # lines a flow collection or a quoted scalar may continue over
-_BLOCK = re.compile(r"[|>][+-]?[0-9]?[+-]?")
+_BLOCK = re.compile(r"[|>][+-]?\d?[+-]?", flags=re.ASCII)
 
 
 class Node:

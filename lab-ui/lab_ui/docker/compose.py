@@ -37,7 +37,7 @@ DOCKER_TTL, INFO_TTL = 60, 600
 # that hangs (its machine asleep, an update) is said so then, not after the long limit of a command
 PS_TIMEOUT = 10
 
-NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+NAME = re.compile(r"[A-Za-z_]\w*", flags=re.ASCII)
 COMMENT = re.compile(r"(?:^|\s)#(.*)$")
 INCLUDE_ITEM = re.compile(r"""\s*-\s*(?:path:\s*)?(?:"([^"]+)"|'([^']+)'|([^\s#'"]+))\s*(?:#.*)?""")
 # A key with nothing after it, with the dash of a list item before it or not: `- path:`, `env_file:`

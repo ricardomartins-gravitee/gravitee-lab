@@ -61,7 +61,7 @@ _REF = re.compile(r"refs/lab/[a-z][a-z0-9-]*")
 _PATHSPEC = re.compile(r"[A-Za-z0-9._+/-]+")
 # Where a fetch keeps the remote's tags that may be releases (`v*`), and the name of a release tag: three numbers, no sign
 RELEASES = "refs/lab/releases/"
-_RELEASE = re.compile(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})")
+_RELEASE = re.compile(r"v(\d{1,9})\.(\d{1,9})\.(\d{1,9})", flags=re.ASCII)
 _RECORD = re.compile(rb"(\d{6}) (?:blob|commit|tree) ([0-9a-f]{40}) +(-|\d+)\t(.*)", re.S)
 _PROGRESS = re.compile(r"(?:Receiving|Unpacking) objects:\s+(\d+)%")
 _RECEIVED = re.compile(r"\),\s+(\d+(?:\.\d+)?)\s+(bytes|KiB|MiB|GiB|TiB)")

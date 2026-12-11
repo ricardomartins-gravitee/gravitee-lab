@@ -67,7 +67,7 @@ NO_DOCKER = ("Docker is not ready. Start it, or install it with Compose 5.0 or l
 PHASE_WORDS = {"probe": "Checking the address", "fetch": "Downloading the files", "stage": "Installing"}
 LAB = paths.ROOT   # the Lab checkout this command runs from: the folder that holds lab-ui
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
-RULE_CODE = re.compile(r"[A-Z][A-Z0-9]*[0-9]{2}")
+RULE_CODE = re.compile(r"[A-Z][A-Z0-9]*\d{2}", flags=re.ASCII)
 SUMMARY_COMMAND = "make check"   # the one command that reproduces what the summary of a run lists
 ZEROS = re.compile(r"0{40}(?:0{24})?")   # the `before` of GitHub on the first push of a branch: no commit came before
 
@@ -664,9 +664,9 @@ class Pulled(NamedTuple):
 
 def _pull_number(spec, origin):
     """The number a `--pr` names: digits, or the address of a pull request of the catalog's origin."""
-    if re.fullmatch(r"[1-9][0-9]{0,8}", spec):
+    if re.fullmatch(r"[1-9]\d{0,8}", spec, flags=re.ASCII):
         return int(spec)
-    found = re.fullmatch(r"(?:https://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,8})/?", spec)
+    found = re.fullmatch(r"(?:https://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9]\d{0,8})/?", spec, flags=re.ASCII)
     if not found:
         raise Usage("--pr takes the number of a pull request, or its address")
     mine = registry.display_address(origin).lower() if origin else ""
