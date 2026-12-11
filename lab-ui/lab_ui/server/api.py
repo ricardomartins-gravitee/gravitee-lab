@@ -612,7 +612,7 @@ class Follower:
                 if STAMP.match(timestamp) and not (floor and timestamp <= floor):
                     since = timestamp
                     self.lines.put([self.name, timestamp, text])
-            logs.wait()
+            compose.wait(logs)
             compose.release(logs)
             while True:   # until it runs again
                 if self.closed.wait(FOLLOW_AGAIN):

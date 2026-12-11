@@ -428,7 +428,7 @@ class Job:
         what Compose waits for will not get there. The first reason of each command stays: a step may go on after one
         (plugins.up), and the next is ended by the same rules."""
         with self._lock:
-            if process.poll() is not None or (self._why and self._why[0] is process):
+            if compose.finished(process) or (self._why and self._why[0] is process):
                 return
             self._why = (process, why)
         compose.end(process)
@@ -489,7 +489,7 @@ class Job:
                 elif not (lenient or LAYER_PROGRESS.match(line)):
                     self._printed(line)   # first: a line in the output is one the job took in
                     self.lines.append(line.rstrip("\n"))
-            code = process.wait()
+            code = compose.wait(process)
         finally:
             over.set()
             compose.release(process)

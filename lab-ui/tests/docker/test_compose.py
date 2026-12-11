@@ -1093,7 +1093,7 @@ class Run(Commands):
         def interrupted(process, *args, **kwargs):
             self.started()
             raise KeyboardInterrupt
-        with mock.patch.object(subprocess.Popen, "communicate", interrupted):
+        with mock.patch.object(compose, "_capture", interrupted):
             with self.assertRaises(KeyboardInterrupt):
                 compose.run(["sh", "-c", f"{self.record}; exec sleep {FOREVER}"], timeout=FOREVER)
         pid = self._child()

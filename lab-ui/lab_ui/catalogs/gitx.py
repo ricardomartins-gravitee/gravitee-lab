@@ -16,7 +16,6 @@ import ipaddress
 import os
 import re
 import secrets
-import select
 import selectors
 import shutil
 import signal
@@ -30,6 +29,7 @@ import unicodedata
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from ..processes import ProcessExit
 from .registry import CatalogError
 
 # The protocols git may use. Tests add "file" and set ALLOW_FILE; production never allows a local path as an address
@@ -478,50 +478,6 @@ _ending = False
 ENDING = "git was not run: the Lab UI is ending"
 
 
-class _ProcessExit:
-    """Observe a child exiting without reaping its PID while the group can be signaled."""
-
-    def __init__(self, process):
-        self.process = process
-        self.queue = None
-        self.exited = False
-        if not hasattr(os, "waitid"):   # Python before 3.13 on macOS
-            self.queue = select.kqueue()
-            try:
-                event = select.kevent(process.pid, filter=select.KQ_FILTER_PROC,
-                                      flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
-                self.queue.control([event], 0)
-            except ProcessLookupError:
-                # An already exited child may have left the queue before registration. It is still unreaped.
-                self.exited = True
-            except BaseException:
-                self.queue.close()
-                raise
-
-    def wait(self, timeout=None):
-        if self.exited:
-            return True
-        if self.queue is not None:
-            self.exited = bool(self.queue.control(None, 1, timeout))
-        elif timeout is None:
-            self.exited = bool(os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT))
-        else:
-            deadline = time.monotonic() + timeout
-            while True:
-                if os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
-                    self.exited = True
-                    break
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    break
-                time.sleep(min(POLL, left))
-        return self.exited
-
-    def close(self):
-        if self.queue is not None:
-            self.queue.close()
-
-
 def _signal_group(process, number):
     # The live set pins the session leader's process ID. All group signals precede Popen.wait().
     with _LIVE_LOCK:
@@ -590,7 +546,7 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
     selector = selectors.DefaultSelector()
     reason, finished, stray, observed = None, False, False, None
     try:
-        observed = _ProcessExit(process)
+        observed = ProcessExit(process)
         pending = memoryview(data) if data else None
         if pending is not None:
             os.set_blocking(process.stdin.fileno(), False)

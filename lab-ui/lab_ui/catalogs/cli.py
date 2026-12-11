@@ -51,6 +51,7 @@ from . import audit, defaults, gitx, install, manifest, registry, report
 from . import standard as standards
 from . import store as bare
 from . import tree as trees
+from .arguments import ArgumentExit, ReturningParser
 from .registry import CatalogError
 from .report import Problem
 
@@ -951,7 +952,7 @@ def delegate(args):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def parser():
-    top = argparse.ArgumentParser(prog="catalog.py", description=__doc__.split("\n\n")[0])
+    top = ReturningParser(prog="catalog.py", description=__doc__.split("\n\n")[0])
     commands = top.add_subparsers(dest="command", required=True, metavar="command")
 
     def one(name, function, text):
@@ -1039,8 +1040,8 @@ def main(argv=None):
     else:
         try:
             args = parser().parse_args(argv)
-        except SystemExit as stop:   # argparse ends with 2 for a usage error and 0 after --help
-            return stop.code if isinstance(stop.code, int) else 2
+        except ArgumentExit as stop:
+            return stop.code
     try:
         with _at_the_engine():
             return args.function(args) or 0

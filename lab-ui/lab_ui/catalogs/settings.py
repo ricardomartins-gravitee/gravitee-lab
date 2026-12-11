@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
+from .arguments import ArgumentExit, ReturningParser
 from . import gitx
 from .report import spelled
 from .resolve import as_dict, as_list
@@ -1593,7 +1594,7 @@ def resolve_target(text: Optional[str], git: Optional[Callable] = None, cwd: Opt
     raise Unusable(f"{clean(given, 80)} is neither OWNER/REPO nor a folder.")
 
 
-class Parser(argparse.ArgumentParser):
+class Parser(ReturningParser):
     def error(self, text):
         raise Usage(text)
 
@@ -1642,8 +1643,8 @@ def main(argv: Optional[List[str]] = None, runner: Optional[Callable] = None, gi
         if args.yes and any(item.outcome == "done" for item in applied):
             findings = audit(repo, runner, options)           # what is there now, asked again (it writes nothing)
         return exit_code(findings)
-    except SystemExit as leave:
-        return leave.code if isinstance(leave.code, int) else 2
+    except ArgumentExit as leave:
+        return leave.code
     except Unusable as problem:
         print(problem, file=err)
         return 2

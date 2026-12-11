@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
+from .arguments import ArgumentExit
 from . import gitx, settings, standard as standards
 from .report import escape_data
 from .rules import say
@@ -435,8 +436,8 @@ def main(argv: Optional[List[str]] = None, runner: Optional[Callable] = None, st
         results = upgrade_fleet(args.fleet, runner or settings.Gh(), args.lab_ref, **seams)
         print(render_upgrade(results, args.format), file=out)
         return upgrade_exit_code(results)
-    except SystemExit as leave:
-        return leave.code if isinstance(leave.code, int) else 2
+    except ArgumentExit as leave:
+        return leave.code
     except Unusable as problem:
         print(problem, file=err)
         return 2

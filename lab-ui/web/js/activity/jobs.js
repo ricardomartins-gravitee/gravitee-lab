@@ -88,7 +88,11 @@ const JobView = (() => {
         const shared = builds.filter((k) => untagged(store.state?.services?.[k.slice(6)]?.image) === image);
         // Otherwise the longest service it ends with is its own: "bakery-agent" rather than "agent"
         const [named] = builds.filter((k) => names(image.split("/").at(-1), k.slice(6))).sort((a, z) => z.length - a.length);
-        for (const key of shared.length ? shared : named ? [named] : []) steps.get(key).status = "Built";
+        if (shared.length) {
+          for (const key of shared) steps.get(key).status = "Built";
+        } else if (named) {
+          steps.get(named).status = "Built";
+        }
       }
       // Build lines stay out of the output, except errors
       lines.push({ text: line, step: !!progress || (/^#\d+ /.test(line) && !/error/i.test(line)) });
@@ -273,7 +277,11 @@ export async function confirmApply(title, body, changes = []) {
 export const savedOnly = ({ runs }) => (runs ? "Saved: no running container changes" : "Saved: applied on next start");
 
 // A job as the activity chip and the drawer name it: its title, and how it ended when it did not end well
-export const jobTitle = (job) => `${job.title}${!job.done || job.ok ? "" : job.error === "Canceled" ? " canceled" : " failed"}`;
+export function jobTitle(job) {
+  if (!job.done || job.ok) return `${job.title}`;
+  const outcome = job.error === "Canceled" ? "canceled" : "failed";
+  return `${job.title} ${outcome}`;
+}
 
 // Follows a job in the drawer, which opens by itself only when the job fails, unless the page on screen shows that
 // failure itself: the page of the playground it ran on. A canceled job has nothing to show. An older job comes as
@@ -297,9 +305,13 @@ function watchJob(job, open = false) {
   stream.addEventListener("pulls", (e) => JobView.pulled(JSON.parse(e.data)));
   stream.addEventListener("done", (e) => {
     const res = JSON.parse(e.data);
-    settle(res.ok ? "ok" : res.error === "Canceled" ? "idle" : "failed");
-    $("#job-title").textContent = jobTitle(res);
-    say(res.ok ? `${res.title}: done` : `${jobTitle(res)}${res.error && res.error !== "Canceled" ? `: ${res.error}` : ""}`);
+    const canceled = res.error === "Canceled";
+    const failedState = canceled ? "idle" : "failed";
+    settle(res.ok ? "ok" : failedState);
+    const title = jobTitle(res);
+    $("#job-title").textContent = title;
+    const detail = res.error && !canceled ? `: ${res.error}` : "";
+    say(res.ok ? `${res.title}: done` : title + detail);
     $("#job-time").textContent = `${Math.round(res.ended - res.started)} s`;
     const { page, params } = router.current || {};
     const shown = page?.id === "playground" && res.for === `playground:${params[0]}`;

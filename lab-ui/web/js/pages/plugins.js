@@ -194,7 +194,8 @@ function stateOf(r) {
 function stateCell(r) {
   const [tone, word, note] = stateOf(r), licensed = !changes.has(r.name) && installed[product].licensed?.[r.name];
   const under = licensed ? noteBadge(licensed) : noteHtml({ note });
-  return `<div class="list-state">${word ? `<span class="pill ${tone}">${word}</span>` : ""}${under}</div>`;
+  const state = word ? `<span class="pill ${tone}">${word}</span>` : "";
+  return `<div class="list-state">${state}${under}</div>`;
 }
 
 // The version that runs, or will once applied: "" means the bundled one, or none
@@ -206,7 +207,12 @@ function chosenVersion(r) {
 
 // The field stays on a removal: choosing the version again undoes it
 function versionCell(r) {
-  if (!r.path) return `<span class="field-text">${r.ext ? esc(r.ext.version) : r.bundled ? esc(bundledVersions(r).join(", ")) : "Not in the catalog"}</span>`;
+  if (!r.path) {
+    let installedVersion = "Not in the catalog";
+    if (r.ext) installedVersion = esc(r.ext.version);
+    else if (r.bundled) installedVersion = esc(bundledVersions(r).join(", "));
+    return `<span class="field-text">${installedVersion}</span>`;
+  }
   const shown = chosenVersion(r) || (r.bundled ? bundledVersions(r).join(", ") : "");
   return `<button class="combo-btn ${changes.has(r.name) ? "changed" : ""}" data-version-for="${esc(r.name)}">
     <span class="value ${shown ? "" : "placeholder"}">${esc(shown || "Choose a version")}</span>${icon("chevron")}</button>`;
@@ -287,8 +293,12 @@ const drafted = (list) => [...list].filter(([name, c]) => !sent(list, name, c));
 function drawActions() {
   const wait = store.wait(), known = !!installed[product], mine = drafted(changes);
   const ready = mine.length && mine.every(([, c]) => c.type === "remove" || c.version);
-  const why = wait || (!mine.length ? "No changes" : !ready ? "Choose a version"
-    : known ? "" : "Installed plugins unknown");
+  let why = wait || "";
+  if (!why) {
+    if (!mine.length) why = "No changes";
+    else if (!ready) why = "Choose a version";
+    else if (!known) why = "Installed plugins unknown";
+  }
   $("#plugin-unsaved").hidden = !mine.length;
   setOff($("#plugin-discard"), !mine.length, "No changes");
   setHTML($("#plugin-refresh-slot"), actionButton({ key: `catalog:${product}`, verb: "refresh", label: "Refresh",
@@ -362,11 +372,14 @@ function effects() {
   const { ext, services, bundled } = installed[product], mine = drafted(changes);
   const named = (type) => mine.filter(([, c]) => c.type === type).map(([name, c]) => {
     const from = ext[name]?.version;
-    return type === "remove" ? `${pretty(name)} ${from || ""}` : `${pretty(name)} ${from ? `${from} → ` : ""}${c.version}`;
+    const label = pretty(name);
+    if (type === "remove") return `${label} ${from || ""}`;
+    const change = from ? `${from} → ` : "";
+    return `${label} ${change}${c.version}`;
   });
-  const gone = mine.filter(([name, c]) => c.type === "remove" && !bundled[name]).map(([name]) => name);
+  const gone = new Set(mine.filter(([name, c]) => c.type === "remove" && !bundled[name]).map(([name]) => name));
   const needing = store.state.playgrounds.filter((p) => p.on
-    && (p.requires.plugins?.[product] || []).some((name) => gone.includes(name)));
+    && (p.requires.plugins?.[product] || []).some((name) => gone.has(name)));
   const group = store.state.platform.groups.find((g) => g.product === product);
   const runs = services.some((s) => store.service(s)?.state.running);
   return [

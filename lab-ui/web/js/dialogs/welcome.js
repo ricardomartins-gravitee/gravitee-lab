@@ -48,16 +48,21 @@ const page = (name, hash) => `<a class="text-link" href="${hash}">${name}</a>`;
 // no Gravitee employee, is invited to an account.
 function coreChoice() {
   const cloud = onCloud(), name = (key) => `welcome-core-${key}`, picker = environmentControl(), why = gatewayWhy();
-  const where = cloud ? (picker ? "" : `<span class="pill">${esc(coreOf().name)}</span>`)
-    : !store.platforms.length ? '<span class="muted">Needs a Gravitee Cloud account</span>'
-      : linkedPlaces().length ? "" : '<span class="muted">Needs an environment set up</span>';
+  let where = "";
+  if (cloud) {
+    if (!picker) where = `<span class="pill">${esc(coreOf().name)}</span>`;
+  } else if (!store.platforms.length) {
+    where = '<span class="muted">Needs a Gravitee Cloud account</span>';
+  } else if (!linkedPlaces().length) {
+    where = '<span class="muted">Needs an environment set up</span>';
+  }
   // The Cloud card cannot be chosen while nothing can run a gateway for it: it keeps the pointer and the keyboard, and says why
   const card = (key) => {
     const choice = CHOICES[key], on = (key === "cloud") === cloud, off = key === "cloud" && !!why ? ` aria-disabled="true"` : "";
+    const place = key === "cloud" && where ? `<span class="core-card-where">${where}</span>` : "";
     return `<label class="core-card" for="${name(key)}"${off}${off ? ' data-why="' + esc(why) + '"' : ""}><input type="radio" id="${name(key)}" name="welcome-core" value="${key}"${off}${on ? " checked" : ""}>
       <span class="cta-icon">${icon(choice.icon)}</span>
-      <span class="core-card-text"><strong>${choice.card}</strong><span>${esc(choice.text(product()))}</span>${
-        key === "cloud" && where ? `<span class="core-card-where">${where}</span>` : ""}</span></label>`;
+      <span class="core-card-text"><strong>${choice.card}</strong><span>${esc(choice.text(product()))}</span>${place}</span></label>`;
   };
   const invite = !store.platforms.length && License.invites()
     ? `<a class="text-link" href="${REGISTER}" target="_blank" rel="noopener">Create a Gravitee Cloud account</a>` : "";
@@ -197,6 +202,11 @@ const consoleItem = (link) => `<li class="start-item"><span class="start-num">${
     <a class="btn" href="${esc(safeHref(link.url))}" target="_blank" rel="noopener" aria-label="Open ${esc(link.label)}">Open</a></li>`;
 
 function guidePanel() {
+  const flow = FLOW.map(([step, mono]) => {
+    const text = mono ? `<code>${step}</code>` : step;
+    return `<li><span class="pill">${text}</span></li>`;
+  }).join("");
+  const destinations = PAGES.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("");
   return `<h2>How Gravitee Lab works</h2>
     <p class="welcome-lead">${esc(lead())}</p>
     <ol class="layers">${layersHtml(store.state)}</ol>
@@ -206,7 +216,7 @@ function guidePanel() {
       Stopping the platform keeps your choices: they come back at its next start.</p>
 
     <h3>Under the hood: Docker Compose</h3>
-    <ol class="flow">${FLOW.map(([step, mono]) => `<li><span class="pill">${mono ? `<code>${step}</code>` : step}</span></li>`).join("")}</ol>
+    <ol class="flow">${flow}</ol>
     <p>Each layer is a Compose file. The Lab UI lists what is on, a setup as its add-ons, in
       <code>.lab/on.yml</code>, which Compose reads with the core. Without the Lab UI: edit that file and run
       <code>make all</code>.</p>
@@ -218,7 +228,7 @@ function guidePanel() {
       Personal stays on this machine until you share it to a catalog.</p>
 
     <h3>Where to go</h3>
-    <dl class="pairs">${PAGES.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("")}</dl>`;
+    <dl class="pairs">${destinations}</dl>`;
 }
 
 const PANELS = { machine: machinePanel, core: corePanel, start: startPanel, guide: guidePanel };
@@ -230,8 +240,13 @@ function footHtml() {
   if (current === "guide") return '<span class="grow"></span><button type="button" class="btn primary" data-close>Close</button>';
   if (current === "machine") {
     const blocked = machineBlocked() || !machine.report;
-    return `<span class="grow"></span><button type="button" class="btn${blocked ? "" : " primary"}" data-next${
-      blocked ? ' aria-disabled="true" data-why="' + esc(machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine") + '"' : ""}>Continue</button>`;
+    let disabled = "";
+    if (blocked) {
+      const reason = machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine";
+      disabled = ` aria-disabled="true" data-why="${esc(reason)}"`;
+    }
+    const style = blocked ? "btn" : "btn primary";
+    return `<span class="grow"></span><button type="button" class="${style}" data-next${disabled}>Continue</button>`;
   }
   if (current === "core") return `${back}<span class="grow"></span><button type="button" class="btn primary" data-next>Continue</button>`;
   const gap = onCloud() && gatewayWhy() ? ` aria-disabled="true" data-why="${esc(gatewayWhy())}"` : "";
@@ -239,8 +254,11 @@ function footHtml() {
   if (running()) return `${back}<span class="grow"></span>${done}<a class="btn primary" href="#/playgrounds">Discover the playgrounds</a>`;
   if (starting() || !stopped() && !failure()) return `${back}<span class="grow"></span>${done}`;
   const output = failure() && startJob() ? `<button type="button" class="btn" data-output>${icon("logs")}Show output</button>` : "";
+  let startText = "Start the platform";
+  if (failure()) startText = "Try again";
+  else if (onCloud()) startText = "Start all";
   return `${back}<span class="grow"></span>${done}${output}
-    <button class="btn primary" data-start data-busy${gap}>${icon("play")}${failure() ? "Try again" : onCloud() ? "Start all" : "Start the platform"}</button>`;
+    <button class="btn primary" data-start data-busy${gap}>${icon("play")}${startText}</button>`;
 }
 
 const dialog = document.createElement("dialog");

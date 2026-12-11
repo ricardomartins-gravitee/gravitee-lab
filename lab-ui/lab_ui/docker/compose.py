@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -23,6 +24,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from ..paths import CATALOGS_DIR, COMPOSE_FILE, CORE_FILE, ON_FILE, ROOT, write_atomic
+from ..processes import ProcessExit
 
 COMPOSE_MANIFEST = "compose.yml"
 
@@ -322,27 +324,77 @@ def build_environment():
 
 # Commands being run, to end with their process group if the Lab UI exits before they do
 _running = set()
+_running_lock = threading.RLock()   # shutdown signals can interrupt the thread that holds this lock
 # Whether the Lab UI is exiting (_end): no command is started from then on
 _ending = False
 
 
+def _signal_group(process, number):
+    """Send a signal only while the Lab still owns the group's identifier."""
+    with _running_lock:
+        if process not in _running or process.returncode is not None or not isinstance(process.pid, int) or process.pid <= 1:
+            return False
+        try:
+            os.killpg(process.pid, number)
+        except OSError:
+            if number != signal.SIGKILL:
+                return False
+            process.kill()
+        return True
+
+
 def _stop(process):
-    """Ends a command and everything it started. `docker compose` is a CLI that starts the Compose plugin: killing
-    the CLI alone leaves the plugin running, and a file that it reads without end (`env_file: /dev/zero`) makes it
-    fill the machine's memory. Each command leads a process group of its own (run), and the group is killed."""
-    if not isinstance(process.pid, int) or process.pid <= 1:   # never this process's own group (0) nor the machine's first
-        return
+    """End both the Docker CLI and the Compose plugin it started."""
+    _signal_group(process, signal.SIGKILL)
+
+
+def _watch(process):
+    with _running_lock:
+        _running.add(process)
+        if _ending:   # shutdown may have started while Popen was launching
+            _stop(process)
+
+
+def _unwatch(process):
+    with _running_lock:
+        _running.discard(process)
+
+
+def finished(process):
+    with _running_lock:
+        if process not in _running or process.returncode is not None:
+            return True
+        observed = ProcessExit(process)
+        try:
+            return observed.wait(0)
+        finally:
+            observed.close()
+
+
+def wait(process, timeout=None):
+    """Wait for a command, releasing its group from signal tracking before reaping it."""
+    with _running_lock:
+        owned = process in _running
+    if not owned:
+        return process.wait() if timeout is None else process.wait(timeout=timeout)
+    if process.returncode is not None:
+        return process.returncode
+    observed = ProcessExit(process)
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except OSError:   # the group is gone already
-        process.kill()
+        if not observed.wait(timeout):
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        with _running_lock:
+            _running.discard(process)
+            return process.wait()
+    finally:
+        observed.close()
 
 
 def stop_running():
-    """Ends every command that runs, with what it started. A command leads a session of its own (run, spawn), so the
-    Ctrl+C or the hang-up that ends the Lab UI no longer reaches it: the Lab UI ends it."""
-    for process in list(_running):
-        _stop(process)
+    """End the command sessions still owned by the Lab."""
+    with _running_lock:
+        for process in _running.copy():
+            _stop(process)
 
 
 def _end():
@@ -395,22 +447,72 @@ def run(cmd, timeout=120, cwd=None, env=None, environ=None, given=None):
                                    encoding="utf-8", errors="replace", start_new_session=True)
     except OSError as error:
         return 127, "", str(error)
-    _running.add(process)
-    if _ending:   # the Lab UI began to exit while it started: _end did not see it
-        _stop(process)
+    _watch(process)
     try:
-        with process:
-            try:
-                out, err = process.communicate(given, timeout=timeout)
-            except subprocess.TimeoutExpired:
-                _stop(process)
-                return 124, "", f"{cmd[0]} did not answer within {timeout} s"
-            except BaseException:   # also an interrupt: nothing is left running
-                _stop(process)
-                raise
+        out, err = _capture(process, given, timeout)
+    except subprocess.TimeoutExpired:
+        _stop(process)
+        return 124, "", f"{cmd[0]} did not answer within {timeout} s"
+    except BaseException:   # an interrupt too: nothing is left running
+        _stop(process)
+        raise
     finally:
-        _running.discard(process)
+        _unwatch(process)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        process.wait()
     return process.returncode, out, err
+
+
+def _capture(process, given, timeout):
+    """Drain the output and write optional input without reaping the group's leader."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    output = {process.stdout: bytearray(), process.stderr: bytearray()}
+    with selectors.DefaultSelector() as selector:
+        for stream in output:
+            selector.register(stream, selectors.EVENT_READ)
+        pending = memoryview(given.encode("utf-8", "replace")) if given is not None else None
+        if process.stdin is not None:
+            os.set_blocking(process.stdin.fileno(), False)
+            selector.register(process.stdin, selectors.EVENT_WRITE)
+        while selector.get_map():
+            for key, event in selector.select(_time_left(process, deadline, timeout)):
+                stream = key.fileobj
+                if event == selectors.EVENT_WRITE:
+                    pending = _send_input(selector, stream, pending)
+                elif not _read_output(output[stream], stream):
+                    selector.unregister(stream)
+    wait(process, _time_left(process, deadline, timeout))
+    return tuple(data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n") for data in output.values())
+
+
+def _time_left(process, deadline, timeout):
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired(process.args, timeout)
+    return left
+
+
+def _read_output(target, stream):
+    chunk = os.read(stream.fileno(), 65536)
+    target.extend(chunk)
+    return bool(chunk)
+
+
+def _send_input(selector, stream, pending):
+    try:
+        pending = pending[os.write(stream.fileno(), pending[:65536]):]
+    except BlockingIOError:
+        return pending
+    except BrokenPipeError:
+        pending = None
+    if not pending:
+        selector.unregister(stream)
+        stream.close()
+    return pending
 
 
 # How long a command asked to end (end) has to end by itself before it is killed with what it started
@@ -427,29 +529,21 @@ def spawn(cmd, env=None):
     process = subprocess.Popen(cmd, cwd=ROOT, env={**environment(), "PWD": str(ROOT), **_variables(cmd, env)},
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
                                errors="replace", bufsize=1, start_new_session=True)
-    _running.add(process)
-    if _ending:   # the Lab UI began to exit while it started: _end did not see it
-        _stop(process)
+    _watch(process)
     return process
 
 
 def release(process):
-    """A command that spawn() started has ended: the Lab UI has nothing more to end of it, nor to read from it."""
-    _running.discard(process)
+    """A command that spawn() started has ended: discard it and close its output."""
+    _unwatch(process)
     process.stdout.close()
 
 
 def end(process):
-    """Asks a command that spawn() started to end, with what it started: a termination of its process group, which
-    Compose answers by ending what it waits for, then a kill (_stop) if it still runs GRACE seconds later. Nothing for
-    one that ended."""
-    if process.poll() is not None or not isinstance(process.pid, int) or process.pid <= 1:   # as _stop
+    """Ask a streaming command to stop its group, then kill it if it is still running after GRACE."""
+    if finished(process) or not _signal_group(process, signal.SIGTERM):
         return
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except OSError:   # the group is gone already
-        return
-    timer = threading.Timer(GRACE, lambda: process.poll() is None and _stop(process))
+    timer = threading.Timer(GRACE, lambda: not finished(process) and _stop(process))
     timer.daemon = True
     timer.start()
 

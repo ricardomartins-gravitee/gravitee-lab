@@ -293,24 +293,16 @@ def _unlink(root, rel) -> bool:
 def _remove_tree(path) -> int:
     """Removes a file, a link or a folder with all it holds, without following a link and without stopping at what it
     cannot remove (a file Docker made as root): answers how many entries are left."""
-    left = 0
     info = _lstat(path)
     if info is None:
         return 0
     if not stat.S_ISDIR(info.st_mode):
-        try:
-            os.unlink(path)
-            return 0
-        except OSError:
-            return 1
-    stack = [(os.fspath(path), False)]
+        return _remove_entry(path, os.unlink)
+    left, stack = 0, [(os.fspath(path), False)]
     while stack:
         folder, visited = stack.pop()
         if visited:
-            try:
-                os.rmdir(folder)
-            except OSError:
-                left += 1
+            left += _remove_entry(folder, os.rmdir)
             continue
         stack.append((folder, True))
         try:
@@ -326,11 +318,16 @@ def _remove_tree(path) -> int:
             if stat.S_ISDIR(entry.st_mode):
                 stack.append((child, False))
             else:
-                try:
-                    os.unlink(child)
-                except OSError:
-                    left += 1
+                left += _remove_entry(child, os.unlink)
     return left
+
+
+def _remove_entry(path, remove):
+    try:
+        remove(path)
+        return 0
+    except OSError:
+        return 1
 
 
 def _safe(rel) -> bool:
@@ -397,21 +394,27 @@ def _audit(root, kept: List[bare.Entry]) -> Dict[str, str]:
                 raise Unsafe(f"a link in the staging folder: {name}", _owner(root))
         if rel != "." and rel.replace(os.sep, "/") not in folders:
             raise Unsafe(f"a folder that was not judged: {rel}", _owner(root))
-        for name in files:
-            path = (name if rel == "." else f"{rel}/{name}").replace(os.sep, "/")
-            if path == paths.MANIFEST and rel == ".":
-                continue
-            entry = expected.get(path)
-            if entry is None:
-                raise Unsafe(f"a file that was not judged: {path}", _owner(root))
-            data = _read(os.path.join(here, name))
-            if _oid(data) != entry.oid or len(data) != entry.size \
-                    or stat.S_IMODE(os.lstat(os.path.join(here, name)).st_mode) != _perm(entry):
-                raise Unsafe(f"{path} is not what was judged", _owner(root))
-            found[path] = hashlib.sha256(data).hexdigest()
+        found.update(_audited_files(root, here, rel, files, expected))
     gone = sorted(set(expected) - set(found))
     if gone:
         raise Unsafe(f"{gone[0]} is missing from the staging folder", _owner(root))
+    return found
+
+
+def _audited_files(root, here, rel, files, expected):
+    found = {}
+    for name in files:
+        path = (name if rel == "." else f"{rel}/{name}").replace(os.sep, "/")
+        if path == paths.MANIFEST and rel == ".":
+            continue
+        entry = expected.get(path)
+        if entry is None:
+            raise Unsafe(f"a file that was not judged: {path}", _owner(root))
+        full = os.path.join(here, name)
+        data = _read(full)
+        if _oid(data) != entry.oid or len(data) != entry.size or stat.S_IMODE(os.lstat(full).st_mode) != _perm(entry):
+            raise Unsafe(f"{path} is not what was judged", _owner(root))
+        found[path] = hashlib.sha256(data).hexdigest()
     return found
 
 
@@ -545,13 +548,18 @@ def walk(folder: str) -> list:
                 todo[0:0] = sorted(f"{rel}/{name}" for name in os.listdir(os.path.join(folder, rel)))
             except OSError:
                 continue
-        elif stat.S_ISLNK(info.st_mode):
-            found.append(bare.Entry("120000", "0" * 40, info.st_size, rel))
-        elif stat.S_ISREG(info.st_mode):
-            found.append(bare.Entry("100755" if info.st_mode & 0o111 else "100644", "0" * 40, info.st_size, rel))
         else:
-            found.append(bare.Entry("010000", "0" * 40, 0, rel))
+            found.append(_folder_entry(rel, info))
     return found
+
+
+def _folder_entry(rel, info):
+    if stat.S_ISLNK(info.st_mode):
+        return bare.Entry("120000", "0" * 40, info.st_size, rel)
+    if stat.S_ISREG(info.st_mode):
+        mode = "100755" if info.st_mode & 0o111 else "100644"
+        return bare.Entry(mode, "0" * 40, info.st_size, rel)
+    return bare.Entry("010000", "0" * 40, 0, rel)
 
 
 # ---------------------------------------------------------------- reading an install: content or machine
@@ -572,33 +580,42 @@ def _scan(root, listed: Optional[Set[str]]) -> List[str]:
     file."""
     root = os.fspath(root)
 
-    def look(rel, depth):
-        content, tops = 0, []
-        here = os.path.join(root, rel) if rel else root
-        try:
-            names = sorted(os.listdir(here))
-        except OSError:   # what cannot be listed cannot be vouched for
-            return 0, [rel] if rel else []
-        for name in names:
-            path = f"{rel}/{name}" if rel else name
-            if path == paths.MANIFEST:
-                continue
-            info = _lstat(os.path.join(root, path))
-            if info is None:
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                if name.lower() in _SECRET_DIRS or depth >= DEEP:
-                    tops.append(path)
-                    continue
-                inner, below = look(path, depth + 1)
-                content += inner
-                tops += [path] if inner == 0 and below else below
-            elif (path not in listed) if listed is not None else machine_name(path):
-                tops.append(path)
-            else:
-                content += 1
-        return content, tops
-    return look("", 0)[1]
+    def is_machine(path):
+        return machine_name(path) if listed is None else path not in listed
+
+    return _machine_tree(root, "", 0, is_machine)[1]
+
+
+def _machine_tree(root, rel, depth, is_machine):
+    content, tops = 0, []
+    here = os.path.join(root, rel) if rel else root
+    try:
+        names = sorted(os.listdir(here))
+    except OSError:   # what cannot be listed cannot be vouched for
+        return 0, [rel] if rel else []
+    for name in names:
+        path = f"{rel}/{name}" if rel else name
+        if path == paths.MANIFEST:
+            continue
+        info = _lstat(os.path.join(root, path))
+        if info is None:
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            inner, below = _machine_directory(root, path, name, depth, is_machine)
+            content += inner
+            tops.extend(below)
+        elif is_machine(path):
+            tops.append(path)
+        else:
+            content += 1
+    return content, tops
+
+
+def _machine_directory(root, path, name, depth, is_machine):
+    if name.lower() in _SECRET_DIRS or depth >= DEEP:
+        return 0, [path]
+    content, below = _machine_tree(root, path, depth + 1, is_machine)
+    return content, [path] if content == 0 and below else below
 
 
 def _manifest_in(root, ns) -> Optional[dict]:
@@ -1200,10 +1217,13 @@ def _in_the_way(root, path, going, ours, wanted=None) -> Optional[str]:
         if stat.S_ISDIR(info.st_mode):
             if last and not _only(here, rel, going):
                 return rel
-        elif last:
-            return None if rel in ours or (wanted and rel in wanted and _matches(here, wanted[rel]) is not None) else rel
-        else:
+            continue
+        if not last:
             return None if rel in going else rel
+        if rel in ours:
+            return None
+        known = wanted and rel in wanted and _matches(here, wanted[rel]) is not None
+        return None if known else rel
     return None
 
 
@@ -1753,19 +1773,23 @@ def sweep() -> None:
             return
         have = {one["id"] for one in registry.entries()}
         for name in names:
-            root = os.path.join(base, name)
-            if not _real_dir(root):
-                continue
-            try:
-                if name not in have:
-                    _sweep_install(name, root)
-                    continue
-                inside = sorted(os.listdir(root))
-            except OSError:   # a folder the Lab cannot read or rename is left for the person
-                continue
-            for one in inside:
-                if one.startswith(".share-") and _age(os.path.join(root, one)) > AGE:
-                    _remove_tree(os.path.join(root, one))
+            _sweep_folder(base, name, name in have)
+
+
+def _sweep_folder(base, name, installed):
+    root = os.path.join(base, name)
+    if not _real_dir(root):
+        return
+    try:
+        if not installed:
+            _sweep_install(name, root)
+            return
+        inside = sorted(os.listdir(root))
+    except OSError:   # a folder the Lab cannot read or rename is left for the person
+        return
+    for one in inside:
+        if one.startswith(".share-") and _age(os.path.join(root, one)) > AGE:
+            _remove_tree(os.path.join(root, one))
 
 
 def _sweep_install(ns, root) -> None:
@@ -1789,27 +1813,36 @@ def recover() -> None:
         _step("recover:begin")
         problem = registry.config_problem()
         for ns in sorted(registry.read_lock()["catalogs"]):
-            if not (registry.entry(ns) is not None and registry.lock_of(ns).get("pending")):
-                continue
-            try:
-                _finish(ns)
-            except TROUBLE as error:   # this catalog is damaged, the others are not
-                if not _transient(error):   # without git it is not damaged, it waits
-                    _damaged(ns, error)
+            _resume_install(ns)
         for entry in registry.entries():
-            record = _read_record(entry["id"])
-            try:
-                if record and record.get("phase") == "linking":
-                    _shadow_run(entry["id"], record)
-                elif record and record.get("phase") == "unlinking":
-                    _unshadow_run(entry["id"], record)
-            except TROUBLE:   # the record stays: the person can unlink from a terminal
-                continue
+            _resume_shadow(entry["id"])
         _step("recover:sweep")
         sweep()
         if not problem:
             _orphans()
         _step("recover:done")
+
+
+def _resume_install(ns):
+    if registry.entry(ns) is None or not registry.lock_of(ns).get("pending"):
+        return
+    try:
+        _finish(ns)
+    except TROUBLE as error:
+        if not _transient(error):   # without git it waits
+            _damaged(ns, error)
+
+
+def _resume_shadow(ns):
+    record = _read_record(ns)
+    try:
+        if record and record.get("phase") == "linking":
+            _shadow_run(ns, record)
+        elif record and record.get("phase") == "unlinking":
+            _unshadow_run(ns, record)
+    except TROUBLE:
+        # The record stays so the person can unlink from a terminal.
+        return
 
 
 def _orphans():

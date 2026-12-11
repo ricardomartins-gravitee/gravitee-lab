@@ -161,8 +161,9 @@ function soon(expires) {
 // gateway of the environment on this machine, which a deploy goes through: the word says what is missing and the note that the token is
 // set; with a gateway that another machine runs it says it needs one here. `note` is the line under the word, the expiry in amber when it is near.
 function deployState(token, gateway) {
-  const state = TOKENS[token.state] ? token.state : token.state === "valid" ? "valid" : "unset", expires = token.expires || null;
-  const dated = expires ? `${state === "expired" ? "Expired on" : "Expires"} ${day(expires)}` : "";
+  const state = token.state === "valid" || TOKENS[token.state] ? token.state : "unset";
+  const expires = token.expires || null, expiry = state === "expired" ? "Expired on" : "Expires";
+  const dated = expires ? `${expiry} ${day(expires)}` : "";
   const near = state === "valid" && expires ? soon(expires) : "";
   if (state === "valid") {
     return usable(gateway) ? { key: "ready", dot: near ? "warn" : "healthy", word: "Can deploy", note: near, soon: !!near, tip: dated ? [dated] : [] }
@@ -299,7 +300,11 @@ export function gatewayList(platform, check, { late = false } = {}) {
 }
 
 // How many gateways a number is: "No gateway", "1 gateway", "2 gateways"
-export const gatewayCount = (n) => (n ? `${n} ${n === 1 ? "gateway" : "gateways"}` : "No gateway");
+export function gatewayCount(n) {
+  if (!n) return "No gateway";
+  const noun = n === 1 ? "gateway" : "gateways";
+  return `${n} ${noun}`;
+}
 
 // --- The cells ------------------------------------------------------------------------
 //
@@ -333,7 +338,8 @@ function gatewayTip(g) {
 export function deployCell(st, created = () => []) {
   const { deploy, deployed, gateway } = st, items = deployed.map((d) => [d.name, created(d).join(", ")].filter(Boolean).join(": "));
   const missing = deploy.key === "gateway" && ["none", "orphan"].includes(gateway.key);
-  const word = deployed.length ? st.summary : deploy.soon || missing ? deploy.note : deploy.word;
+  let word = deploy.soon || missing ? deploy.note : deploy.word;
+  if (deployed.length) word = st.summary;
   const rest = [deploy.word !== word && deploy.word, ...deploy.tip, ...items].filter((line, i, all) => line && all.indexOf(line) === i);
   let tip;
   if (deploy.key === "unset" && !deployed.length) {
