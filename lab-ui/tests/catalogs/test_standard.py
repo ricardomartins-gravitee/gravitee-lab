@@ -52,6 +52,8 @@ def at(level):
            for path, data in files.items() if path not in later}
     out[".github/standard.json"] = out[".github/standard.json"].replace(b'"standard": %d' % standard.LEVEL, b'"standard": %d' % level)
     out[".github/workflows/ci.yml"] = out[".github/workflows/ci.yml"].replace(b"timeout-minutes: 15", b"timeout-minutes: 14", 1)
+    if SONAR_WORKFLOW in out and level < 22:
+        out[SONAR_WORKFLOW] = out[SONAR_WORKFLOW].replace(b"/coverage/${report##*/}", b"/coverage/python-*.xml", 1)
     if SONAR_WORKFLOW in out and level < 21:
         out[SONAR_WORKFLOW] = out[SONAR_WORKFLOW].replace(b"timeout-minutes: 45", b"timeout-minutes: 20", 1)
     if SONAR_WORKFLOW in out and level < 20:
@@ -706,8 +708,7 @@ class Drift(Case):
 
     def test_a_file_a_level_changed_is_behind_below_it_and_edited_by_hand_at_it(self):
         self.assertEqual([(each.code, each.severity, each.path) for each in self.check(at(LEVEL - 1))],
-                         [("SD03", "warning", COVERAGE_ACTION), ("SD03", "warning", ".github/workflows/ci.yml"),
-                          ("SD03", "warning", SONAR_WORKFLOW)])
+                         [("SD03", "warning", ".github/workflows/ci.yml"), ("SD03", "warning", SONAR_WORKFLOW)])
         same = edited(render(), ".github/workflows/ci.yml", lambda text: text.replace("    name: Checks\n", ""))
         self.assertEqual([(each.code, each.severity) for each in self.check(same)], [("SD02", "error")])
 
@@ -1089,7 +1090,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update",
-                                              SONAR_WORKFLOW: "update", COVERAGE_ACTION: "add"})
+                                              SONAR_WORKFLOW: "update"})
         self.assertEqual([each["level"] for each in plan["notes"]], [LEVEL])
         self.assertTrue(plan["pending"])
         self.assertEqual((plan["have"], plan["level"]), (LEVEL - 1, LEVEL))
@@ -1135,7 +1136,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         written = standard.upgrade_apply(repo.root, plan)
-        self.assertEqual(written, [COVERAGE_ACTION, ".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
+        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
         self.assertEqual(standard.marker_level((repo.root / ".catalog/standard.mk").read_text(), ".catalog/standard.mk"), LEVEL - 1)   # no byte changed
         self.assertEqual((repo.root / ".github/workflows/ci.yml").read_bytes(), render()[".github/workflows/ci.yml"])
         self.assertEqual((repo.root / SONAR_WORKFLOW).read_bytes(), render()[SONAR_WORKFLOW])

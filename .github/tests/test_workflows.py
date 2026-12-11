@@ -445,6 +445,25 @@ class SonarQubeTest(ShellTest):
         self.assertIn('-Dsonar.python.coverage.reportPaths=/coverage/python.xml', scanner)
         self.assertIn('-Dsonar.javascript.lcov.reportPaths=/coverage/ui.lcov', scanner)
 
+    def test_the_catalog_scanner_gets_each_python_report_by_its_concrete_path(self):
+        workflow = (ROOT / "lab-ui/templates/catalog/managed/.github/workflows/sonarqube.yml").read_text(encoding="utf-8")
+        scanner = script(step_with(jobs(workflow)["scan"], "sonarsource/sonar-scanner-cli:"))
+        docker = self.bin / "docker"
+        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\n', encoding="utf-8")
+        docker.chmod(0o755)
+        reports = self.folder / "catalog-sonar-coverage"
+        reports.mkdir()
+        for name in ("python-abc.xml", "python-def.xml", "catalog.lcov"):
+            (reports / name).write_text("report", encoding="utf-8")
+        (reports / "python-directory.xml").mkdir()
+        done = self.execute(scanner, {"SONAR_HOST_URL": "https://sonar.example", "SONAR_PROJECT_KEY": "catalog",
+                                      "SONAR_TOKEN": "stub", "RUNNER_TEMP": str(self.folder)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        args = self.called()
+        self.assertIn("-Dsonar.python.coverage.reportPaths=/coverage/python-abc.xml,/coverage/python-def.xml", args)
+        self.assertIn("-Dsonar.javascript.lcov.reportPaths=/coverage/catalog.lcov", args)
+        self.assertIn(f"{reports}:/coverage:ro", args)
+
     def test_scanner_work_directory_is_writable_by_the_runner(self):
         workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")
         scanner = script(step_with(jobs(workflow)["scan"], "sonarsource/sonar-scanner-cli:"))

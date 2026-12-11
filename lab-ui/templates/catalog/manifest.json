@@ -1,5 +1,5 @@
 {
-  "level": 21,
+  "level": 22,
   "files": [
     {"path": ".catalog/standard.mk", "class": "managed", "since": 1, "when": "always", "scope": "full"},
     {"path": ".github/dependabot.yml", "class": "managed", "since": 1, "when": "always", "scope": "full"},
@@ -143,6 +143,11 @@
     },
     "21": {
       "summary": "Reports catalog Python and JavaScript coverage from the existing offline app tests.",
+      "manual": [],
+      "settings": []
+    },
+    "22": {
+      "summary": "Passes each Python coverage report path to SonarQube explicitly.",
       "manual": [],
       "settings": []
     }
