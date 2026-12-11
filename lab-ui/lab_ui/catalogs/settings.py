@@ -330,7 +330,12 @@ def shows(live, keys) -> str:
 
 def message(reply: Reply) -> str:
     body = reply.body
-    text = body.get("message") if isinstance(body, dict) else body if isinstance(body, str) else ""
+    if isinstance(body, dict):
+        text = body.get("message")
+    elif isinstance(body, str):
+        text = body
+    else:
+        text = ""
     return clean(text if isinstance(text, str) and text else "no message", 160)
 
 

@@ -92,7 +92,11 @@ def compat(level: int, contract: int, contract_min: int) -> str:
     high, low = _level(contract, 1), _level(contract_min, 1)
     if type(level) is not int:
         return "old"
-    return "new" if level > high else "old" if level < low else "ok"
+    if level > high:
+        return "new"
+    if level < low:
+        return "old"
+    return "ok"
 
 
 def searched(levels: list, contract: int, contract_min: int, readable) -> tuple:

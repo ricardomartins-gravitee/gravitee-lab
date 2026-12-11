@@ -252,7 +252,12 @@ def status_of(variable):
         return {**facts, "status": "expired",
                 "problem": f"The license expired on {facts['date']}: Enterprise features are off"}
     if days <= 30:
-        when = "today" if days < 1 else "in 1 day" if days == 1 else f"in {days} days"
+        if days < 1:
+            when = "today"
+        elif days == 1:
+            when = "in 1 day"
+        else:
+            when = f"in {days} days"
         return {**facts, "status": "expiring", "problem": f"The license expires {when} ({facts['date']})"}
     return {**facts, "status": "valid"}
 

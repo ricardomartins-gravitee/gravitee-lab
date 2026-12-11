@@ -441,7 +441,11 @@ def _texts(files):
 def _shown(path, kind, slug):
     """A path of the catalog as the item's folder has it: the file a person opens."""
     prefix = f"{kind}s/{slug}/"
-    return posixpath.basename(path) if kind == "setup" else path[len(prefix):] if path.startswith(prefix) else path
+    if kind == "setup":
+        return posixpath.basename(path)
+    if path.startswith(prefix):
+        return path[len(prefix):]
+    return path
 
 
 def _leaked(copy, kind, slug):

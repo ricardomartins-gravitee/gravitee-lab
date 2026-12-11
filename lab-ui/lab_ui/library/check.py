@@ -681,7 +681,12 @@ def _geometry(names, config, folder, declared, anchors):
         if name in declared:
             continue
         build = service.get("build")
-        context = build if isinstance(build, str) else build.get("context") if isinstance(build, dict) else None
+        if isinstance(build, str):
+            context = build
+        elif isinstance(build, dict):
+            context = build.get("context")
+        else:
+            context = None
         found = [("build context", context, False)] if isinstance(context, str) else []
         found += [("bind", volume.get("source"), True) for volume in service.get("volumes") or []
                   if isinstance(volume, dict) and volume.get("type") == "bind" and isinstance(volume.get("source"), str)]
@@ -1092,7 +1097,12 @@ def _history(ns):
             return None
         parent = said(git(*where, "rev-parse", "--verify", "--quiet", f"{commit}^"))
         before = releases(parent)
-        release = before[0][2] if before else None if releases(said(git(*where, "rev-parse", tip))) else parent
+        if before:
+            release = before[0][2]
+        elif releases(said(git(*where, "rev-parse", tip))):
+            release = None
+        else:
+            release = parent
         return show(parent, path), show(release, also), show(commit, also)
     return read
 
@@ -1381,7 +1391,12 @@ def _spelled(service, folder):
     filesystem root, and the rules compare what the author wrote (`../../../../../seeder`), so a local context is given back as
     the path from the folder of the unit. A remote context, and one that is not a path, stay."""
     build = service.get("build")
-    context = build if isinstance(build, str) else build.get("context") if isinstance(build, dict) else None
+    if isinstance(build, str):
+        context = build
+    elif isinstance(build, dict):
+        context = build.get("context")
+    else:
+        context = None
     if not (isinstance(context, str) and os.path.isabs(context)):
         return service
     here = context[len(folder) + 1:] if context.startswith(folder + "/") else os.path.relpath(context, folder)

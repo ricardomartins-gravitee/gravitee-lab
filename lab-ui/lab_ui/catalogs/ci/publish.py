@@ -135,7 +135,11 @@ def is_ancestor(root: str, ancestor: str, descendant: str) -> Optional[bool]:
         done = git(root, "merge-base", "--is-ancestor", ancestor, descendant)
     except (gitx.CatalogError, gitx.OutputLimit):
         return None
-    return True if done.code == 0 else False if done.code == 1 else None
+    if done.code == 0:
+        return True
+    if done.code == 1:
+        return False
+    return None
 
 
 def head_commit(root: str, sha: str) -> Optional[trees.Commit]:

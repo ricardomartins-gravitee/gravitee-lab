@@ -271,7 +271,12 @@ def _folded(c, names, on):
     stopped), one it does not wait for once the job ends."""
     measured, services = (c["job"] or {}).get("containers") or {}, c["project"]["services"]
     changes = {c["changing"].get(name) for name in names if measured.get(services[name]["container"], 0) < 1}
-    change = "start" if "start" in changes else "stop" if "stop" in changes else None
+    if "start" in changes:
+        change = "start"
+    elif "stop" in changes:
+        change = "stop"
+    else:
+        change = None
     return fold(_states(c, _counted(c, names)), on, change)
 
 
@@ -659,7 +664,12 @@ def _item(c, unit, state, on, is_up, services):
     # Why a start waits, in the order of the note: the policy, a catalog that is not here, the settings, the license
     blocked = layers.why_not(unit) if do == "start" else None
     if blocked is None and lacking and do == "start":
-        blocked = gateway["note"] if gateway else f"{SETTINGS}: {', '.join(unset)}" if unset else SETTINGS
+        if gateway:
+            blocked = gateway["note"]
+        elif unset:
+            blocked = f"{SETTINGS}: {', '.join(unset)}"
+        else:
+            blocked = SETTINGS
     own = layers.unset_settings(unit) if kind == "playground" and do == "start" and blocked is None else []
     if own:   # a playground's own, which its seed would stop on
         blocked = f"{SETTINGS}: {', '.join(own)}"

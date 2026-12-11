@@ -270,7 +270,11 @@ def _dotenv(path):
 def _tier(file, default):
     """The tier of a unit file (JUDGED): `default` and `other` are a catalog's, `local` this machine's."""
     found = resolve.target_of(file)[0]
-    return "local" if found == paths.LOCAL else "default" if found == default else "other"
+    if found == paths.LOCAL:
+        return "local"
+    if found == default:
+        return "default"
+    return "other"
 
 
 def _own_file(file):
@@ -1548,7 +1552,11 @@ def _compat(level, contract, floor):
     known is read."""
     if not isinstance(level, int) or isinstance(level, bool):
         return "ok"
-    return "new" if level > contract else "old" if level < floor else "ok"
+    if level > contract:
+        return "new"
+    if level < floor:
+        return "old"
+    return "ok"
 
 
 def published(row) -> bool:

@@ -168,7 +168,12 @@ def as_text(problems: Sequence[Problem], checked: Iterable[str] = (), skipped: S
     names = list(dict.fromkeys(list(checked) + sorted(by_path)))
     for name in names:
         mine = by_path.get(name, [])
-        mark = "✗" if any(p.severity == ERROR for p in mine) else "!" if mine else "✓"
+        if any(p.severity == ERROR for p in mine):
+            mark = "✗"
+        elif mine:
+            mark = "!"
+        else:
+            mark = "✓"
         lines.append(f"{mark} {printable(name) or 'the catalog'}")
         lines += ["    " + " ".join(filter(None, (printable(p.code), printable(p.message)))) for p in mine]
     lines += [f"Not checked: {printable(why)}" for why in skipped]

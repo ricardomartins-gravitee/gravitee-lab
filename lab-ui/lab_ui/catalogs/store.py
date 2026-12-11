@@ -449,7 +449,12 @@ def _judge(entries):
         unit = None if entry.path == "catalog.yml" else _unit_of(parts)
         code = _why(entry, parts)
         if code is None and entry.path != "catalog.yml":
-            code = "ST15" if unit is None else None if _NAME.fullmatch(unit[1]) else "ST14"
+            if unit is None:
+                code = "ST15"
+            elif _NAME.fullmatch(unit[1]):
+                code = None
+            else:
+                code = "ST14"
         if code:
             codes[position] = code
         else:
@@ -641,7 +646,12 @@ def release_tags(store, tip: str, prefix: str = RELEASES) -> List[Tuple[Tuple[in
             continue
         name = parts[0][len(prefix):]
         number = _RELEASE.fullmatch(name)
-        commit = parts[2] if parts[1] == "commit" else parts[4] if parts[3] == "commit" else None
+        if parts[1] == "commit":
+            commit = parts[2]
+        elif parts[3] == "commit":
+            commit = parts[4]
+        else:
+            commit = None
         if number and commit and _SHA.fullmatch(commit):
             found.append((tuple(int(one) for one in number.groups()), name, commit))
     return sorted(found, key=lambda one: one[0], reverse=True)

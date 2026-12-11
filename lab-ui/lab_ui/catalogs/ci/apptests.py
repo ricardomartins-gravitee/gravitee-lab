@@ -251,5 +251,10 @@ def run_app(app: str, image: str, run: Runner, node: Optional[str] = None, guide
     if found.js:
         js, count, text = run_js(app, node, run, reports)
         failed, output = failed + (count if js == "failed" else 0), output + text
-    status = "failed" if "failed" in (python, js) else "none" if python == js == "none" else "passed"
+    if "failed" in (python, js):
+        status = "failed"
+    elif python == js == "none":
+        status = "none"
+    else:
+        status = "passed"
     return Outcome(status, failed, python, js, output)

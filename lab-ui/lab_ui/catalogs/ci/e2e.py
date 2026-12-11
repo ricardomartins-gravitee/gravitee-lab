@@ -338,7 +338,12 @@ def plan_main(argv, out, err, **seams) -> int:
     found.add_argument("--sha", default=None, help="the commit of the pull request you read: 40 hexadecimal characters")
     found.add_argument("--github-output", action="store_true", help="write matrix and count to $GITHUB_OUTPUT")
     args = parsed(found, options)
-    mode = "all" if args.all else "changed" if args.changed else "items"
+    if args.all:
+        mode = "all"
+    elif args.changed:
+        mode = "changed"
+    else:
+        mode = "items"
     if (args.change is None) != (args.sha is None):
         raise Usage("--change and --sha go together: the folder of the pull request, and the commit you read")
     if mode != "items" and words:

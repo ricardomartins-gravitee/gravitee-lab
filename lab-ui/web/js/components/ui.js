@@ -37,7 +37,7 @@ function cross(dialog) {
   button.type = "button";
   button.className = "icon-btn dialog-x";
   button.setAttribute("aria-label", "Close");
-  button.setAttribute("data-tip", "Close");
+  button.dataset.tip = "Close";
   button.innerHTML = icon("close");
   button.addEventListener("click", () => {
     const cancel = $("[data-cancel]", dialog);
@@ -69,10 +69,11 @@ export function toast(message, error = false) {
   const el = document.createElement("div");
   el.className = "toast" + (error ? " error" : "");
   el.setAttribute("role", error ? "alert" : "status");
-  el.innerHTML = `<span>${esc(message)}</span>${error ? `<button type="button" class="icon-btn toast-close" aria-label="Close">${icon("close")}</button>` : ""}`;
+  const dismiss = error ? `<button type="button" class="icon-btn toast-close" aria-label="Close">${icon("close")}</button>` : "";
+  el.innerHTML = `<span>${esc(message)}</span>${dismiss}`;
   hostToasts();
   $("#toasts").append(el);
-  const go = () => { if (!el.matches(":hover, :focus-within")) el.remove(); else setTimeout(go, 1000); };
+  const go = () => { if (el.matches(":hover, :focus-within")) setTimeout(go, 1000); else el.remove(); };
   setTimeout(go, error ? 8000 : 3500);
   $(".toast-close", el)?.addEventListener("click", () => el.remove());
 }
@@ -114,24 +115,47 @@ const KINDS = { platform: "Platform", group: "Platform", service: "Container", a
 // The rows of an effects dialog as markup, the way the dialog draws them: the rows that have items, the ones that are not notes as numbered
 // steps, the notes as lines of pills (a few) or one line that counts them (many).
 const named = (i) => (typeof i === "string" ? { name: i } : i);
-const line = (i) => `<li><span class="step-name">${esc(named(i).name)}</span>${KINDS[named(i).kind]
-  ? `<span class="step-kind">${KINDS[named(i).kind]}</span>` : ""}</li>`;
-const step = (r) => `<li class="step ${esc(r.tone || "")}"><span class="step-num"></span><div class="step-body">
-  <div class="step-head"><strong>${esc(r.label)}</strong>${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</div>
-  <ul class="step-items">${r.items.map(line).join("")}</ul></div></li>`;
-// A few items sit on the row as pills; many ("3 APIs", "12 access rules", ...) fold under a line that counts them, and open on a
-// list of one line each: the count in its own column, then what it counts. An item that is a name (`literal`) counts as one
-const counted = (i) => (named(i).literal ? null : /^(\d+)\s+(.+)$/.exec(named(i).name));   // a name is never a count
-const more = (r) => {
-  const total = r.items.reduce((sum, i) => sum + (+counted(i)?.[1] || 1), 0);
-  const lines = r.items.map((i) => (counted(i) ? `<li><b>${esc(counted(i)[1])}</b><span>${esc(counted(i)[2])}</span></li>`
-    : `<li><b></b><span>${esc(named(i).name)}</span></li>`)).join("");
-  return `<details class="choice-row choice-more ${esc(r.tone || "")}"><summary><span class="choice-row-label">${esc(r.label)}</span>
-    <span class="choice-summary">${total} item${total === 1 ? "" : "s"}${icon("chevron")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+const effectHint = (hint) => hint ? `<span class="muted">${esc(hint)}</span>` : "";
+const line = (i) => {
+  const { name, kind } = named(i);
+  const label = KINDS[kind];
+  const kindHtml = label ? `<span class="step-kind">${label}</span>` : "";
+  return `<li><span class="step-name">${esc(name)}</span>${kindHtml}</li>`;
 };
-const row = (r) => (r.items.length > 4 ? more(r) : `<div class="choice-row ${esc(r.tone || "")}"><span class="choice-row-label">${esc(r.label)}</span>
-  <span class="choice-items">${r.items.map((i) => `<span class="pill ${r.tone === "danger" ? "err" : ""}"><span class="pill-text" data-tip="${esc(named(i).name)}" data-tip-cut>${esc(named(i).name)}</span></span>`).join("")}${
-    r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></div>`);
+const step = (r) => `<li class="step ${esc(r.tone || "")}"><span class="step-num"></span><div class="step-body">
+  <div class="step-head"><strong>${esc(r.label)}</strong>${effectHint(r.hint)}</div>
+  <ul class="step-items">${r.items.map(line).join("")}</ul></div></li>`;
+
+// A few items sit on the row as pills; many ("3 APIs", "12 access rules", ...) fold under a line that counts them.
+// The numeric prefix and its label are read separately so whitespace cannot cause the same suffix to be matched repeatedly.
+function counted(item) {
+  const { name, literal } = named(item);
+  if (literal) return { label: name };
+  const text = String(name);
+  const prefix = /^(\d+)\s+/.exec(text);
+  const label = prefix && text.slice(prefix[0].length);
+  if (!label || /[\r\n\u2028\u2029]/.test(label)) return { label: name };
+  return { count: prefix[1], label };
+}
+
+const more = (r) => {
+  const items = r.items.map(counted);
+  const total = items.reduce((sum, item) => sum + (Number(item.count) || 1), 0);
+  const lines = items.map(({ count, label }) => `<li><b>${esc(count ?? "")}</b><span>${esc(label)}</span></li>`).join("");
+  return `<details class="choice-row choice-more ${esc(r.tone || "")}"><summary><span class="choice-row-label">${esc(r.label)}</span>
+    <span class="choice-summary">${total} item${total === 1 ? "" : "s"}${icon("chevron")}${effectHint(r.hint)}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+};
+
+const row = (r) => {
+  if (r.items.length > 4) return more(r);
+  const tone = r.tone === "danger" ? "err" : "";
+  const pills = r.items.map((i) => {
+    const name = esc(named(i).name);
+    return `<span class="pill ${tone}"><span class="pill-text" data-tip="${name}" data-tip-cut>${name}</span></span>`;
+  }).join("");
+  return `<div class="choice-row ${esc(r.tone || "")}"><span class="choice-row-label">${esc(r.label)}</span>
+  <span class="choice-items">${pills}${effectHint(r.hint)}</span></div>`;
+};
 const effectRows = (rows = []) => {
   const shown = rows.filter((r) => r.items.length), steps = shown.filter((r) => !r.note);
   return (steps.length ? `<ol class="steps">${steps.map(step).join("")}</ol>` : "")
@@ -156,13 +180,20 @@ export function effectsDialog({ title, steps = [], options, action, danger = () 
   const single = options.length === 1, waits = unchosen !== undefined, blank = waits && !single;
   $("#choice-title").textContent = title;
   list.classList.toggle("single", single);
-  list.innerHTML = effectRows(steps) + options.map((o, i) => `
+  list.innerHTML = effectRows(steps) + options.map((o, i) => {
+    const label = single ? "" : `<strong>${esc(o.label)}</strong>`;
+    const showReason = o.disabled && !single;
+    const sub = showReason ? o.reason : o.sub;
+    const detail = showReason || sub ? `<span class="sub">${esc(sub)}</span>` : "";
+    const rows = single ? effectRows(o.rows) : (o.rows || []).filter((r) => r.items.length).map(row).join("");
+    return `
     <label class="choice ${o.disabled ? "disabled" : ""}">
       <input type="radio" name="choice" value="${i}" ${i || blank ? "" : "checked"} ${o.disabled ? "disabled" : ""}>
-      <span class="choice-text">${single ? "" : `<strong>${esc(o.label)}</strong>`}
-        ${(o.disabled && !single) || o.sub ? `<span class="sub">${esc(o.disabled && !single ? o.reason : o.sub)}</span>` : ""}
-        ${single ? effectRows(o.rows) : (o.rows || []).filter((r) => r.items.length).map(row).join("")}</span>
-    </label>`).join("");
+      <span class="choice-text">${label}
+        ${detail}
+        ${rows}</span>
+    </label>`;
+  }).join("");
   const picked = () => list.querySelector("input:checked"), chosen = () => (picked() ? options[picked().value].value : undefined);
   // The reason the button waits, or null when it may confirm
   const holds = () => {
@@ -184,7 +215,12 @@ export function effectsDialog({ title, steps = [], options, action, danger = () 
     dlg.returnValue = "";
     dlg.onclose = () => {
       if (waits) setOff(ok, false);
-      resolve(dlg.returnValue === "alt" && other ? other.value : dlg.returnValue === "ok" && (!waits || picked()) ? chosen() ?? true : null);
+      if (dlg.returnValue === "alt" && other) {
+        resolve(other.value);
+        return;
+      }
+      const confirmed = dlg.returnValue === "ok" && (!waits || picked());
+      resolve(confirmed ? chosen() ?? true : null);
     };
     dlg.showModal();
     if (single && !danger(chosen())) ok.focus();   // with a choice, the focus is on it

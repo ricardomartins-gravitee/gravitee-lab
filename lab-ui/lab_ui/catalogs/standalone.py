@@ -528,7 +528,12 @@ def _guide(text, accounts):
         same = [one for one in accounts if one.get("username") == match.group(2)]
         title = (match.group(3) or "")[1:-1]
         named = [one for one in same if one.get("for") == title]
-        one = same[0] if len(same) == 1 else named[0] if len(named) == 1 else None
+        if len(same) == 1:
+            one = same[0]
+        elif len(named) == 1:
+            one = named[0]
+        else:
+            one = None
         if not one:
             return f"**{match.group(1)}** (user `{match.group(2)}`)" if same else f"**{match.group(1)}**"
         secret = f"password `{_default(one['password'])}`" if one.get("password") else f"key `{_default(one.get('key'))}`"

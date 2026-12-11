@@ -142,7 +142,11 @@ def _split(uid):
 def unit_id(ns, name):
     """The id of the item `name` of the catalog `ns`, the inverse of _split: local/<name>, a bare name in the default
     catalog, else @<ns>/<name>."""
-    return f"{LOCAL}/{name}" if ns == LOCAL else name if ns == default_ns() else f"@{ns}/{name}"
+    if ns == LOCAL:
+        return f"{LOCAL}/{name}"
+    if ns == default_ns():
+        return name
+    return f"@{ns}/{name}"
 
 
 def split_ref(uid):
@@ -256,7 +260,12 @@ def _found(kinds, default):
         if not any(listed.values()):
             continue
         vouched = _vouched(ns)
-        prefix = "" if ns == default else f"{LOCAL}/" if ns == LOCAL else f"@{ns}/"
+        if ns == default:
+            prefix = ""
+        elif ns == LOCAL:
+            prefix = f"{LOCAL}/"
+        else:
+            prefix = f"@{ns}/"
         for kind, listing in listed.items():
             found[kind] += [prefix + name for name in listing if vouched is None or name in vouched.get(kind, ())]
     return found

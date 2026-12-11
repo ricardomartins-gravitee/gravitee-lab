@@ -590,7 +590,11 @@ def why_not(unit):
     nothing is against it. A unit that does not say (a hand-made one) has nothing against it."""
     reasons = (unit.get("blocked") or {}).get("reasons") or []
     needs = unit.get("needs_catalogs") or []
-    return str(reasons[0]) if reasons else need_line(needs[0]) if needs else None
+    if reasons:
+        return str(reasons[0])
+    if needs:
+        return need_line(needs[0])
+    return None
 
 
 def _unusable(project, kind, uid):
@@ -1091,7 +1095,12 @@ def plan(project, state, up, kind, uid, do, fresh=False, behind=frozenset(), pla
         explicit = explicit | {place["gateway"]}
     was, before, effective = state["playground"], set(state["effective"]), _effective(project, playground, explicit)
     changed = {was, playground} - {None} if playground != was else set()   # the playgrounds that come or go
-    leaving = uid if (kind, do) == ("playground", "stop") else was if was in changed else None
+    if (kind, do) == ("playground", "stop"):
+        leaving = uid
+    elif was in changed:
+        leaving = was
+    else:
+        leaving = None
     going = sorted((before - effective) | _strays(project, state, up, kind, unit, do))
     leaves = bool(leaving) and _runs(project, up, project["playgrounds"][leaving])
     restarts = _restarts(project, up, before ^ effective, changed)

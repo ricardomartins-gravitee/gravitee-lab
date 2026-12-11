@@ -193,4 +193,8 @@ def finish(steps: List[Step], out) -> int:
         out.write(f"{len(skipped)} stage{'s' if len(skipped) != 1 else ''} skipped.\n")
     else:
         out.write("All good\n")
-    return 1 if failed else 2 if errors else 0
+    if failed:
+        return 1
+    if errors:
+        return 2
+    return 0

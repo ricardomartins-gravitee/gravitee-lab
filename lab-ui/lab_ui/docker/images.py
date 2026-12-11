@@ -188,7 +188,11 @@ def registry_host(registry):
 def registry_label(registry):
     """What the page calls a registry: where it is hosted when the value is only a namespace, else its host."""
     host = registry_host(registry)
-    return "Docker Hub" if host is None else "Azure" if AZURE.fullmatch(host) else host
+    if host is None:
+        return "Docker Hub"
+    if AZURE.fullmatch(host):
+        return "Azure"
+    return host
 
 
 def state(project, is_on, outside):
@@ -541,7 +545,11 @@ def _anonymous(host, repository, reference="latest"):
     pull and still keep its list of tags to itself: the list is never what is asked."""
     if host is None:
         code, _ = _status(f"https://hub.docker.com/v2/repositories/{repository}/")
-        return True if code == 200 else False if code == 404 else None
+        if code == 200:
+            return True
+        if code == 404:
+            return False
+        return None
     url = f"https://{host}/v2/{repository}/manifests/{reference}"
     code, asked = _status(url)
     if code in (200, 404):   # a manifest it does not have is no login it asks for
@@ -558,7 +566,11 @@ def _anonymous(host, repository, reference="latest"):
     except (OSError, ValueError):
         return None
     code, _ = _status(url, granted.get("token") or granted.get("access_token"))
-    return True if code in (200, 404) else False if code in (401, 403) else None
+    if code in (200, 404):
+        return True
+    if code in (401, 403):
+        return False
+    return None
 
 
 def private_images(images):

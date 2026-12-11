@@ -337,7 +337,12 @@ def _entry(raw, listed):
         return None, f"{ns} is a reserved name", False
     kind = raw.get("kind")
     if kind not in ("git", "folder"):
-        kind = "folder" if "path" in raw and "url" not in raw else "git" if "url" in raw else None
+        if "path" in raw and "url" not in raw:
+            kind = "folder"
+        elif "url" in raw:
+            kind = "git"
+        else:
+            kind = None
     if kind is None:
         return None, f"{ns} has no address", False
     entry, cleaned = {"id": ns, "kind": kind}, False
@@ -1220,7 +1225,11 @@ def _state(kind, held, found, folder_here):
     (FAILURES, `failed` for a code that has none), `downloading` when it has no pin and no failure yet, else `uptodate`.
     Whether the newest version differs and which Lab it needs are the check's to say (describe), not the disk's."""
     if kind != "git":
-        return "machine" if kind == "machine" else "linked" if folder_here else "missing_folder"
+        if kind == "machine":
+            return "machine"
+        if folder_here:
+            return "linked"
+        return "missing_folder"
     pending = held.get("pending")
     if pending and held.get("error") != "damaged":
         return "downloading" if pending["op"] == "add" and not held.get("pin") else "updating"
@@ -1245,7 +1254,12 @@ def _row(ns, one, held, tracked, listed_ids):
     # The listed name and description are shown until the catalog.yml of the install is read, and no longer
     description = summary.get("description", "") if summary else shown(listed_row.get("description") or "", 90)
     listed = kind != "machine" and ns in listed_ids
-    host = "listed" if listed else "allowed" if kind != "machine" and one.get("host") is True else "no"
+    if listed:
+        host = "listed"
+    elif kind != "machine" and one.get("host") is True:
+        host = "allowed"
+    else:
+        host = "no"
     return {"name": "Personal" if kind == "machine" else named or shown(listed_row.get("name") or ns, 40),
             "description": "" if kind == "machine" else description, "version": version, "lab": lab,
             "audience": held["audience"] if kind != "machine" else "private", "kind": kind,
