@@ -36,7 +36,8 @@ export class Shell {
   // The shell on screen, once its libraries are there; false when they are not
   async open() {
     try {
-      await (libs ||= loadLibs().catch((err) => { libs = null; throw err; }));
+      libs ||= loadLibs().catch((err) => { libs = null; throw err; });
+    await libs;
     } catch {
       this.notice("The terminal needs the internet to load");
       return false;

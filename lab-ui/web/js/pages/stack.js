@@ -15,8 +15,12 @@ import { independentAction, sandboxActionLabel } from "../dialogs/runtimes.js";
 import { License } from "../dialogs/license.js";
 
 // An action of the platform in the head: it shows on its button as it works
-const headButton = (verb, label, glyph, title = "") => actionButton({ key: "platform", verb, label, icon: glyph,
-  attrs: `data-busy${verb === "stop" ? '="name"' : ""} data-stack="${verb}"${title ? ` data-tip="${title}"` : ""} hidden` });
+function headButton(verb, label, glyph, title = "") {
+  const busy = verb === "stop" ? 'data-busy="name"' : "data-busy";
+  const tip = title ? ` data-tip="${title}"` : "";
+  return actionButton({ key: "platform", verb, label, icon: glyph,
+    attrs: `${busy} data-stack="${verb}"${tip} hidden` });
+}
 
 // The head of a page of the platform: its title (the platform's state is the sidebar's chip, on every page), then its actions. The
 // Containers' has all the actions, and the menu whose two actions show on its button: a spinner in place of its icon. Apply also
@@ -90,7 +94,9 @@ function stackGroups(state) {
   const own = items.filter((x) => x.kind === "addon" && ofPlatform(x)), others = items.filter((x) => !own.includes(x));
   return [...state.platform.groups, ...own, ...others].map((unit) => {
     const kind = unit.kind || "group", inside = kind === "group" || own.includes(unit);
-    return { unit, kind, inside, key: `${kind}:${unit.id}`, section: inside ? (kind === "addon" ? "Add-ons" : undefined) : SECTIONS[kind],
+    let section = SECTIONS[kind];
+    if (inside) section = kind === "addon" ? "Add-ons" : undefined;
+    return { unit, kind, inside, key: `${kind}:${unit.id}`, section,
       services: unit.services.filter((n) => exists(state.services[n])) };
   }).filter((g) => g.services.length);
 }
@@ -161,8 +167,10 @@ const bandOpen = (key) => !shut[bandKey(key)] || bandForced(key);
 function portsOf(services) {
   const ports = [...new Set(services.flatMap((s) => s.ports))];
   if (!ports.length) return '<span class="s-ports"></span>';
-  return `<span class="s-ports"${ports.length > 1 ? ' data-tip="' + esc(ports.join(", ")) + '"' : ""}><span>${esc(ports[0])}</span>${
-    ports.length > 1 ? `<span>+${ports.length - 1}</span>` : ""}</span>`;
+  const several = ports.length > 1;
+  const tip = several ? ` data-tip="${esc(ports.join(", "))}"` : "";
+  const more = several ? `<span>+${ports.length - 1}</span>` : "";
+  return `<span class="s-ports"${tip}><span>${esc(ports[0])}</span>${more}</span>`;
 }
 
 // How long a container has run, in seconds, from the words of its uptime ("5 min", "14 h", "< 1 min" in its first
@@ -202,15 +210,22 @@ function groupHtml(g, state) {
   const plugins = unit.product ? `<button class="icon-btn" data-plugins="${esc(unit.product)}" data-tip="Plugins" aria-label="Plugins of ${esc(unit.name)}">${icon("plug")}</button>` : GAP;
   // Where its images come from, as Images names it, when it is not Docker Hub, after its badges
   const registry = unit.registry_label ? `<span class="pill" data-tip="${esc(unit.registry)}">${esc(unit.registry_label)}</span>` : "";
+  const expanded = isOpen(g);
+  const toggle = forced(g) ? "<span></span>"
+    : `<button type="button" class="s-toggle" data-toggle aria-expanded="${expanded}" aria-label="${esc(unit.name)}">${icon("chevron")}</button>`;
+  const versionTip = version.title ? `data-tip="${esc(version.title)}"` : "";
+  const buttonName = unit.runtime ? `${unit.name} (${state.platform.name})` : unit.name;
+  const actions = groupActions(g, services).map((act) => rowButton(act, g.key, buttonName)).join("");
+  const containers = expanded ? `<ul class="containers">${g.services.map((n) => containerHtml(n, state)).join("")}</ul>` : "";
   return `
     <div class="group-row cols ${forced(g) ? "" : "opens"}">
-      ${forced(g) ? "<span></span>" : `<button type="button" class="s-toggle" data-toggle aria-expanded="${isOpen(g)}" aria-label="${esc(unit.name)}">${icon("chevron")}</button>`}
+      ${toggle}
       <span class="s-name"><span class="g-name">${g.kind === "group" ? esc(unit.name) : itemLink(unit)}</span>${note}${output}${registry}</span>
       ${stateCell(unit.state, g.key)}
-      <span class="s-version" ${version.title ? `data-tip="${esc(version.title)}"` : ""}>${esc(version.text)}</span>${portsOf(services)}<span class="s-uptime"></span>
-      <span class="row-icons">${plugins}${g.kind === "group" || unit.runtime ? GAP + GAP : fileButtons(unit)}${groupActions(g, services).map((act) => rowButton(act, g.key, unit.runtime ? `${unit.name} (${state.platform.name})` : unit.name)).join("")}</span>
+      <span class="s-version" ${versionTip}>${esc(version.text)}</span>${portsOf(services)}<span class="s-uptime"></span>
+      <span class="row-icons">${plugins}${g.kind === "group" || unit.runtime ? GAP + GAP : fileButtons(unit)}${actions}</span>
     </div>
-    ${isOpen(g) ? `<ul class="containers">${g.services.map((n) => containerHtml(n, state)).join("")}</ul>` : ""}`;
+    ${containers}`;
 }
 
 // The line of the core, above its groups: the platform's name, its license as a pill that leads to the license (its tooltip says until
@@ -308,7 +323,12 @@ export function paintHead(root, { platform }) {
   }
   const buttons = $$("[data-stack]", root), kept = (button) => showing("platform", button.dataset.actVerb);
   let offered = { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
-  if (lean) offered = buttons.some(kept) ? {} : { [lead === "start" ? "start" : runs ? "stop" : starts ? "start" : ""]: true };
+  if (lean) {
+    let action = starts ? "start" : "";
+    if (runs) action = "stop";
+    if (lead === "start") action = "start";
+    offered = buttons.some(kept) ? {} : { [action]: true };
+  }
   for (const button of buttons) {
     const verb = button.dataset.stack;
     button.hidden = !kept(button) && !offered[verb];
@@ -325,13 +345,24 @@ export function paintHead(root, { platform }) {
 
 function runtimeHead(scope) {
   const root = $("[data-container-head]", page);
-  const verbs = scope ? [...(scope.running || scope.active ? ["stop"] : ["start"]), ...(scope.running ? ["restart", "update"] : []), ...(scope.initialized ? ["apply"] : [])] : [];
-  setHTML(root, scope ? `<div class="page-actions">${scope.source ? '<a class="btn" href="#/playgrounds/' + esc(scope.id) + '">Open sandbox</a>' : ""}${verbs.map((verb) => actionButton({
-    key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label: sandboxActionLabel(verb),
-    icon: verb === "start" ? "play" : verb === "update" ? "download" : verb,
-    cls: `btn${verb === (scope.running ? "apply" : "start") ? " primary" : ""}`,
-    attrs: `data-container-action="${verb}" data-busy aria-label="${esc(`${sandboxActionLabel(verb)}${verb === "apply" ? " for" : ""} ${scope.name}`)}"`,
-  })).join("")}</div>` : "");
+  if (!scope) {
+    setHTML(root, "");
+    return;
+  }
+  const verbs = [scope.running || scope.active ? "stop" : "start"];
+  if (scope.running) verbs.push("restart", "update");
+  if (scope.initialized) verbs.push("apply");
+  const primary = scope.running ? "apply" : "start";
+  const startIcons = { start: "play", update: "download" };
+  const open = scope.source ? `<a class="btn" href="#/playgrounds/${esc(scope.id)}">Open sandbox</a>` : "";
+  const buttons = verbs.map((verb) => {
+    const label = sandboxActionLabel(verb), relation = verb === "apply" ? " for" : "";
+    const name = `${label}${relation} ${scope.name}`;
+    return actionButton({ key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label,
+      icon: startIcons[verb] || verb, cls: verb === primary ? "btn primary" : "btn",
+      attrs: `data-container-action="${verb}" data-busy aria-label="${esc(name)}"` });
+  }).join("");
+  setHTML(root, `<div class="page-actions">${open}${buttons}</div>`);
   for (const button of $$("[data-container-action]", root)) {
     const verb = button.dataset.containerAction;
     const reason = store.wait(true) || scope.problem || (verb !== "stop" && !scope.source ? "Catalog source unavailable" : "");
@@ -346,7 +377,8 @@ function render(state) {
   $("[data-container-missing]", page).hidden = !selectedRuntime || !!scope;
   $(".stack-layout", page).hidden = !!selectedRuntime && !scope;
   setHTML($("#container-runtime-value", page), esc(scope?.name || (selectedRuntime ? "Sandbox unavailable" : "Shared Lab")));
-  setHTML($("[data-container-source]", page), scope ? `<span class="sub">${esc(scope.playground_name)}${scope.source ? "" : ", Source unavailable"}</span>` : "");
+  const sourceState = scope?.source ? "" : ", Source unavailable";
+  setHTML($("[data-container-source]", page), scope ? `<span class="sub">${esc(scope.playground_name)}${sourceState}</span>` : "");
   if (selectedRuntime) runtimeHead(scope);
   else paintHead(page, state);
   if (selectedRuntime && !scope) return;

@@ -627,7 +627,7 @@ def _scan(text, file):
     """The T19 lines that hold. See prescreen. The text is read every way `_readings` says, and a file is held to each: on a
     line that an escape or a fold made, a word that is no key where it stands (a fold glued it to the line before) is refused,
     since nothing says where its value is."""
-    include, files = RULES["T19"]["lines"]
+    _, files = RULES["T19"]["lines"]
     text = text if isinstance(text, str) else ""
     name = str(file or "")
     if len(text.encode("utf-8", "replace")) > MAX_FILE:
@@ -640,28 +640,42 @@ def _scan(text, file):
     for read, made in _readings(text):
         if _blind("\n".join(read)):
             found.add(files)
-        for number, line in enumerate(read):
-            quoted = _quoted_comment(line)
-            at = {one.start() for one in _KEY.finditer(line)} if made[number] else ()
-            for match in (_LOOSE if made[number] else _KEY).finditer(line):
-                key = match.group(2)
-                wanted = include if key == "include" else files
-                if wanted in found or quoted is not None and match.start() < quoted:
-                    continue
-                if key in ("env_file", "label_file") or quoted is not None or made[number] and match.start() not in at:
-                    found.add(wanted)   # whatever it names: after a quote in a comment or a fold, nothing says where its value is
-                    continue
-                readings = [_value(read, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
-                if spent[0] > SCREEN_CHARS:
-                    found.add(files)
-                    return found
-                names = [value for lex, _ in readings for kind, value in lex.tokens if kind in ("s", "k")]
-                if not all(whole for _, whole in readings) or any(lex.alias() for lex, _ in readings) \
-                        or key == "extends" and any(("k", "file") in lex.tokens for lex, _ in readings):
-                    found.add(wanted)
-                elif key == "include" and any(_bad_place(value, folder) for value in names):
-                    found.add(include)
+        for number in range(len(read)):
+            if not _scan_line(read, number, made[number], spent, folder, found):
+                return found
     return found
+
+
+def _scan_line(read, number, folded, spent, folder, found):
+    include, files = RULES["T19"]["lines"]
+    line = read[number]
+    quoted = _quoted_comment(line)
+    at = {one.start() for one in _KEY.finditer(line)} if folded else ()
+    for match in (_LOOSE if folded else _KEY).finditer(line):
+        key = match.group(2)
+        wanted = include if key == "include" else files
+        if wanted in found or quoted is not None and match.start() < quoted:
+            continue
+        if key in ("env_file", "label_file") or quoted is not None or folded and match.start() not in at:
+            found.add(wanted)   # an escape, a fold or a closing quote can hide where the value starts
+            continue
+        readings = [_value(read, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
+        if spent[0] > SCREEN_CHARS:
+            found.add(files)
+            return False
+        if _forbidden_value(key, readings, folder):
+            found.add(wanted)
+    return True
+
+
+def _forbidden_value(key, readings, folder):
+    if any(not whole or lex.alias() for lex, whole in readings):
+        return True
+    if key == "extends":
+        return any(("k", "file") in lex.tokens for lex, _ in readings)
+    if key == "include":
+        return any(_bad_place(value, folder) for lex, _ in readings for kind, value in lex.tokens if kind in ("s", "k"))
+    return False
 
 
 def prescreen(text, file):
@@ -729,34 +743,52 @@ def include_targets(text, file):
     if len(text.encode("utf-8", "replace")) > MAX_FILE or not name.endswith((".yml", ".yaml")) or _NOT_TEXT.search(text):
         return None
     reads = _readings(text)
-    if any(_blind("\n".join(read)) for read, _ in reads):
+    if any(_blind("\n".join(read)) for read, _ in reads) or _folded_include(reads):
         return None
-    for read, made in reads:
-        for line, said in zip(read, made):   # a key that only an escape or a fold spells: nothing says what it names
-            after = _quoted_comment(line) or 0
-            if said and any(one.group(2) == "include" and one.start() >= after for one in _LOOSE.finditer(line)):
-                return None
     lines = _plain(text).split("\n")
     found, spent, folder = [], [0], posixpath.dirname(name)
-    for number, line in enumerate(lines):
-        quoted = _quoted_comment(line)
-        for match in _KEY.finditer(line):
-            if match.group(2) != "include" or quoted is not None and match.start() < quoted:
+    for number in range(len(lines)):
+        values = _include_values(lines, number, spent)
+        if values is None:
+            return None
+        for value in values:
+            if not value:
                 continue
-            if quoted is not None:   # after a quote that a line before opened: nothing says what it names
+            if not _NAME.fullmatch(value) or _bad_place(value, folder):
                 return None
-            if not _KEY_PLACE.search(line[:match.start()]):
-                continue
-            readings = [_value(lines, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
-            if not _block_list(lines, number, match, readings):
-                return None
-            for value in readings[0][0].paths():
-                if value and (not _NAME.fullmatch(value) or _bad_place(value, folder)):
-                    return None
-                target = posixpath.normpath(posixpath.join(folder or ".", value)) if value else None
-                if target and target not in found:
-                    found.append(target)
+            target = posixpath.normpath(posixpath.join(folder or ".", value))
+            if target not in found:
+                found.append(target)
     return found
+
+
+def _folded_include(reads):
+    for read, made in reads:
+        for line, folded in zip(read, made):
+            if not folded:
+                continue
+            after = _quoted_comment(line) or 0
+            if any(one.group(2) == "include" and one.start() >= after for one in _LOOSE.finditer(line)):
+                return True
+    return False
+
+
+def _include_values(lines, number, spent):
+    line = lines[number]
+    quoted = _quoted_comment(line)
+    paths = []
+    for match in _KEY.finditer(line):
+        if match.group(2) != "include" or quoted is not None and match.start() < quoted:
+            continue
+        if quoted is not None:
+            return None   # after a quote an earlier line opened, the start of the value is uncertain
+        if not _KEY_PLACE.search(line[:match.start()]):
+            continue
+        readings = [_value(lines, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
+        if not _block_list(lines, number, match, readings):
+            return None
+        paths.extend(readings[0][0].paths())
+    return paths
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -839,19 +871,7 @@ def elevations(service, roots=None, realpath=None, home=None, members=None):
     for code, words in (("T03", "runs privileged"), ("T04", "reaches Docker"), ("T05", "runs a program on this machine")):
         if code in codes:
             what.append(words)
-    if service.get("network_mode") == "host":
-        what.append("shares the network of this machine")
-    elif _namespace(service.get("network_mode")):
-        what.append("shares the network of another container")
-    for key, words in (("pid", "shares the processes of this machine"), ("ipc", "shares the memory of this machine"),
-                       ("uts", "shares the names of this machine"), ("userns_mode", "shares the users of this machine"),
-                       ("cgroup", "shares the resource groups of this machine")):
-        if _namespace(service.get(key)):
-            what.append(words)
-        elif key in ("pid", "ipc") and _joins(service.get(key), members):
-            what.append(words.replace("this machine", "another container"))
-    if service.get("cgroup_parent"):
-        what.append("runs in a resource group of this machine")
+    what.extend(_shared_namespace_effects(service, members))
     if "T07" in codes:
         what.append("adds the capabilities " + ", ".join(str(cap) for cap in as_list(service.get("cap_add"))))
     if "T08" in codes:
@@ -869,6 +889,24 @@ def elevations(service, roots=None, realpath=None, home=None, members=None):
             path = resolve(source) or str(source)
             what.append(f"mounts {'~' + path[len(home):] if home and paths.under(path, home) else path} of this machine")
     return list(dict.fromkeys(what))
+
+
+def _shared_namespace_effects(service, members):
+    what = []
+    if service.get("network_mode") == "host":
+        what.append("shares the network of this machine")
+    elif _namespace(service.get("network_mode")):
+        what.append("shares the network of another container")
+    for key, words in (("pid", "shares the processes of this machine"), ("ipc", "shares the memory of this machine"),
+                       ("uts", "shares the names of this machine"), ("userns_mode", "shares the users of this machine"),
+                       ("cgroup", "shares the resource groups of this machine")):
+        if _namespace(service.get(key)):
+            what.append(words)
+        elif key in ("pid", "ipc") and _joins(service.get(key), members):
+            what.append(words.replace("this machine", "another container"))
+    if service.get("cgroup_parent"):
+        what.append("runs in a resource group of this machine")
+    return what
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1249,7 +1287,7 @@ class _Run:
 
     def mounts(self, name, service):
         """T10 to T14 on what a service mounts."""
-        roots, core_volumes = self.roots, as_dict(self.core.get("volumes"))
+        core_volumes = as_dict(self.core.get("volumes"))
         if service.get("volumes_from"):
             self.say("T13")
         for volume in _volumes(service):
@@ -1261,16 +1299,22 @@ class _Run:
             elif kind == "volume" and source in core_volumes:   # the core's data, mounted under a name of its own
                 self.say("T14")
             elif kind == "bind" and source:
-                path = self.resolve(source)
-                if not _allowed(path, roots):
-                    if any(_beside(path, one) for one in roots["machine"]):
-                        self.say("T11")   # the Lab's own files, or a folder that holds them: no declaration allows it
-                    else:
-                        self.hit(name, "T11")
-                elif not _true(volume.get("read_only")) and (
-                        paths.under(path, roots["unit"]) and not (paths.under(path, roots["state"]) or paths.under(path, roots["secrets"]))
-                        or any(paths.under(path, folder) for folder in roots["closure"])):
-                    self.say("T12")
+                self._bind_mount(name, volume, self.resolve(source))
+
+    def _bind_mount(self, name, volume, path):
+        roots = self.roots
+        if not _allowed(path, roots):
+            if any(_beside(path, one) for one in roots["machine"]):
+                self.say("T11")   # the Lab's own files, or a folder that holds them: no declaration allows it
+            else:
+                self.hit(name, "T11")
+            return
+        if _true(volume.get("read_only")):
+            return
+        in_unit = paths.under(path, roots["unit"])
+        in_writable = paths.under(path, roots["state"]) or paths.under(path, roots["secrets"])
+        if in_unit and not in_writable or any(paths.under(path, folder) for folder in roots["closure"]):
+            self.say("T12")
 
     def attachments(self, service):
         """T15 on the networks a service joins, and on the network of a service of the platform that it takes as its own."""
@@ -1297,25 +1341,28 @@ class _Run:
             self.say("T18", 2)
             return
         build = {"context": build} if isinstance(build, str) else build
-        context, roots = str(build.get("context") or ""), self.roots
-        seeder = roots["seeder"]
-        if context and not posixpath.isabs(context):   # Compose gives a local context as an absolute path
-            if not pinned(context):
-                self.say("T18", 1)
-        else:
-            path = self.resolve(context, roots["unit"]) if context else roots["unit"]
-            from_seeder = bool(seeder) and path == seeder
-            dockerfile = build.get("dockerfile")
-            if not (paths.under(path, roots["unit"]) or from_seeder):
-                self.say("T18", 0)
-            if isinstance(dockerfile, str) and dockerfile:
-                where = self.resolve(dockerfile, path)
-                if not (paths.under(where, roots["unit"]) or from_seeder and paths.under(where, seeder)):
-                    self.say("T18", 0)
+        self._build_location(build)
         image = _repository(service.get("image"))
         taken = {_repository(as_dict(other).get("image")) for other in as_dict(self.core.get("services")).values()}
         if build_extras(build) or image and image in taken:   # a built image must not take the core's name
             self.say("T18", 2)
+
+    def _build_location(self, build):
+        context = str(build.get("context") or "")
+        if context and not posixpath.isabs(context):   # Compose gives a local context as an absolute path
+            if not pinned(context):
+                self.say("T18", 1)
+            return
+        roots = self.roots
+        path = self.resolve(context, roots["unit"]) if context else roots["unit"]
+        from_seeder = bool(roots["seeder"]) and path == roots["seeder"]
+        if not (paths.under(path, roots["unit"]) or from_seeder):
+            self.say("T18", 0)
+        dockerfile = build.get("dockerfile")
+        if isinstance(dockerfile, str) and dockerfile:
+            where = self.resolve(dockerfile, path)
+            if not (paths.under(where, roots["unit"]) or from_seeder and paths.under(where, roots["seeder"])):
+                self.say("T18", 0)
 
     def top(self):
         """T14 to T16 on what the unit declares at the top of its file: what the core does not declare already."""
@@ -1516,20 +1563,25 @@ class _Run:
         found["ports"], found["plugins"] = sorted(ports), sorted(plugins)
         found["core"] = [{"service": name, "label": self.label(name), "keys": sorted(added)}
                          for name, added in self.overlaid.items() if added]
+        found["reads"] = self._surface_reads()
+        if self.kind == "playground" and self.seeds():
+            found["seed"] = "official" if self.official() else "custom"
+        return found
+
+    def _surface_reads(self):
+        context, reported = self.context, []
         names = {n for n in as_list(self.unit.get("references")) if isinstance(n, str)}
         if isinstance(context.get("license_variable"), str) and context["license_variable"] in names:
-            found["reads"].append("license")
+            reported.append("license")
         if self.gateway() and declared_ok(context):
-            found["reads"].append("gateway token")
+            reported.append("gateway token")
         if not context.get("listed"):   # a listed catalog's settings are implied by the configuration
             # the shared ones it declares, and a setting of this machine that only its namespace lets it read: T20 passes a name
             # that starts with the namespace, so a catalog named like what the person keeps in .env (openai, gemini) is shown
             mine = f"{env_name(context['ns'])}_" if context.get("ns") else None
-            found["reads"] += sorted(_clean(n, NAME_CUT + 20) for n in names if n in as_list(context.get("shared_settings"))
+            reported += sorted(_clean(n, NAME_CUT + 20) for n in names if n in as_list(context.get("shared_settings"))
                                      or mine and n.startswith(mine) and n in self.env)
-        if self.kind == "playground" and self.seeds():
-            found["seed"] = "official" if self.official() else "custom"
-        return found
+        return reported
 
     def run(self):
         """The verdict."""

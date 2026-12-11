@@ -315,7 +315,10 @@ function gatewaysCard(found, several) {
       where = g.envName;
     }
     let row = rows.find((one) => one.subject === where);
-    if (!row) rows.push(row = { subject: where, lines: [] });
+    if (!row) {
+      row = { subject: where, lines: [] };
+      rows.push(row);
+    }
     row.lines.push([{ who: g.name }, g.st.word]);
   }
   return { title: "Hybrid gateways", rows };

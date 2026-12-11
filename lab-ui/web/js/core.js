@@ -219,10 +219,11 @@ export const store = {
       const res = await fetch("/api/state", { headers: etag ? { "If-None-Match": etag } : {} });
       live = liveOf(res);
       if (res.status === 304) await res.text();   // empty, but left unread the browser lists the request as canceled
-      else if (!res.ok) error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
-      else {
+      else if (res.ok) {
         state = await res.json();
         tag = res.headers.get("ETag") || "";
+      } else {
+        error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
       }
     } catch {
       offline = true;
@@ -428,12 +429,20 @@ let at = 0;         // the place of its entry in the history: every entry shown 
 function boot() {
   const waiting = !store.state, el = $("#boot");
   document.body.classList.toggle("booting", waiting);
+  if (!waiting) {
+    setHTML(el, "");
+    return false;
+  }
   const failed = store.offline || store.error;
-  setHTML(el, !waiting ? "" : !failed ? `<p class="empty">${loading("Reading the lab")}</p>`
-    : `<div class="card boot-card"><strong>${esc(store.error || "The Lab UI does not answer")}</strong>
-      <p class="muted">${store.error ? "The Lab UI answered with an error." : "Start it again with make ui, then try again."}</p>
+  if (failed) {
+    const detail = store.error ? "The Lab UI answered with an error." : "Start it again with make ui, then try again.";
+    setHTML(el, `<div class="card boot-card"><strong>${esc(store.error || "The Lab UI does not answer")}</strong>
+      <p class="muted">${detail}</p>
       <button class="btn" data-boot-retry>Try again</button></div>`);
-  return waiting;
+  } else {
+    setHTML(el, `<p class="empty">${loading("Reading the lab")}</p>`);
+  }
+  return true;
 }
 document.addEventListener("click", (e) => { if (e.target.closest?.("[data-boot-retry]")) store.refresh(); });
 

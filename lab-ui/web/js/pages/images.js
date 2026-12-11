@@ -63,7 +63,11 @@ const registryName = (registry) => images.registries.find((r) => r.value === reg
 const nameOf = (image) => image.replace(/^docker\.io\/(library\/)?/, "").replace(/:[^:/]+$/, "");
 // What owns a component, as the state holds it and names its progress: a group of the platform, an add-on or a
 // playground
-const ownerKey = (c) => sandbox ? jobKey() : `${c.owner.kind === "platform" ? "group" : c.owner.kind}:${c.owner.id}`;
+function ownerKey(c) {
+  if (sandbox) return jobKey();
+  const kind = c.owner.kind === "platform" ? "group" : c.owner.kind;
+  return `${kind}:${c.owner.id}`;
+}
 const ownerOf = (c) => {
   if (sandbox) return store.item("playground", sandbox);
   if (c.owner.kind === "platform") return store.state.platform.groups.find((g) => g.id === c.owner.id);
@@ -175,7 +179,10 @@ function status(c) {
   let html;
   if (changed && !imageChanged(c)) html = pill("warn", followOf(c) ? "Will link" : "Will unlink");
   else if (changed && tagMissing(c)) html = pill("warn", "Will change") + noteHtml({ note: "Tag not listed", note_tone: "warn" });
-  else if (changed) html = pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${regChanged(c) ? ` (${c.registry_resolved})` : ""}` });
+  else if (changed) {
+    const registry = regChanged(c) ? ` (${c.registry_resolved})` : "";
+    html = pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${registry}` });
+  }
   else if (store.progress(key) !== null && ownerOf(c)?.state) {
     const { key: dot, label } = ownerOf(c).state;
     html = statusHtml(dot, label, { extra: progressBar(key) });
@@ -184,8 +191,10 @@ function status(c) {
   else {
     // What runs behind, also a container that keeps restarting on the image it runs: the badge says which tag runs, so that
     // what follows it keeps only what it does not say
-    html = (behind(c) ? applyBadge(reasonOf(c), causesOf(c)) : !c.running.length ? statusHtml("stopped", "Stopped", { quiet: true })
-      : statusHtml("running", "Running")) + (c.outside ? noteBadge(c.outside) : "");
+    if (behind(c)) html = applyBadge(reasonOf(c), causesOf(c));
+    else if (c.running.length) html = statusHtml("running", "Running");
+    else html = statusHtml("stopped", "Stopped", { quiet: true });
+    if (c.outside) html += noteBadge(c.outside);
   }
   return `<div class="list-state">${html}</div>`;
 }
@@ -223,8 +232,9 @@ function band(id, label, hidden, { sub = false, plain = false } = {}) {
   if (plain) return `<tr class="section"><td colspan="4"><div class="${cls}">${esc(label)}</div></td></tr>`;
   const on = hidden.filter((c) => c.enabled).map((c) => `<span>${esc(titleOf(c))} <code>${esc(verOf(c))}</code></span>`).join("");
   const changed = hidden.some(isChanged) ? pill("warn", "Will change") : "";
+  const summary = open[id] ? "" : `<span class="fold-summary">${on}${changed}</span>`;
   return `<tr class="section"><td colspan="4"><button class="${cls}" data-fold="${id}" aria-expanded="${open[id]}">
-    <span class="s-toggle">${icon("chevron")}</span>${esc(label)}${open[id] ? "" : `<span class="fold-summary">${on}${changed}</span>`}</button></td></tr>`;
+    <span class="s-toggle">${icon("chevron")}</span>${esc(label)}${summary}</button></td></tr>`;
 }
 
 // The platform's components, then under a band of their own those of its add-ons, then what is not Gravitee's
@@ -292,15 +302,22 @@ function reveal(c) {
 function renderActions() {
   const changed = dirty(), wait = store.wait(), idle = changed && !restarted().length;
   const needed = sandbox && images?.components.some(behind);
-  const why = wait || (needed ? "" : changed ? (idle ? "No running container changes" : "") : "No changes");
+  let why = wait || "";
+  if (!why && !needed) {
+    if (!changed) why = "No changes";
+    else if (idle) why = "No running container changes";
+  }
   const title = "Save, then recreate the containers that changed";
+  const saveTitle = sandbox ? "Save sandbox versions" : "Write .env only";
+  const saveStatus = changed ? `data-tip="${saveTitle}"` : 'aria-disabled="true" data-why="No changes"';
+  const applyStatus = why ? `aria-disabled="true" data-why="${esc(why)}"` : `data-tip="${title}"`;
   $("#images-unsaved").hidden = !changed;
   setOff($("#images-discard"), !changed, "No changes");
   setHTML($("#images-save-slot"), actionButton({ key: sandbox ? `images:${sandbox}` : "images", verb: "save", label: "Save",
-    attrs: `id="images-save" ${changed ? `data-tip="${sandbox ? "Save sandbox versions" : "Write .env only"}"` : 'aria-disabled="true" data-why="No changes"'}` }));
+    attrs: `id="images-save" ${saveStatus}` }));
   setHTML($("#images-apply-slot"), actionButton({ key: jobKey(), verb: ["apply", "save"],
     label: changed ? "Save & apply" : "Apply", icon: "apply", cls: "primary",
-    attrs: `id="images-apply" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : `data-tip="${title}"`}` }));
+    attrs: `id="images-apply" ${applyStatus}` }));
   paintActions($("#images-actions"));
 }
 
@@ -340,7 +357,7 @@ function pickTag(button, c) {
     segments: () => (variants.size < 2 ? null : {
       label: "Variant", value: variant, set: (v) => (variant = v),
       options: ["all", ...VARIANTS.filter((v) => variants.has(v)), ...(variants.has("default") ? ["default"] : [])]
-        .map((v) => ({ value: v, label: v === "all" ? "All" : v === "default" ? "Plain" : v })),
+        .map((v) => ({ value: v, label: VARIANT_LABELS.get(v) || v })),
     }),
     groups(q) {
       const tags = listed.filter((t) => (variant === "all" || variantOf(t.name) === variant) && t.name.toLowerCase().includes(q));
@@ -402,15 +419,18 @@ function refocusField(c, field) {
 const azureInUse = () => (!dirty() ? images.azure_in_use
   : images.components.some((c) => c.enabled && (regOf(c) || "").split("/")[0].endsWith(".azurecr.io")));
 
+const VARIANT_LABELS = new Map([["all", "All"], ["default", "Plain"]]);
+
 // The registry that asks for a login, with its state and its button; nothing while no component that is on uses it
 function paintRegistry() {
   const el = $("#images-registry"), r = registry;
   el.hidden = !r?.host || !images || !azureInUse();
   if (el.hidden) return;
   const text = r.registry_login ? r.account || "logged in" : "log in needed";
+  const login = actionButton({ key: `registry:${r.host}`, verb: "login", label: r.registry_login ? "Log in again" : "Log in",
+    icon: "login", attrs: `data-busy data-login="${esc(r.host)}" data-tip="Log in to ${esc(r.label)}"` });
   setHTML(el, `<span class="state ${r.registry_login ? "ok" : "warn"}">${esc(r.label)}: ${esc(text)}</span>
-    ${actionButton({ key: `registry:${r.host}`, verb: "login", label: r.registry_login ? "Log in again" : "Log in",
-      icon: "login", attrs: `data-busy data-login="${esc(r.host)}" data-tip="Log in to ${esc(r.label)}"` })}`);
+    ${login}`);
   // The button waits for Docker and for the running job like the others, and shows its login at work
   paintBusy(el);
   paintActions(el);

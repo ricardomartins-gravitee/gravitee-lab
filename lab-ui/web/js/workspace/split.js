@@ -103,7 +103,7 @@ export function linkTarget(tabs, href, e) {
 // origin of the UI of a tab, for an address under the origin of the UI of one (any); answers the tab to load it in and
 // the address, null for anything else
 export function opening(tabs, origin, data) {
-  if (!data || data.type !== OPEN || typeof data.url !== "string") return null;
+  if (data?.type !== OPEN || typeof data.url !== "string") return null;
   if (!originOf(origin) || !tabs.some((tab) => originOf(tab.url) === origin)) return null;
   const tab = tabOf(tabs, data.url);
   return tab && { tab, url: new URL(data.url).href };
@@ -113,7 +113,7 @@ export function opening(tabs, origin, data) {
 // tab (that it comes from the tab's frame is for the caller to check), for an address under that same origin. Answers the address,
 // null for anything else.
 export function located(tab, origin, data) {
-  if (!tab || !data || data.type !== LOCATION || typeof data.url !== "string" || originOf(tab.url) !== origin) return null;
+  if (!tab || data?.type !== LOCATION || typeof data.url !== "string" || originOf(tab.url) !== origin) return null;
   return originOf(data.url) === origin ? new URL(data.url).href : null;
 }
 

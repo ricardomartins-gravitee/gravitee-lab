@@ -119,8 +119,11 @@ function withCopies(page) {
   for (const link of page.content.querySelectorAll("a[href]")) {
     if (!isCopy(link.getAttribute("href"))) continue;
     for (const el of [...link.querySelectorAll("*")].reverse()) {   // the deepest first
-      if (!el.matches(SHOWN)) el.replaceWith(...el.childNodes);
-      else for (const { name } of [...el.attributes]) el.removeAttribute(name);
+      if (el.matches(SHOWN)) {
+        while (el.attributes.length) el.removeAttribute(el.attributes[0].name);
+      } else {
+        el.replaceWith(...el.childNodes);
+      }
     }
     const text = link.textContent.replaceAll(/\s+/g, " ").trim();
     if (!text) {
@@ -139,7 +142,9 @@ function withCopies(page) {
 // line whole, and breaks only when it is longer than the field (pages.css). What the button copies is the text, unchanged.
 const HYPHENATED = /\w-\w/;
 function withWholeWords(text) {
-  for (const node of [...text.childNodes]) {
+  // The replacements can add new child nodes. Visit only the children that were present on entry.
+  const originals = Array.from(text.childNodes);
+  for (const node of originals) {
     if (node.nodeType === 1) withWholeWords(node);
     if (node.nodeType !== 3 || !HYPHENATED.test(node.data)) continue;
     const words = document.createElement("span");
@@ -147,7 +152,7 @@ function withWholeWords(text) {
       const text = esc(word);
       return HYPHENATED.test(word) ? `<span class="guide-word">${text}</span>` : text;
     }).join("");
-    for (const part of [...words.childNodes]) text.insertBefore(part, node);
+    while (words.firstChild) text.insertBefore(words.firstChild, node);
     node.remove();
   }
 }
@@ -179,11 +184,11 @@ function alone(action) {
 const SHORT = 3;
 function withLines(page) {
   const actions = [...page.content.querySelectorAll(".guide-action")];
-  const buttons = actions.filter(alone);   // all decided first: an action turned into a button stays an action of its row
+  const buttons = new Set(actions.filter(alone));   // all decided first: an action turned into a button stays an action of its row
   for (const action of actions) {
     const svg = icon(action.classList.contains("look") ? "eye" : "play");
-    if (buttons.includes(action) || action.matches("button")) {   // one box: its icon, then its text
-      if (buttons.includes(action)) action.className = `btn ${action.className}`;
+    if (buttons.has(action) || action.matches("button")) {   // one box: its icon, then its text
+      if (buttons.has(action)) action.className = `btn ${action.className}`;
       const text = document.createElement("span");
       text.append(...action.childNodes);
       action.innerHTML = svg;
@@ -229,7 +234,8 @@ async function withDiagrams(page) {
   const blocks = page.content.querySelectorAll("pre > code.language-mermaid");
   if (!blocks.length) return page.innerHTML;
   try {
-    await (diagrams ||= loadMermaid().catch((err) => { diagrams = null; throw err; }));
+    diagrams ||= loadMermaid().catch((err) => { diagrams = null; throw err; });
+    await diagrams;
   } catch {
     return page.innerHTML;
   }
@@ -282,7 +288,8 @@ function runBlock({ text, lang }) {
 export async function markdownHtml(markdown, { accounts = [], tabs = [] } = {}) {
   let html;
   try {
-    await (libs ||= loadLibs().catch((err) => { libs = null; throw err; }));
+    libs ||= loadLibs().catch((err) => { libs = null; throw err; });
+    await libs;
     html = DOMPurify.sanitize(marked.parse(markdown), SANITIZE);
   } catch {
     return `<pre>${esc(markdown)}</pre>`;

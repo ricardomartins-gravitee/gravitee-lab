@@ -1596,7 +1596,8 @@ document.addEventListener("keydown", (e) => {
 // (setHTML): a change rewrites its own child, and the others keep the focus, the hover and an open menu.
 export function keyed(parent, keys, make) {
   const wanted = new Set(keys);
-  for (const el of [...parent.children]) if (!wanted.has(el.dataset.key)) el.remove();
+  const obsolete = [...parent.children].filter((el) => !wanted.has(el.dataset.key));
+  for (const el of obsolete) el.remove();
   const kept = new Map([...parent.children].map((el) => [el.dataset.key, el]));
   return keys.map((key, i) => {
     let el = kept.get(key);

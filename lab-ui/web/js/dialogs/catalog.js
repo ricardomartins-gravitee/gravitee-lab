@@ -306,7 +306,7 @@ const addressTerm = (host) => (host
   : "A Git address you can read, such as owner/repo or a folder on this machine. Private catalogs use the Git sign-in of this machine.");
 
 // The host that the examples of an address are written with is the first catalog's: it comes from the data, never from this page's words
-const exampleHost = () => String((catalogRows().find((c) => c.kind === "git" && c.address) || {}).address ?? "").split("/")[0];
+const exampleHost = () => String(catalogRows().find((c) => c.kind === "git" && c.address)?.address ?? "").split("/")[0];
 
 const address = () => $("#catalog-input", dialog).value.trim();
 const whyNot = () => {

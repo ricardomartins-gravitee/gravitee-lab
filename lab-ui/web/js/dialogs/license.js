@@ -117,7 +117,8 @@ function pluginsByFeature() {
     for (const [name, feature] of Object.entries(features)) {
       // Under its product, "gravitee-am-factor-otp" reads "factor-otp"
       const short = name.replace(/^gravitee-/, "");
-      (out[feature] ||= []).push({ name: short.startsWith(`${id}-`) ? short.slice(id.length + 1) : short, product: id.toUpperCase() });
+      out[feature] ||= [];
+      out[feature].push({ name: short.startsWith(`${id}-`) ? short.slice(id.length + 1) : short, product: id.toUpperCase() });
     }
   }
   return out;

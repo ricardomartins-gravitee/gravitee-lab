@@ -191,8 +191,12 @@ async function startEditor() {
 }
 
 // The kind of a file as the pane lists it, else as its path says until the pane is read
-const kindOf = (path) => sections?.flatMap((s) => s.files).find((f) => f.path === path)?.kind
-  || (isEnv(path) ? "env" : isGuide(path) ? "guide" : "compose");
+function kindOf(path) {
+  const named = sections?.flatMap((s) => s.files).find((f) => f.path === path)?.kind;
+  if (named) return named;
+  if (isEnv(path)) return "env";
+  return isGuide(path) ? "guide" : "compose";
+}
 
 // A section's Open in, for its own folder: the project's for the core, an add-on's or a playground's; a setup has none
 function folderButton(s) {
@@ -280,7 +284,8 @@ function renderLicense() {
   const line = $(".env-license", dialog), license = License.summary();
   if (!line) return;
   line.hidden = !license;
-  setHTML(line, license ? `<span class="dot-status ${license.dot}"></span><span>${esc(license.text)}</span>${license.late ? applyBadge(license.late) : ""}
+  const late = license?.late ? applyBadge(license.late) : "";
+  setHTML(line, license ? `<span class="dot-status ${license.dot}"></span><span>${esc(license.text)}</span>${late}
     <button type="button" class="text-link" data-license>See more</button>` : "");
 }
 
@@ -309,7 +314,8 @@ async function open(path, forceReload = false) {
   $("#editor-path").textContent = shownPath(path);
   renderList();
   if (env) return openEnv(path, forceReload);
-  await (ready ||= startEditor());
+  ready ||= startEditor();
+  await ready;
   let doc = docs.get(path);
   if (!doc || forceReload || !unsaved(path)) {
     let file;
@@ -406,9 +412,11 @@ function renderState() {
     }
   }
   const held = (other ? `Save or discard ${other} first` : wait) || "";
+  let saveTip = "No changes";
+  if (changed) saveTip = section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
   drawSaves({
     disabled: !changed || invalid || !!locked,
-    title: locked ? locked.reason : reason || (changed ? (section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)") : "No changes"),
+    title: locked ? locked.reason : reason || saveTip,
   }, needed ? { label: "Apply", disabled: !!held, title: held || "Apply what is saved to what runs" } : {
     label: changed ? "Save & apply" : "Apply",
     hidden: !runs,
@@ -438,8 +446,14 @@ function renderProblems() {
     panel.hidden = true;
     return;
   }
-  status.innerHTML = errors ? `${icon("alert")}${errors} problem${errors > 1 ? "s" : ""}`
-    : `${icon("check")}Valid${doc.problems.length ? `, ${doc.problems.length} warning${doc.problems.length > 1 ? "s" : ""}` : ""}`;
+  if (errors) {
+    const noun = errors > 1 ? "problems" : "problem";
+    status.innerHTML = `${icon("alert")}${errors} ${noun}`;
+  } else {
+    const count = doc.problems.length, noun = count > 1 ? "warnings" : "warning";
+    const warnings = count ? `, ${count} ${noun}` : "";
+    status.innerHTML = `${icon("check")}Valid${warnings}`;
+  }
   panel.hidden = !doc.problems.length;
   panel.innerHTML = doc.problems.map((p, i) => `<button class="problem ${esc(p.severity)}" data-i="${i}">${icon("alert")}
     <span class="where">${p.line ? `Ln ${p.line}` : ""}</span><span>${esc(p.message)}</span></button>`).join("");
