@@ -105,7 +105,7 @@ class Sessions(Case):
         self.ended(session)
         self.assertFalse(session.alive)
         self.assertFalse(session.write(b"late\n"))
-        self.assertEqual(session.read(session.end, 5)[2], False)
+        self.assertIs(session.read(session.end, 5)[2], False)
 
     def test_the_terminal_of_a_shell_that_ended_is_used_no_more_and_its_process_is_not_signaled(self):
         # Its number may be another file's by then, and the number of its process another process's

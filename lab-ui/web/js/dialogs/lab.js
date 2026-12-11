@@ -88,7 +88,7 @@ function draw() {
   if (setHTML($("#lab-status", dialog), statusHtml(lab, versions))) paintActions(dialog);
   const list = from ? picked(versions, { ...lab, version: going }, from) : picked(versions, lab, shown.since);
   const all = releases.url ? `<a class="text-link" href="${esc(releases.url)}" target="_blank" rel="noopener">All releases${icon("external")}</a>` : "";
-  const title = !list.length ? "" : shown.since || from || lab.update ? "What's new" : "In this version";
+  const title = list.length ? (shown.since || from || lab.update ? "What's new" : "In this version") : "";
   // What the versions change, under the card when there is some; where every release is listed, in the foot, beside Close
   $("#lab-whatsnew", dialog).hidden = !title;
   $("#lab-notes-head", dialog).textContent = title;

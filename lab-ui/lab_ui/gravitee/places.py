@@ -53,7 +53,8 @@ def _load(uid):
     record = next((record for record in platforms.read() if record["id"] == uid), None)
     try:
         found = platforms.fetch(record) if record else None
-    except Exception as error:  # noqa: BLE001 - the read must end with the platform's word, whatever went wrong
+    # the read must end with the platform's word, whatever went wrong
+    except Exception as error:  # noqa: BLE001
         found = {"state": "unreachable", "message": type(error).__name__, "environments": [], "gateways": []}
     with _lock:
         if _newest.get(uid, began) > began:

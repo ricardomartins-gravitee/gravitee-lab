@@ -247,7 +247,8 @@ def _vouched(ns):
         if not os.path.isfile(os.path.join(base, MANIFEST)) and not registry.is_git(ns):
             return None
         return {kind: set(listing) for kind, listing in registry.units_of(ns).items()}
-    except Exception:  # noqa: BLE001 - whatever the registry fails with, or answers wrongly, vouches for nothing
+    # whatever the registry fails with, or answers wrongly, vouches for nothing
+    except Exception:  # noqa: BLE001
         return {}
 
 

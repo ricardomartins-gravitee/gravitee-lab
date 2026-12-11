@@ -1749,7 +1749,7 @@ class Hostile(Disk):
             lock = registry.read_lock()
             for ns, entry in lock["catalogs"].items():
                 self.assertTrue(re.fullmatch(paths.NS, ns))
-                self.assertEqual(set(entry) >= {"pin", "roots", "audience", "pending"}, True)
+                self.assertIs(set(entry) >= {"pin", "roots", "audience", "pending"}, True)
                 registry._lock_entry(entry, strict=True)   # what was read is what can be written
             registry.lock_of("acme-hub"), registry.inputs(), registry.units_of("acme-hub")
 

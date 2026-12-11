@@ -297,7 +297,8 @@ def _loop():
     while True:
         try:
             check()
-        except Exception:  # noqa: BLE001 - a fetch that fails is said in the state, and tried again later
+        # a fetch that fails is said in the state, and tried again later
+        except Exception:  # noqa: BLE001
             pass
         time.sleep(CHECK_EVERY)
 

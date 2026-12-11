@@ -281,7 +281,7 @@ function reveal(c) {
 function renderActions() {
   const changed = dirty(), wait = store.wait(), idle = changed && !restarted().length;
   const needed = sandbox && images?.components.some(behind);
-  const why = wait || (needed ? "" : !changed ? "No changes" : idle ? "No running container changes" : "");
+  const why = wait || (needed ? "" : changed ? (idle ? "No running container changes" : "") : "No changes");
   const title = "Save, then recreate the containers that changed";
   $("#images-unsaved").hidden = !changed;
   setOff($("#images-discard"), !changed, "No changes");

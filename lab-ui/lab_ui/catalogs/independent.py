@@ -24,6 +24,11 @@ from ..docker.jobs import JOBS, JobFailed
 from ..library import layers, model, plugins, runtime_settings, tested
 from . import service as catalog_service, standalone
 
+RUNTIME_RECORD = "runtime.json"
+COMPOSE_RECORD = "compose.json"
+START_SANDBOX_FIRST = "Start this sandbox first"
+INCOMPLETE_SANDBOX = "This clone is incomplete; delete it and create a new sandbox"
+
 FOLDER = ".lab/runtimes"
 VERSIONS = "x-gravitee-sandbox-versions"
 LOCK = threading.RLock()
@@ -42,7 +47,7 @@ def name(pid):
 
 
 def read(pid):
-    file = folder(pid) / "runtime.json"
+    file = folder(pid) / RUNTIME_RECORD
     if not file.exists():
         return None
     try:
@@ -51,7 +56,7 @@ def read(pid):
         raise ValueError("The sandbox record cannot be read") from error
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value.get("schema") != 1 or value.get("id") != runtime_settings.key(pid) or value.get("project") != name(pid):
         raise ValueError("The sandbox record does not match this sandbox")
-    if (file.parent / "compose.json").is_file():
+    if (file.parent / COMPOSE_RECORD).is_file():
         config = _configuration(pid)
         versions = config.get(VERSIONS, {})
         for key, tag in versions.items():
@@ -78,12 +83,12 @@ def _compose_unicode(text):
 def _write(file, value):
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     text = json.dumps(value, indent=2) + "\n"
-    paths.write_atomic(file, _compose_unicode(text) if file.name == "compose.json" else text, mode=0o600)
+    paths.write_atomic(file, _compose_unicode(text) if file.name == COMPOSE_RECORD else text, mode=0o600)
 
 
 def _repair_compose_unicode(pid):
     """Let Start reuse an older sandbox's saved configuration, even after its first Start was refused."""
-    file = folder(pid) / "compose.json"
+    file = folder(pid) / COMPOSE_RECORD
     text = file.read_text(encoding="utf-8")
     fixed = _compose_unicode(text)
     if fixed != text:
@@ -107,7 +112,7 @@ def remember_locations():
     """Record the current path anchors for sandboxes prepared before relocation support."""
     with LOCK:
         for pid in runtime_settings.instances():
-            file = folder(pid) / "runtime.json"
+            file = folder(pid) / RUNTIME_RECORD
             if not file.is_file() or file.is_symlink():
                 continue
             value = json.loads(file.read_text(encoding="utf-8"))
@@ -195,8 +200,8 @@ def _relocate(pid, value):
     value["location"] = location
     # The path transform is idempotent if interrupted after the Compose file is written.
     root = folder(pid)
-    _write(root / "compose.json", _move_paths(config, mapping))
-    _write(root / "runtime.json", value)
+    _write(root / COMPOSE_RECORD, _move_paths(config, mapping))
+    _write(root / RUNTIME_RECORD, value)
     return value
 
 
@@ -205,7 +210,7 @@ def command(pid, *args):
     value = read(pid)
     if value and value.get("location", {}).get("root", str(paths.ROOT.resolve())) != str(paths.ROOT.resolve()):
         raise ValueError("Start the moved sandbox to reconnect its containers")
-    return [*compose.COMPOSE, "--project-directory", str(folder(pid)), "-f", str(folder(pid) / "compose.json"),
+    return [*compose.COMPOSE, "--project-directory", str(folder(pid)), "-f", str(folder(pid) / COMPOSE_RECORD),
             "-p", name(pid), *args]
 
 
@@ -327,7 +332,7 @@ def _requirements(gathered, versions):
 
 def _config(pid, gathered, previous, dry_run=False, snapshot=None):
     if snapshot is None:
-        versions = _configuration(pid).get(VERSIONS, {}) if previous and (folder(pid) / "compose.json").is_file() else {}
+        versions = _configuration(pid).get(VERSIONS, {}) if previous and (folder(pid) / COMPOSE_RECORD).is_file() else {}
         _requirements(gathered, versions)
         config = compose.config_json(compose.all_files([gathered["unit"]["file"]]), timeout=60)
         selected = standalone._keep(config, gathered, standalone._products(gathered))
@@ -547,8 +552,8 @@ def prepare(pid, refresh=False):
         config, ports, binds = _config(pid, gathered, previous)
         value = _record(pid, gathered, config, ports, binds, previous)
         # Compose config already escapes literal dollars for a second read.
-        _write(root / "compose.json", config)
-        _write(root / "runtime.json", value)
+        _write(root / COMPOSE_RECORD, config)
+        _write(root / RUNTIME_RECORD, value)
         return value
 
 
@@ -635,7 +640,7 @@ def start(pid, *, published_seeder=None):
         job.step("Prepare sandbox")
         value = prepare(pid)
         value["active"] = True
-        _write(folder(pid) / "runtime.json", value)
+        _write(folder(pid) / RUNTIME_RECORD, value)
         if not value["initialized"]:
             _plugins(pid, value, job)
             job.step("Start sandbox platform and apps")
@@ -657,14 +662,14 @@ def start(pid, *, published_seeder=None):
         _tested(pid, value)
         value["initialized"] = True
         value.pop("previous_directory", None)
-        _write(folder(pid) / "runtime.json", value)
+        _write(folder(pid) / RUNTIME_RECORD, value)
     return JOBS.start("Start " + _label(pid), [run], key=f"playground:{pid}", verb="start",
                       changes={"start": [["playground", pid]]})
 
 
 
 def _configuration(pid):
-    return json.loads((folder(pid) / "compose.json").read_text(encoding="utf-8"))
+    return json.loads((folder(pid) / COMPOSE_RECORD).read_text(encoding="utf-8"))
 
 
 def _running(pid, value):
@@ -738,9 +743,9 @@ def change_plan(pid, operation):
         raise ValueError("Unknown sandbox settings action")
     value = read(pid)
     if not value:
-        raise ValueError("Start this sandbox first")
+        raise ValueError(START_SANDBOX_FIRST)
     if value.get("clone_pending"):
-        raise ValueError("This clone is incomplete; delete it and create a new sandbox")
+        raise ValueError(INCOMPLETE_SANDBOX)
     if not value.get("initialized"):
         raise ValueError("Start this sandbox successfully first")
     if _previous_directory(pid, value):
@@ -749,7 +754,7 @@ def change_plan(pid, operation):
     if operation == "apply":
         plan(pid, refresh=True)
     elif not running:
-        raise ValueError("Start this sandbox first")
+        raise ValueError(START_SANDBOX_FIRST)
     return {"starts": [], "stops": [], "turns_off": [], "keeps": [], "independent": True,
             "restarts": [],
             "scope": "Recreates changed running containers and starts failed services when their dependencies are available"
@@ -788,7 +793,7 @@ def update(pid):
         value = read(pid)
         names = _running(pid, value)
         if not names:
-            raise JobFailed("Start this sandbox first")
+            raise JobFailed(START_SANDBOX_FIRST)
         config = _configuration(pid)
         snapshot = value.get("snapshot") or {}
         references = {key: ref for key, ref in (snapshot.get("references") or {}).items()
@@ -822,10 +827,10 @@ def update(pid):
 def restart(pid):
     value = read(pid)
     if not value:
-        raise ValueError("Start this sandbox first")
+        raise ValueError(START_SANDBOX_FIRST)
     names = _running(pid, value)
     if not names:
-        raise ValueError("Start this sandbox first")
+        raise ValueError(START_SANDBOX_FIRST)
     return JOBS.start("Restart " + _label(pid), [command(pid, "restart", *names)], key=f"playground:{pid}", verb="restart")
 
 
@@ -846,11 +851,11 @@ def stop(pid, remove=False, *, published_seeder=None):
             job.exec(_seed_command(job, pid, value["seed"], published_seeder,
                                   "run", "--rm", "--no-deps", value["seed"], "--remove", remove=True))
             value["initialized"] = False
-            _write(folder(pid) / "runtime.json", value)
+            _write(folder(pid) / RUNTIME_RECORD, value)
         job.step("Stop sandbox platform and apps")
         job.exec(command(pid, "stop"))
         value["active"] = False
-        _write(folder(pid) / "runtime.json", value)
+        _write(folder(pid) / RUNTIME_RECORD, value)
     return JOBS.start("Stop " + _label(pid), [run], key=f"playground:{pid}", verb="stop",
                       changes={"stop": [["playground", pid]]})
 
@@ -900,7 +905,7 @@ def plan(pid, refresh=False):
                              or "The playground needs its catalog dependencies before it can run")
     previous = read(pid)
     config = _config(pid, gathered, previous, dry_run=True)[0] if not previous or refresh else json.loads(
-        (folder(pid) / "compose.json").read_text(encoding="utf-8"))
+        (folder(pid) / COMPOSE_RECORD).read_text(encoding="utf-8"))
     return {"starts": [{"kind": "service", "id": key, "name": service.get("labels", {}).get("io.gravitee.name") or key}
                        for key, service in config["services"].items()],
             "stops": [], "turns_off": [], "restarts": [], "keeps": [], "independent": True}
@@ -913,13 +918,13 @@ def service(pid, service_name, operation):
     if operation not in ("start", "stop", "restart"):
         raise ValueError("Choose Start, Stop or Restart")
     if operation != "stop" and value.get("clone_pending"):
-        raise ValueError("This clone is incomplete; delete it and create a new sandbox")
+        raise ValueError(INCOMPLETE_SANDBOX)
     if service_name in value["oneshots"] and operation != "stop":
         raise ValueError("Use Re-seed to run the playground seed")
     def run(job):
         if operation != "stop":
             value["active"] = True
-            _write(folder(pid) / "runtime.json", value)
+            _write(folder(pid) / RUNTIME_RECORD, value)
         args = ["up", "-d", "--no-deps"] if operation == "start" else [operation]
         job.exec(command(pid, *args, service_name))
     return JOBS.start(f"{operation.capitalize()} {value['services'][service_name]['label']} ({_label(pid)})",
@@ -934,7 +939,7 @@ def service_group(pid, names, operation, gid, label):
     if operation not in ("start", "stop", "restart"):
         raise ValueError("Choose Start, Stop or Restart")
     if operation != "stop" and value.get("clone_pending"):
-        raise ValueError("This clone is incomplete; delete it and create a new sandbox")
+        raise ValueError(INCOMPLETE_SANDBOX)
     def run(job):
         chosen = [name for name in names if operation == "stop" or name not in value["oneshots"]]
         if operation == "restart":
@@ -944,7 +949,7 @@ def service_group(pid, names, operation, gid, label):
             return
         if operation == "start":
             value["active"] = True
-            _write(folder(pid) / "runtime.json", value)
+            _write(folder(pid) / RUNTIME_RECORD, value)
         args = ["up", "-d", "--no-deps"] if operation == "start" else [operation]
         job.exec(command(pid, *args, *chosen))
     return JOBS.start(f"{operation.capitalize()} {label} ({_label(pid)})", [run], key=f"group:{gid}", verb=operation)

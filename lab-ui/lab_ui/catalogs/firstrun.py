@@ -446,7 +446,8 @@ class Worker:
                     return
                 # Docker missing is no failure of the catalog: it is asked again every minute, not on the slower schedule
                 failed = failed or error.code != "docker_missing"
-            except Exception as error:  # noqa: BLE001 - a fault of this attempt is its failure, said once, and retried
+            # a fault of this attempt is its failure, said once, and retried
+            except Exception as error:  # noqa: BLE001
                 print(f"Gravitee Lab UI: could not download {ns} ({type(error).__name__}: {error})", file=sys.stderr)
                 failed = True
         if failed:
@@ -463,7 +464,8 @@ class Worker:
         try:
             from . import service   # here and not above: it reads this package
             service.check_all()
-        except Exception as error:  # noqa: BLE001 - one pass failing is not the thread's end
+        # one pass failing is not the thread's end
+        except Exception as error:  # noqa: BLE001
             print(f"Gravitee Lab UI: could not check the catalogs ({type(error).__name__}: {error})", file=sys.stderr)
         self.check_at = self.clock() + CHECK_EVERY + random.uniform(0, JITTER)
 
@@ -484,7 +486,8 @@ class Worker:
         while not self.stop.is_set():
             try:
                 wait = self.tick()
-            except Exception as error:  # noqa: BLE001 - the thread outlives a fault in one pass
+            # the thread outlives a fault in one pass
+            except Exception as error:  # noqa: BLE001
                 print(f"Gravitee Lab UI: the download of catalogs failed ({type(error).__name__}: {error})", file=sys.stderr)
                 wait = NAP
             self.nudge.wait(max(wait, 0.01))

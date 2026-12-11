@@ -53,6 +53,11 @@ from . import defaults, gitx, manifest, registry, renames, resolve, trust, under
 from . import store as bare
 from .registry import CatalogError
 
+STAGING_PREFIX = ".stage-"
+CATALOG_GROUP = "@catalog"
+INSTALL_TIMEOUT = "This took too long. Start again."
+UNREAD_INSTALL_CONTENT = "the install does not read"
+
 # A test sets it to a callable that takes the label of the step about to be taken and raises to stop the run there
 STEP = None
 # Which units of a catalog have a container, running or not: a function of the catalog and of `kind:name` keys that the Lab UI
@@ -155,7 +160,7 @@ def _owner(path) -> Optional[str]:
         first = os.path.relpath(path, os.path.join(paths.ROOT, paths.CATALOGS_DIR)).split(os.sep)[0]
     except ValueError:
         return None
-    first = first[len(".stage-"):] if first.startswith(".stage-") else first
+    first = first[len(STAGING_PREFIX):] if first.startswith(STAGING_PREFIX) else first
     return first if _NS.fullmatch(first) else None
 
 
@@ -423,7 +428,7 @@ def _document(ns, commit, kept, ignored, shas) -> dict:
     they can be had for any commit from a listing alone; the id of catalog.yml is in `files`."""
     files = {entry.path: {"mode": entry.mode, "oid": entry.oid, "sha256": shas[entry.path], "size": entry.size}
              for entry in sorted(kept, key=lambda one: one.path)}
-    units = {key: digest for key, digest in bare.unit_digests(kept).items() if key != "@catalog"}
+    units = {key: digest for key, digest in bare.unit_digests(kept).items() if key != CATALOG_GROUP}
     return {"schema": 1, "catalog": ns, "commit": commit, "files": files, "units": units, "ignored": int(ignored)}
 
 
@@ -793,7 +798,7 @@ def commit_add(staged: Staged, address: gitx.Address, branch: Optional[str], aud
         entry, held = registry.entry(ns), registry.lock_of(ns)
         _free(ns, entry, held, address)
         if not _real_dir(staged.path) and not os.path.islink(staged.path):
-            raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+            raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
         if meta.get("id") != ns:
             raise not_expected(address.repo or address.display)
         if staged.kind == "folder":
@@ -856,7 +861,7 @@ def _commit_folder(staged, address, audience, meta):
     ns = staged.ns
     stage_dir = os.fspath(staged.path)
     if not os.path.islink(stage_dir) or os.readlink(stage_dir) != address.path:
-        raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+        raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
     root = os.fspath(registry.install_dir(ns))
     info = _lstat(root)
     if info is not None and stat.S_ISDIR(info.st_mode):
@@ -1083,12 +1088,12 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
         _settle(ns)
         held, old = registry.lock_of(ns), registry.manifest(ns)
         if not held.get("pin") or old is None:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         store_path = _need(ns, target)
         kept, ignored = bare.selected(bare.listing(store_path, target))
         digests = bare.unit_digests(kept)
-        after = {key: value for key, value in digests.items() if key != "@catalog"}
-        same = after == old["units"] and digests.get("@catalog") == _rec(old["files"], manifest.FILE).get("oid")
+        after = {key: value for key, value in digests.items() if key != CATALOG_GROUP}
+        same = after == old["units"] and digests.get(CATALOG_GROUP) == _rec(old["files"], manifest.FILE).get("oid")
         if target == held["pin"]:
             return {"upToDate": True}
         if same and not _rewritten(store_path, held, target):   # the same files on another history are still news
@@ -1215,7 +1220,7 @@ def apply_update(ns: str, plan: dict, confirm_history: bool = False) -> None:
         _settle(ns)
         held = registry.lock_of(ns)
         if plan.get("ns") != ns or held.get("pin") != plan.get("from"):
-            raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+            raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
         _need(ns, plan["to"])
         busy = _held(ns, list(plan["updates"]) + list(plan["removes"]) + list(plan.get("hold") or ()), plan.get("context"))
         if busy:
@@ -1335,7 +1340,7 @@ def _moving(ns, store_path, frm, to, label):
     base = frm if frm != to else ((registry.read_manifest(ns) or {}).get("commit") or frm)
     found = renames.between(store_path, base, to, label == "undo" or base != frm)
     if found["items"] and base != to:
-        before = set(bare.unit_digests(bare.selected(bare.listing(store_path, base))[0])) - {"@catalog"}
+        before = set(bare.unit_digests(bare.selected(bare.listing(store_path, base))[0])) - {CATALOG_GROUP}
         found = {**found, "items": {old: new for old, new in found["items"].items() if new not in before}}
     return found, base
 
@@ -1495,7 +1500,7 @@ def shadow(ns: str, folder: str) -> dict:
         entry = registry.entry(ns)
         _settle(ns)
         if not registry.lock_of(ns).get("pin") or registry.manifest(ns) is None:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         address = gitx.parse_address(folder)
         if address.kind != "folder":
             raise gitx.fail("bad_address")
@@ -1603,7 +1608,7 @@ def unshadow(ns: str) -> dict:
             raise ValueError(f"{ns} is not a git catalog that a working copy stands in for")
         pin = registry.lock_of(ns).get("pin")
         if not pin:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         _need(ns, pin)   # the store holds the pin or nothing is started: the link stays, and the caller fetches again
         record = _read_record(ns) or {"schema": 1, "folder": entry["path"], "moves": [], "git": dict(entry["shadows"])}
         record["phase"] = "unlinking"
@@ -1718,7 +1723,7 @@ def _sweep_stale() -> None:
     """
     base = os.path.join(paths.ROOT, paths.CATALOGS_DIR)
     cache = os.path.join(paths.ROOT, registry.STORE_DIR)
-    for folder, wanted in ((base, lambda name: name.startswith(".stage-") or name.endswith(".partial")),
+    for folder, wanted in ((base, lambda name: name.startswith(STAGING_PREFIX) or name.endswith(".partial")),
                            (cache, lambda name: name.startswith(".new-") and name.endswith(".git"))):
         try:
             names = sorted(os.listdir(folder))

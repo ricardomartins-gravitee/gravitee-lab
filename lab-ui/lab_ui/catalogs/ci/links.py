@@ -44,6 +44,9 @@ from ..report import Problem
 from ..rules import guides, line_of, newlines, read_limit
 from . import Unavailable, conclude, entry, parsed, parser, problem
 
+INVALID_WEB_ADDRESS = "not an address of the web"
+NO_ANSWER_PREFIX = "no answer: "
+
 TIMEOUT = 15            # seconds a host has to answer
 HOPS = 5                # redirects followed
 MAX_LINKS = 2000        # addresses asked, whatever the catalog holds
@@ -145,10 +148,10 @@ class Fetcher:
             parts = urlsplit(url)
             host, port = parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
             if parts.scheme not in ("http", "https") or not host:
-                return 0, None, Answer(0, "not an address of the web", False)
+                return 0, None, Answer(0, INVALID_WEB_ADDRESS, False)
             name = host.encode("idna").decode("ascii")
         except ValueError:
-            return 0, None, Answer(0, "not an address of the web", False)
+            return 0, None, Answer(0, INVALID_WEB_ADDRESS, False)
         try:
             found = self.resolver(name, port)
         except (OSError, ValueError):
@@ -173,11 +176,11 @@ class Fetcher:
         except socket.timeout:
             return 0, None, Answer(0, "no answer: timed out")
         except (http.client.InvalidURL, ValueError):
-            return 0, None, Answer(0, "not an address of the web", False)
+            return 0, None, Answer(0, INVALID_WEB_ADDRESS, False)
         except ConnectionRefusedError:
             return 0, None, Answer(0, "no answer: the connection was refused")
         except (OSError, http.client.HTTPException) as error:
-            return 0, None, Answer(0, "no answer: " + report.printable(type(error).__name__))
+            return 0, None, Answer(0, NO_ANSWER_PREFIX + report.printable(type(error).__name__))
         finally:
             if sock is not None:
                 try:
@@ -271,7 +274,7 @@ def broken(answer: Answer) -> Optional[str]:
     if not answer.asked:
         return None
     if answer.status == 0:
-        return "nothing (" + answer.why.replace("no answer: ", "") + ")" if answer.why else "nothing"
+        return "nothing (" + answer.why.replace(NO_ANSWER_PREFIX, "") + ")" if answer.why else "nothing"
     if answer.status in ROBOTS or answer.status < 400:
         return None
     return str(answer.status)
@@ -293,8 +296,9 @@ def ask_all(urls: Sequence[str], fetch: Callable, clock: Callable = time.monoton
                 return
             try:
                 answer = fetch(url)
-            except Exception as error:   # noqa: BLE001 - one address that breaks the fetcher is that address's answer, not the run's
-                answer = Answer(0, "no answer: " + report.printable(type(error).__name__))
+            # one address that breaks the fetcher is that address's answer, not the run's
+            except Exception as error:   # noqa: BLE001
+                answer = Answer(0, NO_ANSWER_PREFIX + report.printable(type(error).__name__))
             with lock:
                 results[url] = answer
 

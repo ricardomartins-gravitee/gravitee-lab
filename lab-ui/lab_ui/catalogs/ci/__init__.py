@@ -58,6 +58,9 @@ from .. import audit, defaults, explain, registry, report, standard, store, tree
 from ..report import ERROR, Problem
 from ..rules import say, unit_of as catalog_unit
 
+LINUX_AMD64 = "linux/amd64"
+LINUX_ARM64 = "linux/arm64"
+
 # The stage word, then the module of this package and the function that answers it
 STAGES = {
     "needs": ("needs", "main"),
@@ -93,8 +96,8 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
 
 # The platforms a catalog may build for, each with what a job needs to run it (the matrix). Anything else is SD04
 PLATFORMS = {
-    "linux/amd64": {"arch": "amd64", "platform": "linux/amd64", "runner": "ubuntu-24.04"},
-    "linux/arm64": {"arch": "arm64", "platform": "linux/arm64", "runner": "ubuntu-24.04-arm"},
+    LINUX_AMD64: {"arch": "amd64", "platform": LINUX_AMD64, "runner": "ubuntu-24.04"},
+    LINUX_ARM64: {"arch": "arm64", "platform": LINUX_ARM64, "runner": "ubuntu-24.04-arm"},
 }
 # The Lab's core file names the seeder; a service built from it is the Lab's own code
 SEEDER_DIR = "seeder"
@@ -420,7 +423,7 @@ def docker_ready(runner: Optional[Callable] = None) -> None:
 def host_platform() -> str:
     """linux/amd64 or linux/arm64: the architecture of the containers this machine runs (a Mac with Apple silicon runs arm64)."""
     machine = hostplatform.machine().lower()
-    return "linux/arm64" if machine in ("arm64", "aarch64") else "linux/amd64"
+    return LINUX_ARM64 if machine in ("arm64", "aarch64") else LINUX_AMD64
 
 
 def platform_of(text: str) -> str:

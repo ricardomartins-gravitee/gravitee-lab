@@ -711,7 +711,7 @@ class Running(Case):
     def test_while_it_runs_it_is_the_lab_ui_of_this_folder_and_one_that_runs_already_is_two(self):
         self.stub_run.return_value.start.side_effect = lambda timeout: self.said.append(self.held())
         self.assertEqual(self.go(), e2e.OK)
-        self.assertEqual(self.said[0], True, "the run held the folder: a Lab UI that starts meanwhile is sent to it")
+        self.assertIs(self.said[0], True, "the run held the folder: a Lab UI that starts meanwhile is sent to it")
         self.assertFalse(self.held(), "and let it go")
         self.said.clear()
         found = mock.patch.object(paths, "serve_here", return_value=9000)

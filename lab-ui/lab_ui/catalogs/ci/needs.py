@@ -28,6 +28,9 @@ from ... import paths
 from .. import gitx, report
 from . import Usage, conclude, entry, parsed, parser, problem
 
+CI_COMMAND = "make ci"
+REQUIRED_CATALOGS_HEADING = "Catalogs it needs"
+
 NAME = re.compile(r"[a-z][a-z0-9-]{0,38}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -117,14 +120,14 @@ def main(argv, out, err, **seams) -> int:
     needs = declared(args.path)
     if not needs:
         out.write("Needs: none\n" if not args.ci else "")
-        return conclude([], args, out, "make ci", title="Catalogs it needs")
+        return conclude([], args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
     environment = seams.get("environ", os.environ)
     secret = environment.get(KEY, "")
     problems = []
     private = sorted(name for name, what in needs.items() if not what["public"])
     if private and not secret.strip():
         problems.append(problem("ND01", ".github/standard.json", ids=", ".join(private)))
-        return conclude(problems, args, out, "make ci", title="Catalogs it needs")
+        return conclude(problems, args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
     runner: Runner = seams.get("runner") or run
     linker = seams.get("linker") or link
     where = Path(seams.get("into") or paths.ROOT / ".needs")
@@ -147,7 +150,7 @@ def main(argv, out, err, **seams) -> int:
                 problems.append(problem("ND02", ".github/standard.json", name=name, repository=needs[name]["repository"], why=why))
             else:
                 out.write(f"Needs: {name} at {needs[name]['ref'][:7]}\n" if not args.ci else "")
-    return conclude(problems, args, out, "make ci", title="Catalogs it needs")
+    return conclude(problems, args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
 
 
 def link(folder: Path) -> Optional[str]:

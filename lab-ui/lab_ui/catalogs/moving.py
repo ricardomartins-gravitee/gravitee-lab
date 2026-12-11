@@ -54,6 +54,9 @@ from . import kept, registry, renames, resolve, service
 from .contribute import _fields, labelled, mark as _mark, origins, rewritten, unmark
 from .registry import CatalogError
 
+COMPOSE_FILE = "compose.yml"
+SEED_STATE_DIRECTORY = ".state"
+
 # The rules of the policy that only say an item takes more of this machine (class H), and the one that says it needs such an item
 HOST_CODES = frozenset({"T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T11"})
 NEEDS_BLOCKED = "T25"
@@ -290,7 +293,7 @@ def move(kind, uid, together, allow=False):
                 if k != "setup":
                     shutil.rmtree(source / rel, ignore_errors=True)
                     with contextlib.suppress(OSError):
-                        (source / rel / "compose.yml").unlink()
+                        (source / rel / COMPOSE_FILE).unlink()
         moves.rekey({f"{k}:{one}": f"{paths.LOCAL}/{_slug(one)}" for k, one in moving})
         left = [path for path in (*source.glob("playgrounds/*/compose.yml"), *source.glob("addons/*/compose.yml"),
                                   *source.glob("setups/*.yml"))]
@@ -404,7 +407,8 @@ def recover():
             elif phase == "done":
                 said.append(FINISHED.format(names=_names_of(rels)))
                 said.append(_settle(swap, rels))
-        except Exception as error:  # noqa: BLE001 - one swap that cannot be put right keeps no other, nor the Lab, from being
+        # one swap that cannot be put right keeps no other, nor the Lab, from being
+        except Exception as error:  # noqa: BLE001
             said.append(NOT_DONE.format(why=str(error)[:120] or type(error).__name__, where=f"{paths.LAB_DIR}/{swap.name}"))
     return " ".join(one for one in said if one) or None
 
@@ -496,9 +500,9 @@ def _bring(old, new, rel):
         inside = path.relative_to(old)
         if os.path.lexists(new / inside) or not kept.carry(path, new / inside, new):
             pairs.append((path, f"{rel}/{inside.as_posix()}"))
-    if os.path.lexists(old / ".state"):
-        if os.path.lexists(new / ".state") or not kept.carry(old / ".state", new / ".state", new):
-            pairs.append((old / ".state", f"{rel}/.state"))
+    if os.path.lexists(old / SEED_STATE_DIRECTORY):
+        if os.path.lexists(new / SEED_STATE_DIRECTORY) or not kept.carry(old / SEED_STATE_DIRECTORY, new / SEED_STATE_DIRECTORY, new):
+            pairs.append((old / SEED_STATE_DIRECTORY, f"{rel}/.state"))
     return pairs
 
 
@@ -510,7 +514,7 @@ def _names_of(rels, root=None):
     from . import exports   # here and not above: exports reads this module
     home, names = root or paths.ROOT / paths.CATALOGS_DIR / paths.LOCAL, []
     for rel in rels:
-        file = home / rel if rel.endswith(".yml") else home / rel / "compose.yml"
+        file = home / rel if rel.endswith(".yml") else home / rel / COMPOSE_FILE
         slug = posixpath.basename(rel)[:-4] if rel.endswith(".yml") else posixpath.basename(rel)
         try:
             names.append(exports._named(file.read_text(encoding="utf-8")[:HEAD_LIMIT], slug))
@@ -526,7 +530,7 @@ def _names_of(rels, root=None):
 def _not_copied(folder, names):
     """What Copy to Personal leaves of an item's folder: what its seed recorded, and a link, whose target is no file of the item
     (a folder catalog is a folder of this machine, whose links may lead anywhere)."""
-    return {name for name in names if name == ".state" or os.path.islink(os.path.join(folder, name))}
+    return {name for name in names if name == SEED_STATE_DIRECTORY or os.path.islink(os.path.join(folder, name))}
 
 
 def _copies(found, kind, uid, users):
@@ -634,7 +638,7 @@ def copy(kind, uid, users=False, allow=False):
                 for path in target.rglob("*"):   # a catalog's files are read only where they are installed: the copy is the person's
                     path.chmod(path.stat().st_mode | 0o200)
                 target.chmod(target.stat().st_mode | 0o200)
-                (target / "compose.yml").write_text(texts[node], encoding="utf-8")
+                (target / COMPOSE_FILE).write_text(texts[node], encoding="utf-8")
         said = swap_in(stage(write), [_rel(k, _slug(one)) for k, one in copies])
         for old, new in table if switches else ():
             renames.follow_file(old, new)

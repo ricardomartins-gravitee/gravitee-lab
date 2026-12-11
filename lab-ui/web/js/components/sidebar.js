@@ -170,7 +170,7 @@ export function renderShell() {
   const job = store.offline ? null : state.job, busy = !!job && !job.done, canceled = job?.error === "Canceled";
   const activity = $("#activity");
   activity.hidden = !job || (job.done && job.ok);
-  activity.className = "activity meter" + (!job ? "" : busy ? " running" : job.ok || canceled ? "" : " failed");
+  activity.className = "activity meter" + (job ? (busy ? " running" : job.ok || canceled ? "" : " failed") : "");
   $("#activity-text").textContent = activity.hidden ? "" : jobTitle(job);
   if (activity.hidden) {
     delete activity.dataset.tip;

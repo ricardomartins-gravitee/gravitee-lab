@@ -87,7 +87,9 @@ function withActions(page) {
 function accountNamed(accounts, name, title) {
   const same = name ? accounts.filter((a) => a.username === name) : [];
   const named = same.filter((a) => a.for === title);
-  return same.length > 1 ? (named.length === 1 ? named[0] : null) : same[0] || null;
+  if (!(same.length > 1)) return same[0] || null;
+  if (named.length === 1) return named[0];
+  return null;
 }
 
 // An account link, the sign-in a step asks for, as a card: the text of the link, then the user and its password (or its key),

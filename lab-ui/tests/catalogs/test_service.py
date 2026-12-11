@@ -2463,7 +2463,7 @@ class Patience(Seam):
         thread = threading.Thread(target=hold)
         thread.start()
         taken.wait(5)
-        self.assertEqual(service.set_auto("partner", False)["catalog"]["auto"], False)
+        self.assertIs(service.set_auto("partner", False)["catalog"]["auto"], False)
         thread.join(5)
 
 

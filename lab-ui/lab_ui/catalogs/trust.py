@@ -1556,6 +1556,7 @@ def judge(unit, unit_config, core_config, own, overlaid, roots, env, context):
     cannot be read."""
     try:
         return _Run(unit, unit_config, core_config, own, overlaid, roots, env, context).run()
-    except Exception as error:   # noqa: BLE001 hostile input blocks one unit, it never breaks the project
+    # hostile input blocks one unit, it never breaks the project
+    except Exception as error:   # noqa: BLE001
         return verdict([line("T27", last=f"unexpected {type(error).__name__}")], (), None, ["T27"],
                         as_dict(unit).get("name") or "")

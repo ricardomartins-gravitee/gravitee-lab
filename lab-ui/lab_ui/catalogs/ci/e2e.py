@@ -192,7 +192,8 @@ def license_surface(unit, root: str, tree=None) -> Surface:
     marker = "LABMARK-" + secrets.token_hex(12)
     try:
         resolved = unit.resolve({LICENSE_VARIABLE: marker})
-    except Exception as error:   # noqa: BLE001 - whatever Compose or the loader says, the unit was not read: the plan stops
+    # whatever Compose or the loader says, the unit was not read: the plan stops
+    except Exception as error:   # noqa: BLE001
         raise Unavailable(f"{unit.key} could not be read again to look for the license: "
                           + report.printable(str(error))[:120]) from None
     services = resolved.get("services") if isinstance(resolved, dict) else None

@@ -188,7 +188,7 @@ export const offersStart = () => !buffer.length && nothing() === NOTHING && !!st
 function drawn() {
   empty.hidden = lines.children.length > 0;
   const html = buffer.length ? emptyHtml() : offersStart() ? `${NOTHING} ${START}` : nothing()
-    || (!selected.length ? CHOOSE : source && arriving ? loading("Loading") : NO_LINES);
+    || (selected.length ? (source && arriving ? loading("Loading") : NO_LINES) : CHOOSE);
   $("#log-levels").classList.toggle("idle", !selected.length);   // no count before there is something to count
   if (setHTML(empty, html)) {
     paintBusy(empty);

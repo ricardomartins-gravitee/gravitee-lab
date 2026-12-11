@@ -25,6 +25,9 @@ from ..tree import REGULAR
 from . import TEXT_LIMIT, Context, basename, flow_items, flow_key, garbled, is_binary, is_seed, line_of, newlines, outline, \
     problem, read_limit, scalar, table, text_of, unit_of
 
+CATALOG_MANIFEST = "catalog.yml"
+README_FILE = "README.md"
+
 RULES = table([
     ("ST01", ERROR, "Symbolic link (git mode 120000)",
      "{path} is a symbolic link. Fix: commit the file itself; the Lab does not install links."),
@@ -91,12 +94,12 @@ MORE = {"ST23": ("The file of {name} is {folder}; its name says {slug}. Fix: ren
 # The codes store.rejections answers per file (ST10 and ST13 are decided here: one finding for the whole, not one per file)
 FROM_STORE = ("ST01", "ST02", "ST03", "ST04", "ST05", "ST06", "ST07", "ST09", "ST14", "ST15")
 # What a catalog has (ST17). A folder catalog (no .github/) has the first two only
-REQUIRED = ("catalog.yml", "README.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md", "REVIEWING.md", ".github/standard.json",
+REQUIRED = (CATALOG_MANIFEST, README_FILE, "LICENSE", "SECURITY.md", "CONTRIBUTING.md", "REVIEWING.md", ".github/standard.json",
             ".github/CODEOWNERS")
-REQUIRED_FOLDER = ("catalog.yml", "README.md")
+REQUIRED_FOLDER = (CATALOG_MANIFEST, README_FILE)
 ADVISED = (".github/PULL_REQUEST_TEMPLATE.md",)
 # What a catalog may hold outside the three folders of units (ST08): files and folders at the top
-TOP_FILES = ("catalog.yml", "README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md",
+TOP_FILES = (CATALOG_MANIFEST, README_FILE, "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md",
              "REVIEWING.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "Makefile")
 TOP_FOLDERS = ("docs", "tests", ".github", ".catalog", ".agents", ".claude", ".gemini", "addons", "setups", "playgrounds")
 # The configuration of a secret scanner (ST21), by file name
@@ -223,7 +226,7 @@ def _outside(entries, skip: Set[str]) -> List[Problem]:
     found: List[Problem] = []
     for entry in entries:
         parts = entry.path.split("/")
-        if entry.path in skip or entry.path == "catalog.yml" or parts[0] in store.AREAS:
+        if entry.path in skip or entry.path == CATALOG_MANIFEST or parts[0] in store.AREAS:
             continue
         code = store.refusal(store.Entry(entry.mode, "0" * 40, entry.size, entry.path))
         if code is None or code == "ST07":

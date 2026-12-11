@@ -173,7 +173,7 @@ const changeLine = ({ name, fact, value }) => (own(CHANGES, fact) ? CHANGES[fact
 // moved). A version that is no release (a catalog that makes none) says so: the update is then the commits since, which it does not tell apart
 function versionItems(p) {
   if (!p.version) return [];
-  const hint = !p.release ? "Unreleased" : p.version_from === p.version ? "Unchanged" : "";
+  const hint = p.release ? (p.version_from === p.version ? "Unchanged" : "") : "Unreleased";
   if (p.version_from && p.version_from !== p.version) return [{ text: p.version_from, code: true }, { text: "→", plain: true }, { text: p.version, code: true, hint }];
   return [{ text: p.version, code: true, hint: p.version_from || !p.release ? hint : "" }];
 }
@@ -299,7 +299,7 @@ const addressTerm = (host) => (host
 const exampleHost = () => String((catalogRows().find((c) => c.kind === "git" && c.address) || {}).address ?? "").split("/")[0];
 
 const address = () => $("#catalog-input", dialog).value.trim();
-const whyNot = () => (!address() ? "Enter an address" : /[\s\u0000-\u001f\u007f]/.test(address()) ? "This is not an address Git can read" : "");
+const whyNot = () => (address() ? (/[\s\u0000-\u001f\u007f]/.test(address()) ? "This is not an address Git can read" : "") : "Enter an address");
 
 // Continue waits for an address Git can read; at work it reads "Reading"
 function drawContinue(reading = false) {
@@ -635,7 +635,9 @@ function kindsOf(lines) {
       return "hunk";
     }
     if (!inHunk && /^(\+\+\+|---)/.test(line)) return "meta";
-    return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+    if (line.startsWith("+")) return "add";
+    if (line.startsWith("-")) return "del";
+    return "ctx";
   });
 }
 let files = [];

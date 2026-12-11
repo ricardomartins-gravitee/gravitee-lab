@@ -59,6 +59,9 @@ from . import store as bare
 from .moving import STUCK, _rel, _slug
 from .registry import CatalogError
 
+CATALOG_MANIFEST = "catalog.yml"
+PLAYGROUND_COMPOSE_FILES = "playgrounds/*/compose.yml"
+
 VERSION = "1.0.0"
 NS = re.compile(paths.NS)   # what a catalog id is (registry.check_namespace has the rest)
 MAX_ARCHIVE = 64 << 20   # the largest file an import reads: a catalog keeps at most 100 MB, compressed it is far less
@@ -289,7 +292,7 @@ def _write(root: Path, gathered):
     """The archive's folder: the template of a folder catalog without its example, then the carried items."""
     standard.create(root, {"id": gathered["ns"], "name": _short(gathered["name"]), "local": True})
     shutil.rmtree(root / TEMPLATE_EXAMPLE, ignore_errors=True)
-    manifest_file = root / "catalog.yml"
+    manifest_file = root / CATALOG_MANIFEST
     manifest_file.write_text(_catalog_yml(manifest_file.read_text(encoding="utf-8"), gathered), encoding="utf-8")
     (root / "README.md").write_text(_readme(gathered), encoding="utf-8")
     if gathered["origins"]:
@@ -432,7 +435,7 @@ def _members(archive):
         found.append(("/".join(parts[1:]), 0o755 if (info.external_attr >> 16) & 0o111 else 0o644, info))
         if len(found) > MAX_FILES or total > MAX_BYTES:
             raise CatalogError("import_too_large", "This playground holds more than a catalog may: 10,000 files, 100 MB.", 413)
-    if top is None or not NS.fullmatch(top) or not any(rel == "catalog.yml" for rel, _, _ in found):
+    if top is None or not NS.fullmatch(top) or not any(rel == CATALOG_MANIFEST for rel, _, _ in found):
         raise CatalogError("import_invalid", NOT_A_PLAYGROUND)
     entries = [bare.Entry("100755" if mode == 0o755 else "100644", "0" * 40, info.file_size, rel) for rel, mode, info in found]
     refused = list(bare.rejections(entries))
@@ -570,7 +573,7 @@ def _reuse(folder: Path, top):
         reused.append({"name": str(one.get("name") or item), "catalog": str(held.get("name") or ns)})
     if not table:
         return []
-    files = [*folder.glob("playgrounds/*/compose.yml"), *folder.glob("addons/*/compose.yml"), *folder.glob("setups/*.yml")]
+    files = [*folder.glob(PLAYGROUND_COMPOSE_FILES), *folder.glob("addons/*/compose.yml"), *folder.glob("setups/*.yml")]
     for file in files:
         rel = file.relative_to(folder).as_posix()
         if any(rel == one or rel.startswith(one + "/") for one in gone):
@@ -586,9 +589,9 @@ def _reuse(folder: Path, top):
             shutil.rmtree(target)
         else:
             target.unlink()
-    manifest_file = folder / "catalog.yml"
+    manifest_file = folder / CATALOG_MANIFEST
     manifest_file.write_text(_requires(manifest_file.read_text(encoding="utf-8"), list(needed.values())), encoding="utf-8")
-    if not any(folder.glob("playgrounds/*/compose.yml")):
+    if not any(folder.glob(PLAYGROUND_COMPOSE_FILES)):
         root = next((one for one, rel in zip(reused, gone) if rel.startswith("playgrounds/")), reused[0])
         raise CatalogError("already_here", f"{root['name']} is already in this Lab, from {root['catalog']}.", 409)
     return reused
@@ -596,7 +599,7 @@ def _reuse(folder: Path, top):
 
 def _units(folder: Path):
     """[(kind, slug, rel)] of the items of an archive's folder: rel is its folder, or the file of a setup."""
-    found = [("playground", one.parent.name, f"playgrounds/{one.parent.name}") for one in sorted(folder.glob("playgrounds/*/compose.yml"))]
+    found = [("playground", one.parent.name, f"playgrounds/{one.parent.name}") for one in sorted(folder.glob(PLAYGROUND_COMPOSE_FILES))]
     found += [("setup", one.stem, f"setups/{one.name}") for one in sorted(folder.glob("setups/*.yml"))]
     found += [("addon", one.parent.name, f"addons/{one.parent.name}") for one in sorted(folder.glob("addons/*/compose.yml"))]
     return [one for one in found if paths.is_default(one[1])]
@@ -910,7 +913,7 @@ def _keep_settings(folder: Path, ns, content):
         with contextlib.suppress(OSError):
             names[rel] = _named((folder / rel / "compose.yml").read_text(encoding="utf-8", errors="replace"), rel.rsplit("/", 1)[-1])
     try:
-        title = registry.scan((folder / "catalog.yml").read_bytes()[:registry.SUMMARY_LIMIT]).get("name") or ns
+        title = registry.scan((folder / CATALOG_MANIFEST).read_bytes()[:registry.SUMMARY_LIMIT]).get("name") or ns
     except OSError:
         title = ns
     _, failed = kept.keep(ns, content, [(folder / rel / name, f"{rel}/{name}") for rel, name in settings], names, title)

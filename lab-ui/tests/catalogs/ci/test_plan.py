@@ -206,7 +206,7 @@ class Flags(unittest.TestCase):
     def test_everything_builds_and_seeds_what_there_is(self):
         found = plan_of(catalog({"tests/test_hub.py": "x"}), ["catalog.yml"])
         self.assertEqual((found.compile, found.seed), (True, True))
-        self.assertEqual(plan_of(catalog(drop=["playgrounds/bank/apps/web/Dockerfile"]), ["catalog.yml"]).compile, False)
+        self.assertIs(plan_of(catalog(drop=["playgrounds/bank/apps/web/Dockerfile"]), ["catalog.yml"]).compile, False)
 
 
 class Matrix(unittest.TestCase):

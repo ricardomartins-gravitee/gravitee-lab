@@ -284,7 +284,7 @@ function drawActions() {
   const wait = store.wait(), known = !!installed[product], mine = drafted(changes);
   const ready = mine.length && mine.every(([, c]) => c.type === "remove" || c.version);
   const why = wait || (!mine.length ? "No changes" : !ready ? "Choose a version"
-    : !known ? "Installed plugins unknown" : "");
+    : known ? "" : "Installed plugins unknown");
   $("#plugin-unsaved").hidden = !mine.length;
   setOff($("#plugin-discard"), !mine.length, "No changes");
   setHTML($("#plugin-refresh-slot"), actionButton({ key: `catalog:${product}`, verb: "refresh", label: "Refresh",

@@ -700,7 +700,7 @@ function progress(item, job) {
   const ended = job.done, failed = ended && job.error !== "Canceled";
   const seconds = (from, to) => (to ? `<span class="sub">${Math.round(to - from)} s</span>` : `<span class="sub" data-since="${esc(from)}"></span>`);
   const rows = job.phases.map((p, i) => {
-    const cls = i < job.phases.length - 1 ? "done" : !ended ? "current" : failed ? "failed" : "canceled";
+    const cls = i < job.phases.length - 1 ? "done" : ended ? (failed ? "failed" : "canceled") : "current";
     return `<li class="pg-phase ${cls}">
       <span class="pg-phase-icon">${cls === "done" ? icon("check") : ended ? icon("close") : '<span class="spinner"></span>'}</span>
       <div><strong>${esc(p.name)}</strong>

@@ -59,6 +59,8 @@ from . import (Unavailable, Usage, build, conclude, docker_ready, entry, json_li
                refusals, run_docker, tail, write_outputs, write_summary)
 from .smoke import needs_settings
 
+CATALOG_MANIFEST = "catalog.yml"
+
 CHECK = settings.REQUIRED_CHECK      # Catalog CI result
 CHECK_APP = settings.ACTIONS_APP_ID  # the integration id of GitHub Actions: a check run of another app does not count
 WORKFLOW = "publish.yml"
@@ -80,7 +82,7 @@ REVISION = "org.opencontainers.image.revision"
 VERSION_LABEL = "org.opencontainers.image.version"
 LICENSE_LABEL = "org.opencontainers.image.licenses"
 MAX_IMAGES = 500
-CONTROL = ("catalog.yml", ".github/standard.json")   # what changes the labels and the platforms of every image
+CONTROL = (CATALOG_MANIFEST, ".github/standard.json")   # what changes the labels and the platforms of every image
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -346,7 +348,7 @@ def tag_gates(root: str, meta: dict, ref: Ref, sha: str) -> List[Problem]:
     problems: List[Problem] = []
     have = meta.get("version", "")
     if have != ref.version or not releases.VERSION.fullmatch(ref.version):
-        problems.append(problem("PB01", "catalog.yml", a=report.printable(have or "none"), b=report.printable(ref.version)))
+        problems.append(problem("PB01", CATALOG_MANIFEST, a=report.printable(have or "none"), b=report.printable(ref.version)))
     on_main = is_ancestor(root, sha, "origin/main")
     if on_main is not True:
         problems.append(problem("PB02", tag=report.printable(ref.ref.rsplit("/", 1)[-1])))
@@ -357,13 +359,13 @@ def prefix_gate(meta: dict, repository: str) -> List[Problem]:
     """PB05: `images` is `ghcr.io/<repository>` in lower case."""
     wanted = f"{HOST}/{repository.lower()}"
     have = meta.get("images", "")
-    return [] if have == wanted else [problem("PB05", "catalog.yml", x=report.printable(have or "none"), y=wanted)]
+    return [] if have == wanted else [problem("PB05", CATALOG_MANIFEST, x=report.printable(have or "none"), y=wanted)]
 
 
 def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams: dict, out) -> PlanResult:
     """The gates and the images of one run."""
     tree = trees.FolderTree(root)
-    meta = catalog_meta(tree.text("catalog.yml") or "")
+    meta = catalog_meta(tree.text(CATALOG_MANIFEST) or "")
     prefix = meta.get("images", "")
     notes: List[str] = []
     problems: List[Problem] = []
@@ -599,14 +601,14 @@ def main(argv, out, err, **seams) -> int:
     root = os.path.abspath(args.path)
     wanted = named(args.images)
     tree = trees.FolderTree(root)
-    meta = catalog_meta(tree.text("catalog.yml") or "")
+    meta = catalog_meta(tree.text(CATALOG_MANIFEST) or "")
     prefix = meta.get("images", "")
     if not prefix and wanted:
         raise Usage("catalog.yml names no registry in images, so there is nothing to publish to")
     owner = repository_of(prefix) or ""
     problems: List[Problem] = []
     if prefix and not owner:
-        problems.append(problem("PB05", "catalog.yml", x=report.printable(prefix), y=f"{HOST}/<owner>/<repository>"))
+        problems.append(problem("PB05", CATALOG_MANIFEST, x=report.printable(prefix), y=f"{HOST}/<owner>/<repository>"))
     if ref.kind == "tag":
         if not releases.VERSION.fullmatch(ref.version):
             raise Usage(f"{report.printable(ref.ref)} is not a version tag: vX.Y.Z")

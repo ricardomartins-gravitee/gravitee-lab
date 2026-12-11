@@ -235,7 +235,7 @@ async function check(panel) {
   if (tab.up) {
     try {
       const found = await api(`/api/playgrounds/${item.id}/frame?url=${encodeURIComponent(tab.url)}`);
-      status = !found.answers ? "down" : found.frameable ? "framed" : "refused";
+      status = found.answers ? (found.frameable ? "framed" : "refused") : "down";
       reason = found.reason;
     } catch (err) {
       reason = err.message;

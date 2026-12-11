@@ -138,7 +138,10 @@ const usable = (gateway) => !!gateway && (gateway.here || gateway.kept);
 // "Expires today", "Expires tomorrow", "Expires in 5 days": nothing while the token has time
 function soon(expires) {
   const days = Math.floor((when(expires) - Date.now()) / DAY);
-  return days >= SOON ? "" : days <= 0 ? "Expires today" : days === 1 ? "Expires tomorrow" : `Expires in ${days} days`;
+  if (days >= SOON) return "";
+  if (days <= 0) return "Expires today";
+  if (days === 1) return "Expires tomorrow";
+  return `Expires in ${days} days`;
 }
 
 // What the Lab may do in an environment: {key, dot, word, note, tip}. A Cloud Token that is set and valid is no use without a

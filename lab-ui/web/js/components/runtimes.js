@@ -23,7 +23,7 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   const table = $(".table", root);
   const source = (row) => store.item("playground", row.playground || row.id);
   const wait = () => store.wait(true) || (reading ? "Reading sandboxes" : failure ? "Refresh sandbox information first" : "");
-  const cannot = (row) => row.problem || (!row.source ? "Catalog source unavailable" : "");
+  const cannot = (row) => row.problem || (row.source ? "" : "Catalog source unavailable");
   const deleting = (row) => {
     const key = `playground:${row.id}`, job = store.state?.job;
     return store.pending.get(key) === "delete" || (job?.for === key && job.verb === "delete" && !job.done);
@@ -54,7 +54,7 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       ...new Set([...(model?.problems || []), ...(measured?.problems || [])].map((p) => p.message)),
       ...(failure ? [`Sandbox information could not be refreshed. ${failure}`] : []),
       ...(storageFailure ? [`Storage could not be refreshed. ${storageFailure}`] : [])];
-    const progress = !model ? "" : reading ? loading("Refreshing sandboxes") : measuring ? loading("Reading storage") : "";
+    const progress = model ? (reading ? loading("Refreshing sandboxes") : measuring ? loading("Reading storage") : "") : "";
     setHTML($(".runtime-refresh-status", root), progress);
     setHTML($(".runtime-summary", root), summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : "");
     const refresh = $("[data-runtime-refresh]", root);
@@ -77,7 +77,7 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       const button = actionButton({ key: `playground:${row.id}`, verb: row.running || row.active ? "stop" : "start",
         label: row.running || row.active ? "Stop" : "Start", cls: "btn", attrs: `data-runtime-act="${row.running || row.active ? "stop" : "start"}" data-busy` });
       const open = row.source ? `<a class="btn" href="#/playgrounds/${esc(row.id)}" aria-label="Open sandbox ${esc(row.name)}" data-tip="Guide and consoles">Open sandbox</a>` : "";
-      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${!row.source ? '<span class="sub">Source unavailable</span>' : ""}</div></td>
+      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${row.source ? "" : '<span class="sub">Source unavailable</span>'}</div></td>
         <td>${status}</td>
         <td><button class="btn" data-runtime-details aria-label="Storage of ${esc(row.name)}" data-tip="Storage details">${size(total)}</button></td>
         <td><div class="page-actions"><a class="btn" href="#/containers/${encodeURIComponent(row.id)}" aria-label="Containers of ${esc(row.name)}">Containers</a>${open}${button}<span class="row-icons"><button class="icon-btn" data-runtime-menu aria-haspopup="true" aria-label="Manage ${esc(row.name)}" data-tip="More">${icon("more")}</button></span></div></td></tr>`);
@@ -87,8 +87,10 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     setHTML(table, columns + (rows || empty(`<span>No sandboxes yet</span>${browse}`)));
     for (const el of root.querySelectorAll("[data-runtime-act], [data-runtime-menu]")) {
       const row = withStorage(model.runtimes[Number(el.closest("[data-runtime-row]").dataset.runtimeRow)]);
-      const reason = deleting(row) ? "Cleanup in progress" : el.hasAttribute("data-runtime-act")
-        ? wait() || (el.dataset.runtimeAct === "start" ? cannot(row) : row.problem) : "";
+      const action = el.dataset.runtimeAct;
+      let reason = "";
+      if (deleting(row)) reason = "Cleanup in progress";
+      else if (action !== undefined) reason = wait() || (action === "start" ? cannot(row) : row.problem);
       holdOff(el, !!reason, reason || "");
     }
     for (const button of root.querySelectorAll("[data-runtime-create], [data-runtime-create-for]")) holdOff(button, !!wait(), wait());
@@ -196,15 +198,15 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || button.getAttribute("aria-disabled") === "true") return;
-    if (button.hasAttribute("data-runtime-refresh")) return failure ? read() : readStorage(true);
-    if (button.hasAttribute("data-runtime-create")) return createRuntime(store.item("playground", playground), current);
-    if (button.hasAttribute("data-runtime-create-for")) return createRuntime(store.item("playground", button.dataset.runtimeCreateFor));
+    if (button.dataset.runtimeRefresh !== undefined) return failure ? read() : readStorage(true);
+    if (button.dataset.runtimeCreate !== undefined) return createRuntime(store.item("playground", playground), current);
+    if (button.dataset.runtimeCreateFor !== undefined) return createRuntime(store.item("playground", button.dataset.runtimeCreateFor));
     const saved = model?.runtimes[Number(button.closest("[data-runtime-row]")?.dataset.runtimeRow)];
     if (!saved) return;
     const row = withStorage(saved);
-    if (button.hasAttribute("data-runtime-details")) return details(row);
-    if (button.hasAttribute("data-runtime-act")) return act(row, button.dataset.runtimeAct);
-    if (button.hasAttribute("data-runtime-menu")) {
+    if (button.dataset.runtimeDetails !== undefined) return details(row);
+    if (button.dataset.runtimeAct !== undefined) return act(row, button.dataset.runtimeAct);
+    if (button.dataset.runtimeMenu !== undefined) {
       const item = source(row), blocked = wait();
       const choices = [
         { label: "Open sandbox", hint: "Guide and consoles", onSelect: () => navigate(row.id), disabled: !item, reason: item ? "" : "Catalog source unavailable" },

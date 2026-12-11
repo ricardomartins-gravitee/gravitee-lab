@@ -430,7 +430,7 @@ export const onKnown = () => !store.state.blind || !!store.state.docker.error;
 
 // While only Docker does not answer, what is on keeps its ring: it starts with the platform
 export const stateDot = (state) => {
-  const key = !dockerDown() ? state.key : onKnown() && state.key === "stopped" ? "stopped" : "";
+  const key = dockerDown() ? (onKnown() && state.key === "stopped" ? "stopped" : "") : state.key;
   return `<span class="dot-status ${esc(key)}"></span>`;
 };
 
@@ -764,7 +764,7 @@ function hostFloat(el) {
 }
 function showFloat(el) {
   // A text cut says itself whole; one that is not has nothing to add, and what it is in says its own (a console that is down, why)
-  if (el.hasAttribute("data-tip-cut") && el.scrollWidth <= el.clientWidth) {
+  if (el.dataset.tipCut !== undefined && el.scrollWidth <= el.clientWidth) {
     const outer = el.parentElement?.closest("[data-tip]");
     if (outer) showFloat(outer);
     return;
@@ -772,7 +772,7 @@ function showFloat(el) {
   // The name of an item of the menu, while only its icon shows. An entry that says more than its name (`data-tip`) says that otherwise, and
   // its name, in `data-tip-collapsed`, while only its icon shows.
   const collapsed = document.body.classList.contains("nav-collapsed");
-  if (el.hasAttribute("data-tip-collapsed") && !collapsed && !el.dataset.tipCollapsed) return;
+  if (el.dataset.tipCollapsed !== undefined && !collapsed && !el.dataset.tipCollapsed) return;
   const said = (collapsed && el.dataset.tipCollapsed) || el.dataset.tip;
   if (!floating) {
     floating = document.createElement("span");
@@ -1094,7 +1094,7 @@ function adopt(b) {
   b._off = b.disabled || b.getAttribute("aria-disabled") === "true";
   b._tip = b.dataset.tip || "";
   b._why = b._off ? b.dataset.why || "" : "";
-  b.removeAttribute("data-why");
+  delete b.dataset.why;
   b.disabled = false;
   showOff(b);
 }
@@ -1206,7 +1206,7 @@ export function actionButton({ key, verb = "", label = "", icon: glyph = "", cls
   // measured, so that it does not move as the job goes on. At rest the button has the size of its face: it takes the
   // width of its working face only while it works (components.css).
   const measured = verbs.split(" ").some((v) => MEASURED.has(v));
-  const sizes = !words ? "" : `data-wait="${esc(words)}…"${measured ? ` data-size="${esc(words)} 100%"` : ""}`;
+  const sizes = words ? `data-wait="${esc(words)}…"${measured ? ` data-size="${esc(words)} 100%"` : ""}` : "";
   const face = `${glyph ? icon(glyph) : ""}${label ? `<span>${esc(label)}</span>` : ""}`;
   return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ` data-act-verb="${esc(verbs)}"` : ""} ${attrs}>`
     + `<span class="pbtn-wrap"><span class="pbtn-face">${face}</span>`
@@ -1379,7 +1379,7 @@ function paint(b, { act, flash: ended }) {
   b.classList.toggle("said", !act && !!ended);
   if (!up && was) {
     showOff(b);
-    if (b.hasAttribute("data-busy")) waitOn(b, busyWait(b));
+    if (b.dataset.busy !== undefined) waitOn(b, busyWait(b));
   }
   const aria = [[b, "aria-busy", act], [face, "aria-hidden", up], [side, "aria-hidden", !up]];
   for (const [el, name, on] of aria) {

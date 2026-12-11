@@ -251,7 +251,9 @@ export const store = {
   // that Compose cannot read (`unread`) holds what reads the files, not what Compose runs by the project's name (`byName`:
   // a stop, a restart of containers, Remove containers, Reset).
   wait(byName = false) {
-    return store.offline ? "Lab UI offline" : store.error ? "Lab UI error" : store.state?.wait || (!byName && store.state?.unread) || "";
+    if (store.offline) return "Lab UI offline";
+    if (store.error) return "Lab UI error";
+    return store.state?.wait || (!byName && store.state?.unread) || "";
   },
 
   // The lab as the health chip and the Stack say it: {tone, text, title, why}, the Lab UI, Docker and the core file first,
@@ -511,5 +513,7 @@ export function size(bytes, binary = false) {
   if (bytes === null || bytes === undefined) return "—";
   const [kilo, mega, giga] = binary ? [2 ** 10, 2 ** 20, 2 ** 30] : [1e3, 1e6, 1e9];
   if (bytes >= giga) return `${(bytes / giga).toFixed(1)} GB`;
-  return bytes >= mega ? `${Math.round(bytes / mega)} MB` : bytes >= kilo ? `${Math.round(bytes / kilo)} kB` : `${bytes} B`;
+  if (bytes >= mega) return `${Math.round(bytes / mega)} MB`;
+  if (bytes >= kilo) return `${Math.round(bytes / kilo)} kB`;
+  return `${bytes} B`;
 }

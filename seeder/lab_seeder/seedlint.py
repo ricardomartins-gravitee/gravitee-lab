@@ -251,7 +251,8 @@ def _uses(path, text):
     if path.suffix in (".yaml", ".yml") and not any(a == "portal" and b in TEXTS for a, b in zip(path.parts, path.parts[1:])):
         try:
             root = yaml.compose(text, Loader=yaml.SafeLoader)
-        except Exception:  # noqa: BLE001 - a text that does not compose is replaced as text by the seeder
+        # a text that does not compose is replaced as text by the seeder
+        except Exception:  # noqa: BLE001
             pass
         else:
             found = [(m, max(text.find(m.group(0), node.start_mark.index, node.end_mark.index), node.start_mark.index))
@@ -343,7 +344,8 @@ def _seeded(folder):
         environment = seed_environment(service) if service else None
     except Unreadable as e:
         return None, [Problem("playground", str(compose), 0, e.why)]
-    except Exception as e:  # noqa: BLE001 - whatever a stranger's compose file makes the parser do is a finding, never a crash
+    # whatever a stranger's compose file makes the parser do is a finding, never a crash
+    except Exception as e:  # noqa: BLE001
         return None, [Problem("playground", str(compose), _line_of(e), "does not parse: " + _short(_flat(e)))]
     if environment is None:
         return None, []
@@ -716,7 +718,8 @@ def _parse(path, text, matches, environment, provided):
             return None, _loaded(path, dict.fromkeys(provided, "x"))
     except Unreadable as e:
         return Problem("read", str(path), 0, e.why), None
-    except Exception as e:  # noqa: BLE001 - whatever a stranger's file makes the loader do is a finding, never a crash
+    # whatever a stranger's file makes the loader do is a finding, never a crash
+    except Exception as e:  # noqa: BLE001
         return Problem("parse", str(path), _line_of(e), "does not parse once its variables are replaced: " + _short(_flat(e))), None
 
 
@@ -783,7 +786,8 @@ def _lint(folder):
                 if not isinstance(spec, dict):
                     raise common.SeedError("seed fields need an object")
                 aim_guardrails.definition(spec, str(path.name))
-            except Exception as e:  # noqa: BLE001 - malformed seed fields are findings, never a crash
+            # malformed seed fields are findings, never a crash
+            except Exception as e:  # noqa: BLE001
                 out.append(Problem("fields", str(path), 0, _short(_flat(e))))
     # The files of an environment agree with one another only once each of them can be read: the platform's own, then the others
     checked, environments = [(folder / "seed" / "apim", _own_findings)], folder / "seed" / "environments"
@@ -795,7 +799,8 @@ def _lint(folder):
         told = []
         try:
             findings(each, environment, told)
-        except Exception as e:  # noqa: BLE001 - a stranger's file of any shape is a finding, never a crash
+        # a stranger's file of any shape is a finding, never a crash
+        except Exception as e:  # noqa: BLE001
             told.append(("", "cannot be checked: " + f"{type(e).__name__}: {_flat(e)}"))
         out.extend(Problem("environment", str(each / relative) if relative else str(each), 0, _short(text))
                    for relative, text in told)

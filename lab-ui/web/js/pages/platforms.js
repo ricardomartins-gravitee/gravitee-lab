@@ -49,7 +49,7 @@ function checkPill(check) {
   return `<span class="pill ${tone}">${esc(word)}</span>`;
 }
 
-const stateCell = (id) => (!checks.has(id) ? loading("Loading") : asked.has(id) ? loading("Checking") : checkPill(checks.get(id)));
+const stateCell = (id) => (checks.has(id) ? (asked.has(id) ? loading("Checking") : checkPill(checks.get(id))) : loading("Loading"));
 
 // The address without its scheme: where the platform is
 function host(url) {
@@ -161,11 +161,11 @@ function gatewayAction(p, g) {
   const data = (what, label) => `data-gw-do="${what}" data-gw="${esc(g.id)}" aria-label="${esc(`${label}, ${g.name}`)}"`;
   if (g.orphan) return `<button class="btn plat-primary" ${data("replace", "Replace gateway")}>Replace gateway</button>`;
   if (g.here && runs(addon)) {
-    const stop = stopOf(addon), off = !stop?.enabled ? `aria-disabled="true" data-why="${esc(stop?.reason || "")}"` : "";
+    const stop = stopOf(addon), off = stop?.enabled ? "" : `aria-disabled="true" data-why="${esc(stop?.reason || "")}"`;
     return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: "Stop gateway", cls: "plat-primary", attrs: `data-busy="name" ${data("stop", "Stop gateway")} ${off}` });
   }
   if (!(g.here || g.kept)) return "";
-  const swap = !g.here ? holder(p, checks.get(p.id), g.env?.id) : "";
+  const swap = g.here ? "" : holder(p, checks.get(p.id), g.env?.id);
   const said = unlicensed(addon) ? `aria-disabled="true" data-why="${esc(addon.note)}"` : swap ? `data-tip="${esc(`Stops the gateway of ${swap}`)}"` : "";
   return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: "Start gateway", cls: "plat-primary", attrs: `data-busy ${data("start", "Start gateway")} ${said}` });
 }

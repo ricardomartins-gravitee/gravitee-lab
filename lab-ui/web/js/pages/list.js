@@ -353,7 +353,7 @@ function list(kind, title, noun) {
     const holder = document.createElement("div");
     holder.innerHTML = html;
     contentEl = holder.firstElementChild;
-    (contentEl.hasAttribute("data-line") ? rowsEl : emptyEl).before(contentEl);
+    (contentEl.dataset.line === undefined ? emptyEl : rowsEl).before(contentEl);
   }
 
   function draw(state) {

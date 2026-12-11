@@ -15,6 +15,8 @@ from ..docker import compose, storage
 from ..docker.jobs import JOBS
 from . import independent
 
+RUNTIME_RECORD = "runtime.json"
+
 OPERATIONS = ("containers", "data", "delete")
 RUNNING = ("running", "paused", "restarting", "removing")
 
@@ -42,7 +44,7 @@ def directory(pid):
             raise ValueError("The private sandbox directory contains a link; cleanup is held")
     if folder.resolve() != current or not folder.is_dir():
         raise ValueError("The private sandbox directory cannot be verified")
-    if (folder / "runtime.json").is_symlink() or (folder / "compose.json").is_symlink():
+    if (folder / RUNTIME_RECORD).is_symlink() or (folder / "compose.json").is_symlink():
         raise ValueError("The private sandbox configuration is a link; cleanup is held")
     return folder
 
@@ -196,7 +198,7 @@ def cleanup(pid, operation, fingerprint):
             folder = directory(pid)
             if tree(folder)["fingerprint"] != value["local"]["fingerprint"]:
                 raise ValueError("Sandbox files changed; preview cleanup again")
-            manifest = hashlib.sha256((folder / "runtime.json").read_bytes()).hexdigest()
+            manifest = hashlib.sha256((folder / RUNTIME_RECORD).read_bytes()).hexdigest()
             job.exec(storage.remove_files_command(folder, manifest))
             directory(pid).rmdir()
             if operation == "delete":
@@ -204,6 +206,6 @@ def cleanup(pid, operation, fingerprint):
         else:
             record = independent.read(pid)
             record["active"] = False
-            independent._write(independent.folder(pid) / "runtime.json", record)
+            independent._write(independent.folder(pid) / RUNTIME_RECORD, record)
     return JOBS.start("Delete containers, keep data" if operation == "containers" else "Delete sandbox and data" if operation == "delete" else "Delete data, keep sandbox", [run],
                       key=f"playground:{pid}", verb="delete")

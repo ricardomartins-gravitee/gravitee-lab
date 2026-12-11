@@ -595,7 +595,7 @@ function paintAxis(id, wanted) {
   const text = axisTop(id, wanted), el = $(`[data-axis="${id}"]`, page);
   if (!el || el.textContent === text) return;
   el.textContent = text;
-  $(`[data-plot="${id}"]`, page).setAttribute("data-tip", scaleSaid(text));
+  $(`[data-plot="${id}"]`, page).dataset.tip = scaleSaid(text);
 }
 
 // One chart, moved to where the clock puts it: its line, its area, its dot. The newest sample is at the right edge and the
@@ -645,7 +645,9 @@ function weighing(id, last) {
 function level(used) {
   const total = data?.docker?.memory;
   if (!known(total) || !total || !known(used)) return "";
-  return used / total >= FULL ? "err" : used / total >= WARN ? "warn" : "";
+  if (used / total >= FULL) return "err";
+  if (used / total >= WARN) return "warn";
+  return "";
 }
 
 // The figures of the load: the newest sample, or a dash without one, without Docker, or once the stream went quiet; the memory's
@@ -657,7 +659,10 @@ function paintValues() {
     const tone = id === "memory" && last ? level(last[column]) : "";
     for (const el of $$(`[data-value="${id}"]`, page)) {   // the strip's and the line's
       if (el.textContent !== text) el.textContent = text;
-      if ((el.dataset.level || "") !== tone) tone ? el.setAttribute("data-level", tone) : el.removeAttribute("data-level");
+      if ((el.dataset.level || "") !== tone) {
+        if (tone) el.dataset.level = tone;
+        else delete el.dataset.level;
+      }
     }
   }
   for (const el of $$("[data-top]", page)) {

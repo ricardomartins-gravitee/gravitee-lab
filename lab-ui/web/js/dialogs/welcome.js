@@ -231,7 +231,7 @@ function footHtml() {
   if (current === "machine") {
     const blocked = machineBlocked() || !machine.report;
     return `<span class="grow"></span><button type="button" class="btn${blocked ? "" : " primary"}" data-next${
-      blocked ? ` aria-disabled="true" data-why="${esc(!machine.report ? "Checking your machine" : machineWorking()?.detail || "Fix the lines in red first")}"` : ""}>Continue</button>`;
+      blocked ? ` aria-disabled="true" data-why="${esc(machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine")}"` : ""}>Continue</button>`;
   }
   if (current === "core") return `${back}<span class="grow"></span><button type="button" class="btn primary" data-next>Continue</button>`;
   const gap = onCloud() && gatewayWhy() ? ` aria-disabled="true" data-why="${esc(gatewayWhy())}"` : "";

@@ -1042,7 +1042,7 @@ class Untrusted(Case):
         kept = list((paths.ROOT / exports.kept.KEPT_DIR).glob("evil-*"))
         self.assertEqual((kept[0] / "playgrounds/evil/.env").read_text(), "EVIL_LEVEL=debug\n", "the person's settings are kept")
         again = exports.receive(data)
-        self.assertEqual(again["kept"]["used"], True, "and the same file takes them")
+        self.assertIs(again["kept"]["used"], True, "and the same file takes them")
 
     def test_kept_settings_without_a_record_are_shown_and_used_by_nothing(self):
         stray = paths.ROOT / exports.kept.KEPT_DIR / "evil-0a1b2c3d" / "playgrounds" / "evil"
@@ -1087,7 +1087,7 @@ class Untrusted(Case):
         project.forget()
         service.remove("evil")
         again = exports.receive(data)
-        self.assertEqual(again["kept"]["used"], True)
+        self.assertIs(again["kept"]["used"], True)
 
     def test_a_leftover_that_holds_the_persons_settings_says_so_before_it_says_to_remove_it(self):
         data = evil_zip(playground=evil_playground(privileged=False))

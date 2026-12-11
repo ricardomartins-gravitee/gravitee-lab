@@ -45,6 +45,8 @@ from .. import paths
 from . import defaults, gitx, install, manifest, meta as block, registry, renames, resolve, store as bare, trust, understood
 from .registry import CatalogError
 
+COMPOSE_FILE = "compose.yml"
+
 LOCAL = paths.LOCAL
 PROBE_AGE = 600.0   # seconds an answer of the push probe is believed
 LOAD_WAIT = 20   # seconds Compose has to load a copy alone with the core
@@ -259,7 +261,7 @@ def destinations(project: dict, kind: str, uid: str) -> list:
 # What is copied: the allow-list
 # ---------------------------------------------------------------------------------------------------------------------
 
-TOP = ("compose.yml", "README.md", "guide.md", ".env.example")   # an item's own files; `seed/` and `apps/` come whole
+TOP = (COMPOSE_FILE, "README.md", "guide.md", ".env.example")   # an item's own files; `seed/` and `apps/` come whole
 TREES = ("seed", "apps")
 SCRATCH_NAMES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 SCRATCH_ENDS = ("~", ".swp", ".swo", ".tmp", ".bak", ".orig", ".rej", ".pyc", ".pyo")
@@ -382,7 +384,7 @@ def collect(kind, slug, ns, source=LOCAL, moved=()) -> Copy:
     data, why = registry._read(paths.ROOT / paths.unit_file(kind, uid), bare.TEXT_FILE, follow=False)
     problems = []
     if data is None:
-        problems.append(REFUSED["ST09"].format(rel="compose.yml") if "larger" in str(why) else "compose.yml cannot be read.")
+        problems.append(REFUSED["ST09"].format(rel=COMPOSE_FILE) if "larger" in str(why) else "compose.yml cannot be read.")
     try:
         kept = (data or b"").decode("utf-8")
     except ValueError:
@@ -407,7 +409,7 @@ def collect(kind, slug, ns, source=LOCAL, moved=()) -> Copy:
                 problems.append(MISSED.format(rel=rel))
         elif code:
             problems.append(REFUSED.get(code, "{rel} is not kept by a catalog.").format(rel=rel))
-        elif rel != "compose.yml":
+        elif rel != COMPOSE_FILE:
             content = registry._read(os.path.join(base, rel), bare.OTHER_FILE, follow=False)[0]
             if content is None:
                 problems.append(f"{rel} cannot be read.")
@@ -1165,7 +1167,7 @@ def _unmarked(copy, kind, slug, found=(), name=None):
     labelled_before = bool(block.value(copy.kept, "private_from"))
     rewritten(copy.kept, edited, {"copy_of": None, **_fields(found)}, name or slug,
               "its private label and whose copy it is" if found or labelled_before else "whose copy it is", copy.folder,
-              f"{slug}.yml" if kind == "setup" else "compose.yml")
+              f"{slug}.yml" if kind == "setup" else COMPOSE_FILE)
     if edited == copy.kept:
         return copy
     text = moves.repoint(edited, *copy.place) if copy.place else edited
@@ -1260,7 +1262,7 @@ def _unread(name, error, known=()):
     return CatalogError("label_unread", NOT_READ.format(name=culprit, error=cause), 409)
 
 
-def rewritten(before, after, changed, name, what="its private label and whose copy it is", folder=None, file="compose.yml"):
+def rewritten(before, after, changed, name, what="its private label and whose copy it is", folder=None, file=COMPOSE_FILE):
     """What the Lab wrote in a compose text (`after`, from `before`), checked as the Lab reads it, with Compose in `folder`, where
     the file is: its x-gravitee is the one of `before` with the keys of `changed` set to their values (None: gone, or empty) and
     nothing else, and it still loads. Else the refusal that names the item and says why, decided on what is true now: a file
@@ -1610,7 +1612,7 @@ def _set_aside(kind, uid, slug) -> None:
     folder = str(paths.ROOT / paths.unit_folder(kind, uid))
     if not os.path.isdir(folder):
         return
-    text = registry._read(os.path.join(folder, "compose.yml"), bare.TEXT_FILE, follow=False)[0]
+    text = registry._read(os.path.join(folder, COMPOSE_FILE), bare.TEXT_FILE, follow=False)[0]
     stuck = []
     for rel in _unshared(folder, (text or b"").decode("utf-8", "replace"), set(install._scan(folder, None))):
         if moves.relocate(os.path.join(folder, rel), _kept(kind, slug, rel)) not in ("moved", "copied", "gone"):
