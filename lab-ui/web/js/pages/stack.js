@@ -294,7 +294,18 @@ const leadOf = (platform) => {
 export function paintHead(root, { platform }) {
   const lean = !!$("[data-lean]", root), cloud = lean && onCloud(), core = coreOf();
   const runs = cloud ? core.stop.needed : platform.restart.needed, starts = cloud ? core.start.needed : platform.start.needed;
-  const lead = cloud ? (!runs && starts ? "start" : platform.apply.needed ? "apply" : "") : leadOf(platform);
+  let lead;
+  if (cloud) {
+    if (!runs && starts) {
+      lead = "start";
+    } else if (platform.apply.needed) {
+      lead = "apply";
+    } else {
+      lead = "";
+    }
+  } else {
+    lead = leadOf(platform);
+  }
   const buttons = $$("[data-stack]", root), kept = (button) => showing("platform", button.dataset.actVerb);
   let offered = { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
   if (lean) offered = buttons.some(kept) ? {} : { [lead === "start" ? "start" : runs ? "stop" : starts ? "start" : ""]: true };
@@ -427,7 +438,14 @@ async function act(button) {
   }
   const { unit } = g;
   if (action === "start" && !(await confirmStart(unit.runtime ? `${unit.name} (${store.state.runtime_scopes[unit.runtime].name})` : unit.name, unit))) return;
-  const path = unit.runtime ? `/api/runtimes/${unit.runtime}/groups/${unit.id}/${action}` : g.kind === "group" ? `/api/groups/${unit.id}/${action}` : `/api/${g.kind}s/${unit.id}/containers/${action}`;
+  let path;
+  if (unit.runtime) {
+    path = `/api/runtimes/${unit.runtime}/groups/${unit.id}/${action}`;
+  } else if (g.kind === "group") {
+    path = `/api/groups/${unit.id}/${action}`;
+  } else {
+    path = `/api/${g.kind}s/${unit.id}/containers/${action}`;
+  }
   runJob(() => api(path, {}), { key: g.key, verb: action });
 }
 

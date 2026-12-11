@@ -52,7 +52,7 @@ export function download(name, blob) {
 // Bytes as base64, in pieces, which a long argument list would not take whole
 export const base64 = (bytes) => {
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCodePoint(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 };
 
@@ -63,7 +63,7 @@ export function loading(text) {
 // How long ago a date was, in one short unit: "3 d", "2 mo"; nothing without a date
 export function ago(iso) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (!iso || isNaN(s)) return "";
+  if (!iso || Number.isNaN(s)) return "";
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
   if (s < 86400) return `${Math.round(s / 3600)} h`;
   if (s < 86400 * 60) return `${Math.round(s / 86400)} d`;

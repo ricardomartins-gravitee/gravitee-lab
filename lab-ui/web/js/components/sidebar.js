@@ -145,8 +145,14 @@ function lab({ docker, platform, license, addons, playgrounds }) {
 function banner(state) {
   // Before the first state, the page says it in its place (core.js): the banner says nothing yet
   if (!state) return { html: "", calm: true };
-  const notices = store.error ? [{ tone: "err", title: esc(store.error) }]
-    : store.offline ? [{ tone: "err", title: "Lab UI offline", text: "What the page shows is what it last heard" }] : [];
+  let notices;
+  if (store.error) {
+    notices = [{ tone: "err", title: esc(store.error) }];
+  } else if (store.offline) {
+    notices = [{ tone: "err", title: "Lab UI offline", text: "What the page shows is what it last heard" }];
+  } else {
+    notices = [];
+  }
   if (state.docker.error) notices.push({ tone: "err", title: esc(state.docker.title || "Docker is not reachable"), text: esc(state.docker.error), action: MACHINE });
   else if (!state.blind) notices.push(...lab(state));
   notices.push(...state.problems.map(problem));

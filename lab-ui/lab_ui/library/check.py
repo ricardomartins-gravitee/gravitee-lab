@@ -66,7 +66,7 @@ ACCOUNT = re.compile(r'\]\(account:([^)"]*?)' + TITLE)
 # A copy field of a guide, [the text to copy](copy:): its text (a bracket pair in it too), and what follows `copy:`, which is nothing
 COPY = re.compile(r'(?<!!)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(copy:([^)"]*?)' + TITLE)
 # A fenced block or a code span: it shows a syntax, it is no link
-CODE = re.compile(r"^(```|~~~).*?^\1|`[^`\n]*`", re.M | re.S)
+CODE = re.compile(r"(?:^(```|~~~).*?^\1)|(?:`[^`\n]*`)", re.M | re.S)
 SEEDER_IMAGE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::\d{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)   # host/path, no tag
 LOCK_FILE = understood.LOCK_FILE   # what the engine promises units, with the level each item appeared at
 KEYWORD = re.compile(r"""(?<![\w.$-])["']?(include|extends|env_file|label_file)["']?[ \t]*:""")   # the words the text screen reads

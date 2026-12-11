@@ -25,7 +25,12 @@ export function totals({ images, speed }) {
 // nothing to count, and it says so.
 export function pullStatus(name, { state, current, total }) {
   const known = total > 0, share = state === "extracting" ? 100 : known ? percent({ current, total }) : 0;
-  const words = state === "extracting" ? "Extracting" : known ? `${bytes(current)} / ${bytes(total)}` : "Pulling";
+  let words = "Pulling";
+  if (state === "extracting") {
+    words = "Extracting";
+  } else if (known) {
+    words = `${bytes(current)} / ${bytes(total)}`;
+  }
   return `<span class="job-step-status pull"><span class="progress" role="progressbar" aria-label="${esc(name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${share}"><span style="width: ${share}%"></span></span>`
     + `<span class="pull-percent">${state === "downloading" && known ? `${share}%` : ""}</span><span class="pull-size">${esc(words)}</span></span>`;
 }

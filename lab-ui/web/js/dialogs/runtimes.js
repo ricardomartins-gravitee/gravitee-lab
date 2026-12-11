@@ -84,8 +84,12 @@ export const runtimeActionEntries = (item) => ["apply", "update"].map((verb) => 
   const reason = store.wait(true) || (!runtime?.prepared ? "Start this sandbox first"
     : runtime.initialized === false ? "Start this sandbox successfully first"
       : verb === "update" && !runtime.running ? "Start this sandbox first" : "");
-  const hint = verb === "update" ? "Refresh images at saved versions"
-    : runtime?.running ? "May recreate containers" : "Takes effect on next Start";
+  let hint = "Takes effect on next Start";
+  if (verb === "update") {
+    hint = "Refresh images at saved versions";
+  } else if (runtime?.running) {
+    hint = "May recreate containers";
+  }
   return { label: sandboxActionLabel(verb), hint, disabled: !!reason, reason,
     onSelect: () => independentAction(item, verb) };
 });

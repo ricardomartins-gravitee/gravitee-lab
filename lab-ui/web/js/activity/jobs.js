@@ -28,7 +28,8 @@ const JobView = (() => {
   };
   // An image is named after its service, behind the project's name ("gravitee-bakery-agent")
   function untagged(image) {
-    const value = image || "";
+    if (!image) return "";
+    const value = image;
     const name = value.startsWith("docker.io/") ? value.slice("docker.io/".length) : value;
     const colon = name.lastIndexOf(":");
     return colon > name.lastIndexOf("/") && colon < name.length - 1 ? name.slice(0, colon) : name;
@@ -100,8 +101,16 @@ const JobView = (() => {
       const note = kind === "Image" && pulls && totals(pulls) ? `<span class="job-group-note">${esc(totals(pulls))}</span>` : "";
       wanted.push({ key: `group:${kind}`, cls: "job-group", html: `${kind}s${note}` });
       for (const s of items) {
-        const cls = s.warn ? "warn" : BAD.test(s.status) ? "failed" : DONE.test(s.status) ? "ok"
-          : over || /^Interrupted/.test(s.status) ? "idle" : "";
+        let cls = "";
+        if (s.warn) {
+          cls = "warn";
+        } else if (BAD.test(s.status)) {
+          cls = "failed";
+        } else if (DONE.test(s.status)) {
+          cls = "ok";
+        } else if (over || /^Interrupted/.test(s.status)) {
+          cls = "idle";
+        }
         const going = download(s);
         wanted.push({ key: `step:${kind}:${s.name}`, cls: "job-step", state: cls, name: s.name,
           status: going ? pullStatus(s.name, going) : `<span class="job-step-status ${cls}">${esc(s.status)}</span>` });

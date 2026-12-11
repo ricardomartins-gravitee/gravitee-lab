@@ -175,7 +175,14 @@ function panelNotice({ tab, status, reason, url }) {
       <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${icon("external")}Open in a new tab</a>`;
   }
   // What runs and does not answer warns: its dot says it as its word does
-  const word = tab.up ? "Does not answer" : dockerDown() ? "" : tab.state.label;
+  let word;
+  if (tab.up) {
+    word = "Does not answer";
+  } else if (dockerDown()) {
+    word = "";
+  } else {
+    word = tab.state.label;
+  }
   const dot = tab.up ? '<span class="dot-status warn"></span>' : stateDot(tab.state);
   return `<p class="pg-service" data-tip="${esc(reason)}">${dot}<span>${esc(tab.label)}</span><span class="sub">${esc(word)}</span></p>`;
 }

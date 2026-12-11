@@ -64,11 +64,25 @@ function stateOf(row) {
 function stateHtml(row) {
   const state = stateOf(row), key = state.key;
   if (!key || key === "machine") return "";
-  const dot = key === "uptodate" || key === "linked" ? "done" : key === "suggested" ? "off" : DOT[state.tone] || "";
+  let dot;
+  if (key === "uptodate" || key === "linked") {
+    dot = "done";
+  } else if (key === "suggested") {
+    dot = "off";
+  } else {
+    dot = DOT[state.tone] || "";
+  }
   const lines = [state.label, state.reason, state.next].filter(Boolean);
   const bar = row.id && (downloading(row) || key === "updating") ? progressBar(`catalog:${row.id}`) : "";
   // An update says itself before anyone asks: the version it goes to from the one installed, and what it does to the items
-  const offer = key === "update" && row.offered ? (row.version && row.version !== row.offered ? `${row.version} → ${row.offered}` : row.offered) : "";
+  let offer = "";
+  if (key === "update" && row.offered) {
+    if (row.version && row.version !== row.offered) {
+      offer = `${row.version} → ${row.offered}`;
+    } else {
+      offer = row.offered;
+    }
+  }
   return statusHtml(dot, offer || state.label || key, { tip: offer || lines.length > 1 ? lines : [], quiet: state.tone === "muted",
     extra: offer ? impactHtml(row.impact) + bar : bar });
 }

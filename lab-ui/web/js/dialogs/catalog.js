@@ -173,7 +173,14 @@ const changeLine = ({ name, fact, value }) => (own(CHANGES, fact) ? CHANGES[fact
 // moved). A version that is no release (a catalog that makes none) says so: the update is then the commits since, which it does not tell apart
 function versionItems(p) {
   if (!p.version) return [];
-  const hint = p.release ? (p.version_from === p.version ? "Unchanged" : "") : "Unreleased";
+  let hint = "Unreleased";
+  if (p.release) {
+    if (p.version_from === p.version) {
+      hint = "Unchanged";
+    } else {
+      hint = "";
+    }
+  }
   if (p.version_from && p.version_from !== p.version) return [{ text: p.version_from, code: true }, { text: "→", plain: true }, { text: p.version, code: true, hint }];
   return [{ text: p.version, code: true, hint: p.version_from || !p.release ? hint : "" }];
 }
@@ -343,7 +350,16 @@ function drawChoice(uses) {
 }
 
 function drawRows() {
-  const uses = shown.preview ? (toPersonal(shown.preview) ? [] : shown.preview.rows?.uses_machine || []) : shown.plan.uses_machine || [];
+  let uses;
+  if (shown.preview) {
+    if (toPersonal(shown.preview)) {
+      uses = [];
+    } else {
+      uses = shown.preview.rows?.uses_machine || [];
+    }
+  } else {
+    uses = shown.plan.uses_machine || [];
+  }
   drawChoice(uses);
   const rows = shown.preview ? previewRows(shown.preview, allowing()) : planRows(shown.plan, allowing(), shown.kind);
   setHTML(rowsEl, rows.map(row).join(""));
@@ -565,7 +581,14 @@ async function ask(row, route, title, word) {
   // The one button that acts names what it leads to ("Update to 1.3.3"); beside it, the version Go back returns to afterwards
   const back = route === "update" ? p.version_from || p.from : "";
   $("#catalog-note", dialog).textContent = back ? `Go back to ${back} anytime` : "";
-  const label = danger ? `${word} anyway` : p.version ? `${word} to ${p.version}` : word;
+  let label;
+  if (danger) {
+    label = `${word} anyway`;
+  } else if (p.version) {
+    label = `${word} to ${p.version}`;
+  } else {
+    label = word;
+  }
   // The dialog's button has a key of its own: a dialog opened while the check still holds the row's key at work does not open at work too
   slot("primary", actionButton({ key: `catalog-dialog:${row.id}`, verb: "update", label, cls: danger ? "danger" : "primary",
     attrs: why ? `aria-disabled="true" data-why="${esc(why)}"` : "" }));

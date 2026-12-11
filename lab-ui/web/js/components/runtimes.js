@@ -54,7 +54,14 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       ...new Set([...(model?.problems || []), ...(measured?.problems || [])].map((p) => p.message)),
       ...(failure ? [`Sandbox information could not be refreshed. ${failure}`] : []),
       ...(storageFailure ? [`Storage could not be refreshed. ${storageFailure}`] : [])];
-    const progress = model ? (reading ? loading("Refreshing sandboxes") : measuring ? loading("Reading storage") : "") : "";
+    let progress = "";
+    if (model) {
+      if (reading) {
+        progress = loading("Refreshing sandboxes");
+      } else if (measuring) {
+        progress = loading("Reading storage");
+      }
+    }
     setHTML($(".runtime-refresh-status", root), progress);
     setHTML($(".runtime-summary", root), summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : "");
     const refresh = $("[data-runtime-refresh]", root);

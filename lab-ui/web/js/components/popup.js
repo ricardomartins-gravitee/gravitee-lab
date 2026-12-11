@@ -32,8 +32,16 @@ function place(trigger, size, win, { align = "start", minWidth = 0, side: kept =
   const room = { below: win.height - MARGIN - (trigger.bottom + GAP), above: trigger.top - GAP - MARGIN };
   const fits = (side) => size.height <= room[side];
   const more = room.below >= room.above ? "below" : "above";
-  const side = kept && kept !== "over" && fits(kept) ? kept : fits("below") ? "below" : fits("above") ? "above"
-    : room[more] >= MIN ? more : "over";
+  let side = "over";
+  if (kept && kept !== "over" && fits(kept)) {
+    side = kept;
+  } else if (fits("below")) {
+    side = "below";
+  } else if (fits("above")) {
+    side = "above";
+  } else if (room[more] >= MIN) {
+    side = more;
+  }
   const start = align === "end" ? trigger.right - width : trigger.left;
   const left = Math.max(MARGIN, Math.min(start, win.width - MARGIN - width));
   if (side === "over") {

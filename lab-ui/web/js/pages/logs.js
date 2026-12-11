@@ -109,7 +109,7 @@ function levelOf(svc, msg) {
 
 function hue(name) {
   let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360;
   return h;
 }
 
@@ -157,7 +157,7 @@ function marked(msg, re) {
 // A line, or the mark of a restart (muted)
 function lineHtml(e, re) {
   const t = e.ts ? new Date(e.ts) : null;
-  const ts = t && !isNaN(t) ? t.toLocaleTimeString([], { hour12: false }) + "." + String(t.getMilliseconds()).padStart(3, "0") : "";
+  const ts = t && !Number.isNaN(t.getTime()) ? t.toLocaleTimeString([], { hour12: false }) + "." + String(t.getMilliseconds()).padStart(3, "0") : "";
   return `<div class="log-line ${e.mark ? "restarted" : `${e.level}${e.cont ? " cont" : ""}`}"><span class="ts">${ts}</span>` +
     `<span class="svc" style="color:hsl(${hue(e.svc)} 55% 52%)" data-tip="${esc(e.svc)}">${esc(nameOf(e.svc))}</span><span class="msg">${e.mark ? esc(e.msg) : marked(e.msg, re)}</span></div>`;
 }
@@ -187,8 +187,15 @@ export const offersStart = () => !buffer.length && nothing() === NOTHING && !!st
 // that they have none.
 function drawn() {
   empty.hidden = lines.children.length > 0;
-  const html = buffer.length ? emptyHtml() : offersStart() ? `${NOTHING} ${START}` : nothing()
+  let html;
+  if (buffer.length) {
+    html = emptyHtml();
+  } else if (offersStart()) {
+    html = `${NOTHING} ${START}`;
+  } else {
+    html = nothing()
     || (selected.length ? (source && arriving ? loading("Loading") : NO_LINES) : CHOOSE);
+  }
   $("#log-levels").classList.toggle("idle", !selected.length);   // no count before there is something to count
   if (setHTML(empty, html)) {
     paintBusy(empty);
@@ -431,7 +438,7 @@ function init(section) {
   $("#log-download").addEventListener("click", () => {
     const { keep } = shownBy();
     const text = buffer.filter((e) => !e.mark && keep(e)).map((e) => `${e.ts} ${e.svc} ${e.msg}`).join("\n");
-    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replaceAll(/:/g, "")}.log`, new Blob([text], { type: "text/plain" }));
+    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replaceAll(":", "")}.log`, new Blob([text], { type: "text/plain" }));
   });
 }
 

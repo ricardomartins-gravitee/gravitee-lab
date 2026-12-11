@@ -29,7 +29,7 @@ export const fits = (width) => width - MARGINS >= SPLIT_MIN;
 
 // A size asked for, or kept (a number, or the text the browser kept it as), brought within `{min, max}`; `start` when there is none
 function size(wanted, start, { min, max }) {
-  const asked = wanted === null || wanted === "" ? NaN : Number(wanted);
+  const asked = wanted === null || wanted === "" ? Number.NaN : Number(wanted);
   return Math.min(max, Math.max(min, Number.isFinite(asked) ? Math.round(asked) : start));
 }
 
@@ -193,6 +193,6 @@ export const commandOf = (text) => String(text).trimEnd() + "\n";
 // The bytes the server sends of the shell's output, as it sends them (base64), as the text of bytes for the terminal
 export function bytesOf(encoded) {
   const text = atob(encoded), bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.codePointAt(i);
   return bytes;
 }

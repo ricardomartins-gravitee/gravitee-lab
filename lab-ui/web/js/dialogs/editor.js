@@ -397,7 +397,16 @@ function renderState() {
   const section = sectionOf(current), guide = isGuide(current), runs = !!section?.runs && !guide;
   const needed = !changed && runs && !!store.state?.platform.apply.needed;
   // What keeps both buttons from being used is said on both, before what keeps one only
-  const reason = invalid ? (env ? "A required setting is empty" : checking ? "Checking" : "Fix the problems first") : "";
+  let reason = "";
+  if (invalid) {
+    if (env) {
+      reason = "A required setting is empty";
+    } else if (checking) {
+      reason = "Checking";
+    } else {
+      reason = "Fix the problems first";
+    }
+  }
   const held = (other ? `Save or discard ${other} first` : wait) || "";
   drawSaves({
     disabled: !changed || invalid || !!locked,

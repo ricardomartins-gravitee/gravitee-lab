@@ -195,7 +195,14 @@ const nameOf = (unit) => `<strong class="list-name" role="heading" aria-level="3
 function productRow(unit, state) {
   const product = data?.products.find((found) => found.id === unit.id);
   const runs = product?.deployed_state === "running";
-  const text = product ? version(product.deployed, !runs) : data || failed ? NONE : SPIN;
+  let text;
+  if (product) {
+    text = version(product.deployed, !runs);
+  } else if (data || failed) {
+    text = NONE;
+  } else {
+    text = SPIN;
+  }
   const asking = !failed && !!data && !!product && data.pending;
   return { key: `product:${unit.id}`, cls: "dash-row dash-product", html: `
     <span class="dash-name">${dotOf(unit)}${nameOf(unit)}</span>
@@ -245,7 +252,14 @@ function cloudProductRow(unit) {
 // version as saved, Not used; its consoles while it still runs
 function localRow(unit, state) {
   const product = data?.products.find((found) => found.id === unit.id);
-  const text = product?.deployed ? version(product.deployed, true) : unit.version ? version(unit.version, true) : NONE;
+  let text;
+  if (product?.deployed) {
+    text = version(product.deployed, true);
+  } else if (unit.version) {
+    text = version(unit.version, true);
+  } else {
+    text = NONE;
+  }
   const status = statusHtml("off", "Not used", { quiet: true, tip: ["Not used", `${unit.name} runs in Gravitee Cloud: Start all does not start it here`] });
   return { key: `local:${unit.id}`, cls: "dash-row dash-product dash-idle", html: `
     <span class="dash-name">${dotOf(unit)}<span class="list-name">This machine<span class="sr-only">, ${esc(unit.name)}</span></span></span>
@@ -273,7 +287,16 @@ const said = (word) => `<span class="muted">${esc(word)}</span>`;
 function gatewaysCard(found, several) {
   const rows = [];
   for (const { p, g } of found) {
-    const where = several ? (g.envName ? `${g.envName} (${p.name})` : p.name) : g.envName;
+    let where;
+    if (several) {
+      if (g.envName) {
+        where = `${g.envName} (${p.name})`;
+      } else {
+        where = p.name;
+      }
+    } else {
+      where = g.envName;
+    }
     let row = rows.find((one) => one.subject === where);
     if (!row) rows.push(row = { subject: where, lines: [] });
     row.lines.push([{ who: g.name }, g.st.word]);
@@ -659,7 +682,14 @@ function level(used) {
 function paintValues() {
   const last = down() || silent() ? null : live.at(-1);
   for (const [id, column] of Object.entries(CHARTS)) {
-    const text = last ? (id === "cpu" ? percent(last[column]) : size(last[column], true)) : "—";
+    let text = "—";
+    if (last) {
+      if (id === "cpu") {
+        text = percent(last[column]);
+      } else {
+        text = size(last[column], true);
+      }
+    }
     const tone = id === "memory" && last ? level(last[column]) : "";
     for (const el of $$(`[data-value="${id}"]`, page)) {   // the strip's and the line's
       if (el.textContent !== text) el.textContent = text;

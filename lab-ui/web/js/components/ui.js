@@ -375,7 +375,14 @@ document.addEventListener("keydown", (e) => {
   } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
     // The arrows move through its entries, as in the picker; Home and End go to the first and the last
     const items = $$("#menu .menu-item:not(:disabled)"), at = items.indexOf(document.activeElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : at + (e.key === "ArrowDown" ? 1 : -1);
+    let next;
+    if (e.key === "Home") {
+      next = 0;
+    } else if (e.key === "End") {
+      next = items.length - 1;
+    } else {
+      next = at + (e.key === "ArrowDown" ? 1 : -1);
+    }
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, next))]?.focus();
   }
@@ -414,7 +421,14 @@ export function openButton(links, menu, { text = false, named = false } = {}) {
   const [link] = links;
   if (!link) return text || named ? "" : GAP;
   const cls = named || text ? "btn" : "icon-btn";
-  const face = named ? `${icon("external")}Open ${esc(link.label)}` : text ? "Open" : icon("external");
+  let face;
+  if (named) {
+    face = `${icon("external")}Open ${esc(link.label)}`;
+  } else if (text) {
+    face = "Open";
+  } else {
+    face = icon("external");
+  }
   if (links.length > 1) return `<button class="${cls}" data-open="${esc(menu)}" data-tip="Open" aria-label="Open" aria-haspopup="true">${text ? face + icon("chevron") : face}</button>`;
   return link.up
     ? `<a class="${cls}" href="${esc(safeHref(link.url))}" target="_blank" rel="noopener" data-tip="Open ${esc(link.label)}" aria-label="Open ${esc(link.label)}">${face}</a>`
@@ -608,7 +622,16 @@ const popover = (lines) => lines.length > 1 || tooLong(String(lines[0] ?? ""));
 // the column would otherwise repeat).
 export function tipHtml(inner, line, cls = "", label = "", { title = true, said = "", short = false } = {}) {
   const lines = typeof line === "object" && !Array.isArray(line) ? null : [].concat(line);
-  const card = lines ? (popover(lines) ? cardOf(lines, title) : null) : line;
+  let card;
+  if (lines) {
+    if (popover(lines)) {
+      card = cardOf(lines, title);
+    } else {
+      card = null;
+    }
+  } else {
+    card = line;
+  }
   // A card titled with the name of its control is said once: the name, then the rest of the card
   const told = lines && label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
   const words = said || (told ? told.map((one, i) => (i < told.length - 1 ? one.replace(/\.$/, "") : one)).join(". ")
@@ -729,7 +752,12 @@ export function behindWhy({ behind }) {
 // in the words of a sentence. `more`: lines the card says after its causes, of what the badge stands in front of (a newer version of a
 // product, which its Status would say otherwise).
 export function applyBadge(reason, causes = null, more = []) {
-  const found = Array.isArray(causes) && causes.length ? rowCard(causes) : causes && !Array.isArray(causes) ? causes : null;
+  let found = null;
+  if (Array.isArray(causes) && causes.length) {
+    found = rowCard(causes);
+  } else if (causes && !Array.isArray(causes)) {
+    found = causes;
+  }
   const card = found && more.length ? { ...found, rows: [...found.rows, { lines: more }] } : found;
   const reasons = [...[].concat(reason).filter(Boolean), ...(card ? more.map((line) => partSaid(line)) : [])];
   const said = reasons.map((one, i, all) => (i < all.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
@@ -901,7 +929,12 @@ export function noteBadge(x) {
   const look = `pill note ${x.note_tone || ""}`.trim(), more = x.note_title && x.note_title !== x.note ? x.note_title : "";
   // What it says beyond its label: a card of its causes (the versions it needs, the settings it lacks), a sentence under its label
   // when it is long, else one line
-  const card = x.note_causes?.length ? needCard(x) : tooLong(more) ? { title: x.note, text: more } : null;
+  let card = null;
+  if (x.note_causes?.length) {
+    card = needCard(x);
+  } else if (tooLong(more)) {
+    card = { title: x.note, text: more };
+  }
   const words = `<span class="pill-text">${esc(x.note)}</span>`, tip = tipAttrs(more, card), go = `${words}${icon("arrow-right")}`;
   if (x.note_target) return `<a class="${look}" href="${esc(hrefOf(x.note_target))}"${tip}>${go}</a>`;
   if (x.note_file) return `<button type="button" class="${look}" ${LICENSE_FORM}${tip}>${go}</button>`;
@@ -949,7 +982,14 @@ export function containerActions(name, service, { attribute = "data-act" } = {})
     st.running ? "stop" : !seed && service.on && st.key !== "done" && "start"];
   return actions.map((act) => {
     if (!act) return GAP;
-    const label = act === "logs" ? "Logs" : act === "restart" ? "Restart" : act === "start" ? "Start" : "Stop";
+    let label = "Stop";
+    if (act === "logs") {
+      label = "Logs";
+    } else if (act === "restart") {
+      label = "Restart";
+    } else if (act === "start") {
+      label = "Start";
+    }
     const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`)}"`;
     if (act === "logs") return `<button class="icon-btn" ${attrs}>${icon("logs")}</button>`;
     return actionButton({ key, verb: act === "restart" ? act : ["stop", "start"], icon: act === "start" ? "play" : act,
@@ -1414,7 +1454,7 @@ function paint(b, { act, flash: ended }) {
     $(".pbtn-text > span > :last-child", side).textContent = ended.word;
   } else if (leaving) {
     // Its face fades back while the working face still says how it went, then the working face is made ready for the next action
-    const swap = parseFloat(getComputedStyle(b).getPropertyValue("--swap")) * 1000 || 0;
+    const swap = Number.parseFloat(getComputedStyle(b).getPropertyValue("--swap")) * 1000 || 0;
     b.classList.add("leaving");
     b._leave = setTimeout(() => unsay(b), swap);
   } else unsay(b);

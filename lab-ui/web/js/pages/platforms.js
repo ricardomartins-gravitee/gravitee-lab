@@ -98,7 +98,12 @@ function primary(p, env, st) {
   const data = `data-do="${action.do}" data-p="${esc(p.id)}" data-env="${esc(env.id)}"`;
   if (["start-gateway", "stop-gateway"].includes(action.do)) {
     const swap = action.do === "start-gateway" && !st.gateway.here ? holder(p, checks.get(p.id), env.id) : "";
-    const said = action.disabled ? `aria-disabled="true" data-why="${esc(action.reason)}"` : swap ? `data-tip="${esc(`Stops the gateway of ${swap}`)}"` : "";
+    let said = "";
+    if (action.disabled) {
+      said = `aria-disabled="true" data-why="${esc(action.reason)}"`;
+    } else if (swap) {
+      said = `data-tip="${esc(`Stops the gateway of ${swap}`)}"`;
+    }
     // Its Stop runs by the project's name and reads no file: it does not wait for an entry of the on file, as the gateway's own does
     const busyAttr = action.do === "stop-gateway" ? 'data-busy="name"' : "data-busy";
     return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: action.label, cls: "plat-primary",
@@ -172,7 +177,12 @@ function gatewayAction(p, g) {
   }
   if (!(g.here || g.kept)) return "";
   const swap = g.here ? "" : holder(p, checks.get(p.id), g.env?.id);
-  const said = unlicensed(addon) ? `aria-disabled="true" data-why="${esc(addon.note)}"` : swap ? `data-tip="${esc(`Stops the gateway of ${swap}`)}"` : "";
+  let said = "";
+  if (unlicensed(addon)) {
+    said = `aria-disabled="true" data-why="${esc(addon.note)}"`;
+  } else if (swap) {
+    said = `data-tip="${esc(`Stops the gateway of ${swap}`)}"`;
+  }
   return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: "Start gateway", cls: "plat-primary", attrs: `data-busy ${data("start", "Start gateway")} ${said}` });
 }
 

@@ -127,8 +127,14 @@ const standaloneEntry = (x) => ({ label: "Export for Docker Compose", ...held(""
 const exportStandalone = (x) => planned(x, "export", `/api/playgrounds/${x.id}/standalone`, (plan) => {
   // The features of the license by name while they fit a line, else how many: the README of the folder names each
   const features = plan.license || [];
-  const license = !features.length ? "A license" : features.length <= 2 ? `A license with ${features.join(", ")}`
-    : `A license with ${features.length} features`;
+  let license;
+  if (!features.length) {
+    license = "A license";
+  } else if (features.length <= 2) {
+    license = `A license with ${features.join(", ")}`;
+  } else {
+    license = `A license with ${features.length} features`;
+  }
   const rows = [
     { label: "Runs", items: plan.runs || [] },
     { label: "Leaves out", items: [...(plan.leaves_out || []), "The Lab UI", "Its settings", "The license"], note: true },
@@ -197,7 +203,7 @@ const menuOf = (x) => x.runtime?.parent ? [runtimeManagerEntry(x), ...runtimeAct
 
 // A file the server made, as base64, saved where the browser saves downloads
 function save(name, data) {
-  download(name, new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "application/zip" }));
+  download(name, new Blob([Uint8Array.from(atob(data), (c) => c.codePointAt(0))], { type: "application/zip" }));
 }
 export const deleteEntry = (x) => ({ label: "Delete", danger: true, ...held(x.held?.delete), onSelect: () => deleteItem(x) });
 
@@ -555,7 +561,7 @@ function fixButton(fix) {
 // it, at the row of the version the line is about when it names its variable. Escaped first: nothing of the file
 // becomes markup but those two.
 const helpHtml = (text, variable) => esc(text).replaceAll(/`([^`]+)`/g, "<code>$1</code>")
-  .replaceAll(/the Images page/g, `<a class="text-link" href="#/images${variable ? "/" + esc(variable) : ""}">the Images page</a>`);
+  .replaceAll("the Images page", `<a class="text-link" href="#/images${variable ? "/" + esc(variable) : ""}">the Images page</a>`);
 
 // A line's name leads to the item it names, unless that is the playground on screen
 const elsewhere = (target) => target && !(target.kind === "playground" && target.id === shown);
@@ -706,7 +712,16 @@ function progress(item, job) {
   const ended = job.done, failed = ended && job.error !== "Canceled";
   const seconds = (from, to) => (to ? `<span class="sub">${Math.round(to - from)} s</span>` : `<span class="sub" data-since="${esc(from)}"></span>`);
   const rows = job.phases.map((p, i) => {
-    const cls = i < job.phases.length - 1 ? "done" : ended ? (failed ? "failed" : "canceled") : "current";
+    let cls = "current";
+    if (i < job.phases.length - 1) {
+      cls = "done";
+    } else if (ended) {
+      if (failed) {
+        cls = "failed";
+      } else {
+        cls = "canceled";
+      }
+    }
     return `<li class="pg-phase ${cls}">
       <span class="pg-phase-icon">${cls === "done" ? icon("check") : ended ? icon("close") : '<span class="spinner"></span>'}</span>
       <div><strong>${esc(p.name)}</strong>

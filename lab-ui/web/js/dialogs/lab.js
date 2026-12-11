@@ -89,7 +89,14 @@ function draw() {
   if (setHTML($("#lab-status", dialog), statusHtml(lab, versions))) paintActions(dialog);
   const list = from ? picked(versions, { ...lab, version: going }, from) : picked(versions, lab, shown.since);
   const all = releases.url ? `<a class="text-link" href="${esc(releases.url)}" target="_blank" rel="noopener">All releases${icon("external")}</a>` : "";
-  const title = list.length ? (shown.since || from || lab.update ? "What's new" : "In this version") : "";
+  let title = "";
+  if (list.length) {
+    if (shown.since || from || lab.update) {
+      title = "What's new";
+    } else {
+      title = "In this version";
+    }
+  }
   // What the versions change, under the card when there is some; where every release is listed, in the foot, beside Close
   $("#lab-whatsnew", dialog).hidden = !title;
   $("#lab-notes-head", dialog).textContent = title;
@@ -200,8 +207,14 @@ export function paintLab() {
   button.hidden = !lab;
   setHTML(button, waiting ? `${icon("download")}<span>Update</span>` : `<span>${esc(version)}</span>`);
   button.classList.toggle("update", waiting);
-  const tip = waiting ? `Gravitee Lab ${lab.latest} is available` : lab?.version ? `Gravitee Lab ${lab.version}`
-    : lab?.commit ? `Development version ${lab.commit}` : "Gravitee Lab";
+  let tip = "Gravitee Lab";
+  if (waiting) {
+    tip = `Gravitee Lab ${lab.latest} is available`;
+  } else if (lab?.version) {
+    tip = `Gravitee Lab ${lab.version}`;
+  } else if (lab?.commit) {
+    tip = `Development version ${lab.commit}`;
+  }
   button.dataset.tip = tip;
   button.setAttribute("aria-label", tip);
   dot.hidden = !waiting;

@@ -881,7 +881,7 @@ def _folder_index(path):
         for one in problems:
             complain(f"catalog.yml: {one.message}")
         if not problems:
-            complain("catalog.py: no index was made: " + re.sub(r"^the items: |, so the units were not read$", "", notes[-1]))
+            complain("catalog.py: no index was made: " + notes[-1].removeprefix("the items: ").removesuffix(", so the units were not read"))
         return None
     needs = _needs(ns, summary)
     with check.temporary_link(path, ns, needs), check.scrubbed():

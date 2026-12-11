@@ -101,7 +101,12 @@ function gatewayState(gateway, addon, late) {
     // Its own note says what keeps it from running as it should, in its tone: a license it lacks, settings it lacks (its action is
     // then Settings), a failure
     if (addon.note && ["warn", "err"].includes(addon.note_tone)) {
-      const own = unlicensed(addon) ? "license" : addon.note_causes?.some((cause) => cause.kind === "unset") ? "settings" : "issue";
+      let own = "issue";
+      if (unlicensed(addon)) {
+        own = "license";
+      } else if (addon.note_causes?.some((cause) => cause.kind === "unset")) {
+        own = "settings";
+      }
       const more = addon.note_title && addon.note_title !== addon.note ? [addon.note_title] : [];
       // The card the add-on's own badge opens, wherever its note is said: the settings it lacks as chips, where they are set
       return { key: own, dot: addon.note_tone === "err" ? "issue" : "warn", word: addon.note, tip: noteCard(addon) || (more.length ? [addon.note, ...more] : lines(gateway)) };
@@ -230,7 +235,14 @@ export function environmentStatus(platform, check, env, { late = false } = {}) {
   const addon = addonOf(platform), gap = addon ? null : gatewayGap(platform.kind), found = gatewaysIn(check, env);
   const main = found.find((gateway) => gateway.here || gateway.kept || gateway.connection === "CONNECTED") || null;
   const lost = check?.orphan?.environmentId === env.id && !main ? check.orphan : null;
-  const own = main ? gatewayState(main, addon, late) : lost ? orphanState(addon) : { key: "none", dot: "", word: "Not created", tip: [] };
+  let own;
+  if (main) {
+    own = gatewayState(main, addon, late);
+  } else if (lost) {
+    own = orphanState(addon);
+  } else {
+    own = { key: "none", dot: "", word: "Not created", tip: [] };
+  }
   // With nothing to run a gateway here, what another machine runs is still said; the rest is the lack of an add-on
   const state = gap && own.key !== "elsewhere" ? gapState(platform, gap) : own, bare = state !== own;
   // It answers where it runs: not while it is stopped, or waits for a license
@@ -323,6 +335,13 @@ export function deployCell(st, created = () => []) {
   const missing = deploy.key === "gateway" && ["none", "orphan"].includes(gateway.key);
   const word = deployed.length ? st.summary : deploy.soon || missing ? deploy.note : deploy.word;
   const rest = [deploy.word !== word && deploy.word, ...deploy.tip, ...items].filter((line, i, all) => line && all.indexOf(line) === i);
-  const tip = deploy.key === "unset" && !deployed.length ? TERMS.token : rest.length ? [word, ...rest] : [];
+  let tip;
+  if (deploy.key === "unset" && !deployed.length) {
+    tip = TERMS.token;
+  } else if (rest.length) {
+    tip = [word, ...rest];
+  } else {
+    tip = [];
+  }
   return statusHtml(deploy.dot, word, { tip, quiet: ["unset", "gateway"].includes(deploy.key) && !deployed.length });
 }
