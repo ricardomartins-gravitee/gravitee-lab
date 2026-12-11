@@ -235,7 +235,7 @@ function renderPacks() {
   const owned = packs.filter((p) => !p.extra && included(p));
   const via = (f) => owned.filter((p) => p.features.includes(f)).map((p) => p.name);
   const covered = (p) => !included(p) && complete(p);
-  const coveredBy = (p) => [...new Set(p.features.flatMap(via))].sort();
+  const coveredBy = (p) => [...new Set(p.features.flatMap(via))].sort((a, b) => a.localeCompare(b));
 
   const shown = packs
     .filter((p) => filter === "all" || (filter === "included") === complete(p))

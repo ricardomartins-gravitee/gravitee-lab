@@ -284,7 +284,7 @@ def ask_all(urls: Sequence[str], fetch: Callable, clock: Callable = time.monoton
     for url in urls:
         by_host.setdefault((urlsplit(url).hostname or "").lower(), []).append(url)
     started = clock()
-    results: Dict[str, Optional[Answer]] = {url: None for url in urls}
+    results: Dict[str, Optional[Answer]] = dict.fromkeys(urls)
     lock = threading.Lock()
 
     def one_host(group: List[str]) -> None:

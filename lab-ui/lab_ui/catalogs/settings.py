@@ -1382,7 +1382,7 @@ def apply(repo: str, runner: Callable, findings: list, yes: bool) -> List[Applie
 # ---------------------------------------------------------------- output
 
 def summary(findings) -> Dict[str, int]:
-    count = {status: 0 for status in STATUSES}
+    count = dict.fromkeys(STATUSES, 0)
     for finding in findings:
         count[finding.status] += 1
     return {status: number for status, number in count.items() if number}
