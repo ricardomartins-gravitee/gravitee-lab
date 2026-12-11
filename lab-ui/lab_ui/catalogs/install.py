@@ -159,10 +159,28 @@ def _owner(path) -> Optional[str]:
     return first if _NS.fullmatch(first) else None
 
 
+def _make_child_dir(fd: int, part: str) -> int:
+    """Open a new catalog directory without undoing the user's group or other umask settings."""
+    try:
+        os.mkdir(part, 0o755, dir_fd=fd)
+    except FileExistsError:
+        return os.open(part, _DIR, dir_fd=fd)
+    below = os.open(part, _DIR, dir_fd=fd)
+    try:
+        mode = stat.S_IMODE(os.fstat(below).st_mode)
+        if mode & 0o700 != 0o700:
+            os.fchmod(below, mode | 0o700)
+    except BaseException:
+        os.close(below)
+        raise
+    return below
+
+
 def _open_dir(root, parts, create, follow_root=False) -> Optional[int]:
     """A descriptor for the folder `root/parts`, every component opened without following a link, so that what a
-    container planted in a state folder can never redirect a write. The missing ones are made 0755 when `create` (None
-    when they are not and it is not). A link or a file where a folder must be is `Unsafe`. The caller closes it."""
+    container planted in a state folder can never redirect a write. When `create`, make missing folders with
+    owner access and group/other access limited by the umask. Otherwise return None for a missing folder. A link or
+    a file where a folder must be is `Unsafe`. The caller closes it."""
     flags = _DIR if not follow_root else _DIR & ~os.O_NOFOLLOW
     try:
         fd = os.open(os.fspath(root), flags)
@@ -180,12 +198,7 @@ def _open_dir(root, parts, create, follow_root=False) -> Optional[int]:
                 if not create:
                     os.close(fd)
                     return None
-                try:
-                    os.mkdir(part, 0o755, dir_fd=fd)
-                except FileExistsError:
-                    pass
-                below = os.open(part, _DIR, dir_fd=fd)
-                os.fchmod(below, 0o755)   # whatever the umask: the Lab UI writes a .env beside a unit
+                below = _make_child_dir(fd, part)
             except OSError as error:   # a link (ELOOP) or a file (ENOTDIR)
                 raise Unsafe(f"{part} is not a folder: {error.strerror}", _owner(root)) from None
             os.close(fd)
@@ -444,8 +457,8 @@ def _write_stage(target, store_path, kept) -> Dict[str, str]:
     folder it made; a stop (not an error) leaves it, which is what the sweeper is for."""
     _remove_tree(target)
     os.makedirs(os.path.dirname(os.fspath(target)), exist_ok=True)
-    os.mkdir(target, 0o755)
-    os.chmod(target, 0o755)
+    os.mkdir(target, 0o700)
+    os.chmod(target, 0o700)
     ordered = sorted(kept, key=lambda entry: (entry.path != manifest.FILE, entry.path))
     shas = {}
     try:
@@ -1298,8 +1311,8 @@ def _apply(ns, kept, label, prepared):
     root, old, wanted = registry.install_dir(ns), registry.read_manifest(ns), {entry.path: entry for entry in kept}
     _step(f"{label}:apply")
     if _lstat(root) is None:
-        os.mkdir(root, 0o755)
-        os.chmod(root, 0o755)
+        os.mkdir(root, 0o700)
+        os.chmod(root, 0o700)
     elif not _real_dir(root):
         raise Unsafe("the install is not a folder", ns)
     gone = sorted(set(old["files"]) - set(wanted)) if old else []

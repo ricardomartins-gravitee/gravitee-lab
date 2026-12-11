@@ -15,8 +15,8 @@ For each unit the trust policy judged OK (`ci.load`, the same reading the build 
    the smoke never gives), a license (`x-gravitee.requires.license`) or a remote platform (`x-gravitee.gateway`: it runs the
    gateway of a platform, and works only with that platform's token) is **not tried**: said (SM03, a warning) and never taken for a
    pass, the convention of the engine's `e2e.py`, whose exit code 2 is "not tried".
-3. The bind directories the unit keeps its state in (`.state/` inside its own folder) are made, mode 777, as the Lab's `make init`
-   did, then `docker compose -p catalog-smoke-<unit> -f docker-compose.yml -f on.yml up -d --wait --wait-timeout 240 --no-build
+3. Writable bind mounts use a fresh tmpfs at each target so that a non-root container can write without access to host state.
+   Then `docker compose -p catalog-smoke-<unit> -f docker-compose.yml -f on.yml up -d --wait --wait-timeout 240 --no-build
    --pull missing --no-deps <services>` runs in a temporary project of this process in which the catalog is linked (the way `check`
    reads a folder: nothing is linked into the Lab and nothing of it is written), with the build environment of 5.5. The services
    start in waves, one for each level of `depends_on` among them, so that a service never starts before what it waits for. A unit
@@ -41,7 +41,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import time
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -62,8 +61,6 @@ UP_TIMEOUT = 900    # seconds for one `up`: the wait, and what is pulled before 
 LOG_LINES = 60      # lines of the log of a container that is not up
 SEED = "seed"
 ROLE = "io.gravitee.role"
-STATE = ".state"
-STATE_FOLDERS = 100   # the most state folders a unit has made for it: a handful is what a unit names
 PROJECT = "catalog-smoke"
 NAME_LIMIT = 63
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -217,57 +214,6 @@ def project_name(unit: Loaded) -> str:
     return name if len(name) <= NAME_LIMIT else f"{PROJECT}-{hashlib.sha256(unit.key.encode()).hexdigest()[:12]}"
 
 
-def state_folders(unit: Loaded, services: Sequence[str]) -> List[str]:
-    """The folders below the `.state` of the unit that its started services bind, relative to the unit's folder (`.state`,
-    `.state/data`): the only place a unit may write in its own folder (T12). The resolved JSON names them as they were when it was
-    read, in a project of that moment, so what is taken is the part after the unit's own folder. At most STATE_FOLDERS, each once."""
-    marker = "/" + os.path.dirname(unit.file) + "/"
-    found: Dict[str, None] = {}
-    config = unit.config.get("services") if isinstance(unit.config, dict) else None
-    for name in services:
-        service = (config or {}).get(name)
-        for volume in (service.get("volumes") if isinstance(service, dict) else None) or ():
-            source = volume.get("source") if isinstance(volume, dict) and volume.get("type") == "bind" else None
-            if not isinstance(source, str) or marker not in source:
-                continue
-            rest = source.split(marker, 1)[1].rstrip("/")
-            parts = rest.split("/")
-            if parts[0] == STATE and all(re.fullmatch(r"[A-Za-z0-9._+-]+", part) and part not in (".", "..") for part in parts):
-                found[rest] = None
-                if len(found) >= STATE_FOLDERS:
-                    return sorted(found)
-    return sorted(found)
-
-
-def make_state(unit: Loaded, wanted: Sequence[str]) -> List[str]:
-    """Makes (mode 777, as `make init` did, so that a container that does not run as root can write) the folders of `wanted` below
-    the unit's real folder, and answers the ones it made. It never follows a link and never leaves the folder: a name that is a
-    link, or a file, is left as it is (Compose will say what it makes of it)."""
-    made: List[str] = []
-    base = unit.folder
-    if not base or not os.path.isdir(base):
-        return made
-    for rest in wanted:
-        here = base
-        for part in rest.split("/"):
-            here = os.path.join(here, part)
-            try:
-                info = os.lstat(here)
-            except FileNotFoundError:
-                try:
-                    os.mkdir(here, 0o777)
-                    os.chmod(here, 0o777)
-                    made.append(os.path.relpath(here, base))
-                except OSError:
-                    break
-                continue
-            except OSError:
-                break
-            if not stat.S_ISDIR(info.st_mode):   # (lstat: a link is not a folder, whatever it points to)
-                break
-    return made
-
-
 # ---------------------------------------------------------------------------------------------------------------------
 # The project the services start in
 # ---------------------------------------------------------------------------------------------------------------------
@@ -294,14 +240,11 @@ def project_session(folder: str):
                     paths.CATALOG_FILES[unit.kind].format(ns=ns, name=unit.name)])], environ=compose.build_environment())
                 selected = {name for wave in select(unit).waves for name in wave}
                 value["services"] = {name: service for name, service in value["services"].items() if name in selected}
-                for service_name, service in value["services"].items():
+                for service in value["services"].values():
                     service.pop("container_name", None)
                     for index, mount in enumerate(service.get("volumes", [])):
                         if mount.get("type") == "bind" and not mount.get("read_only"):
-                            # A smoke starts fresh; never give it the catalog's existing .state.
-                            rest = f".state/{unit.kind}-{unit.name}/{service_name}-{index}"
-                            make_state(unit._replace(folder=str(linked.root)), [rest])
-                            mount["source"] = str(Path(linked.root) / rest)
+                            service["volumes"][index] = {"type": "tmpfs", "target": mount["target"]}
                 target = Path(linked.root) / ("smoke-" + unit.kind + "-" + unit.name + ".json")
                 paths.write_atomic(target, json.dumps(value))
                 configs[unit.key] = value, target

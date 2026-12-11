@@ -1352,8 +1352,8 @@ def _folders(roots):
 
 
 def _make(root, parts):
-    """Makes the folders `parts` below `root`, one at a time, as the user with mode 0755. A part that is a link, or a file,
-    ends it, and nothing is replaced: what is made is below `root` and nowhere else. Answers the folders made."""
+    """Makes the folders `parts` below `root`, one at a time, with mode 0755 limited by the user's umask. A link or a file ends it,
+    and nothing is replaced. Answers the folders made."""
     here, made = root, []
     for part in parts:
         here = os.path.join(here, part)
@@ -1362,7 +1362,6 @@ def _make(root, parts):
         except FileNotFoundError:
             try:
                 os.mkdir(here, 0o755)
-                os.chmod(here, 0o755)   # whatever the umask took
             except (OSError, ValueError):
                 return made
             made.append(here)
