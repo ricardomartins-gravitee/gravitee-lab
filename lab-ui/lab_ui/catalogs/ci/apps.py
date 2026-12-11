@@ -131,6 +131,15 @@ def lines_of(results: Sequence[Result]) -> List[str]:
     return out
 
 
+def ci_summary(results: Sequence[Result]) -> str:
+    """The app test table and the output of failures for the CI summary."""
+    summary = "### Tests of the apps\n\n" + (table(results) if results else "No app to test.\n")
+    for each in results:
+        if each.outcome.status == "failed":
+            summary += f"\nThe last {TAIL} lines of the tests of `{cell(each.app)}`:\n\n" + fence(tail(each.outcome.output, TAIL))
+    return summary
+
+
 @entry
 def main(argv, out, err, **seams) -> int:
     """`ci test`. Exit 1 when the tests of an app failed, 2 when this machine cannot run them (no Docker, an image that was not
@@ -168,10 +177,5 @@ def main(argv, out, err, **seams) -> int:
             lines = tail(each.outcome.output, TAIL)
             out.write(f"The last {len(lines)} lines of the tests of {report.printable(each.app)}:\n")
             out.write(report.untrusted_text("\n".join(lines) + "\n"))
-    extra = ""
-    if args.ci:
-        extra = "### Tests of the apps\n\n" + (table(results) if results else "No app to test.\n")
-        for each in results:
-            if each.outcome.status == "failed":
-                extra += f"\nThe last {TAIL} lines of the tests of `{cell(each.app)}`:\n\n" + fence(tail(each.outcome.output, TAIL))
+    extra = ci_summary(results) if args.ci else ""
     return conclude(problems, args, out, "make ci", title="Test the apps", extra=extra)
