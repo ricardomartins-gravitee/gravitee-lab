@@ -518,7 +518,7 @@ def send_each(api, source, changed):
 
 def catalog_id(text):
     """What the console makes of a name to give an entity an id when a catalog entry has no slug."""
-    return re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9._-]+", "-", str(text).lower())) if text else ""
+    return re.sub(r"[^a-z0-9._-]+", "-", str(text).lower()).strip("-") if text else ""
 
 
 def first(*values):

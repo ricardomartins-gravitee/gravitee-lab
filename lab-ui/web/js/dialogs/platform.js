@@ -8,7 +8,7 @@
 // it. Cancel and Escape drop what was typed. A form stays open until the server answered, so that a refusal shows in it, and its secrets
 // are cleared as it closes. A form opened for one environment says so in its title and does not ask which one.
 
-import { $, $$, esc, icon, api, store, setHTML } from "../core.js";
+import { $, $$, esc, icon, api, store, setHTML, trimSlashes } from "../core.js";
 import { toast, tipHtml } from "../components/ui.js";
 import { TERMS, preferred } from "../platform/environments.js";
 import { dialogOf, formDialog, field, note } from "./form.js";
@@ -168,7 +168,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const REGISTER = "https://eu.cloud.gravitee.io/?createUser=true";   // a new Gravitee Cloud account
 // Where the Cloud Tokens of a connected account are made: its own page of the Cloud, else the Cloud's address
 const cloudTokensUrl = (platform) => {
-  const base = (platform.url || FIRST.url).replace(/\/+$/, ""), hrid = platform.account?.hrid;
+  const base = trimSlashes((platform.url || FIRST.url)), hrid = platform.account?.hrid;
   return hrid ? `${base}/cloud/accounts/${encodeURIComponent(hrid)}/settings/cloud-tokens` : base;
 };
 const consoleLink = (id) => `<a class="btn" id="${id}" href="${esc(FIRST.url)}" target="_blank" rel="noopener">${icon("external")}Open Gravitee Cloud</a>`;

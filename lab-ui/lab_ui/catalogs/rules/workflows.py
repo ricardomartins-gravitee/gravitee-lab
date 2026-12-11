@@ -799,7 +799,6 @@ _SHELL_VARIABLE = re.compile(r"\$\{?(?:SHELL|BASH)\}?\Z")
 _PIPE = re.compile(r"\|&?")
 _PIECES = re.compile(r";|&&|\|\||\n")
 _QUOTED = re.compile(r"\"[^\"]{0,2000}\"|'[^']{0,2000}'")    # a `;` inside quotes is a letter of a word, and ends no pipeline
-_GROUP_END = re.compile(r"[^|]*[})][^|]*\|")     # a group closes before the first pipe
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=", flags=re.ASCII)
 _VERSION = re.compile(r"\d[0-9.]*\Z", flags=re.ASCII)
 _QUOTES = re.compile(r"['\"\\]")
@@ -873,8 +872,10 @@ def downloads_into_a_shell(text: str) -> bool:
         found = _DOWNLOAD.search(piece)
         if found is None:
             # `{ curl x; } | sh` and `(curl x; echo) | sh`: the pipe is after the `;` that ends the download
-            if downloaded and _GROUP_END.match(piece) and any(_runs_a_shell(stage) for stage in _PIPE.split(piece)[1:]):
-                return True
+            before_pipe, pipe, _ = piece.partition("|")
+            if downloaded and pipe and ("}" in before_pipe or ")" in before_pipe):
+                if any(_runs_a_shell(stage) for stage in _PIPE.split(piece)[1:]):
+                    return True
             continue
         downloaded = True
         substitution = _SUBSTITUTION.search(piece)

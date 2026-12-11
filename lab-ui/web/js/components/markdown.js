@@ -137,13 +137,16 @@ function withCopies(page) {
 
 // A word with a hyphen in a copy field, an id such as ORD-5007, is one word to read, in bold or in code too: it moves to the next
 // line whole, and breaks only when it is longer than the field (pages.css). What the button copies is the text, unchanged.
-const HYPHENATED = /\S*\w-\w\S*/g;
+const HYPHENATED = /\w-\w/;
 function withWholeWords(text) {
   for (const node of [...text.childNodes]) {
     if (node.nodeType === 1) withWholeWords(node);
-    if (node.nodeType !== 3 || !node.data.match(HYPHENATED)) continue;
+    if (node.nodeType !== 3 || !HYPHENATED.test(node.data)) continue;
     const words = document.createElement("span");
-    words.innerHTML = esc(node.data).replaceAll(HYPHENATED, (word) => `<span class="guide-word">${word}</span>`);
+    words.innerHTML = node.data.split(/(\s+)/).map((word) => {
+      const text = esc(word);
+      return HYPHENATED.test(word) ? `<span class="guide-word">${text}</span>` : text;
+    }).join("");
     for (const part of [...words.childNodes]) text.insertBefore(part, node);
     node.remove();
   }
@@ -191,9 +194,11 @@ function withLines(page) {
     const glue = Object.assign(document.createElement("span"), { className: "guide-glue", innerHTML: svg });
     const first = action.firstChild;
     if (first?.nodeType === 3) {
-      const [, word, rest] = first.data.match(/^(\s*\S*)([\s\S]*)$/);
-      glue.append(word);
-      first.data = rest;
+      const start = first.data.search(/\S/);
+      const wordLength = start < 0 ? -1 : first.data.slice(start).search(/\s/);
+      const end = wordLength < 0 ? first.data.length : start + wordLength;
+      glue.append(first.data.slice(0, end));
+      first.data = first.data.slice(end);
       action.prepend(glue);
     } else {
       action.prepend(glue);

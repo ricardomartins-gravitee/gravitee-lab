@@ -188,7 +188,7 @@ export function terminalReason({ live, name, terminal }) {
 }
 
 // What a block of the guide types into the shell: its lines, the last one ended too, so that it runs
-export const commandOf = (text) => String(text).replace(/\s+$/, "") + "\n";
+export const commandOf = (text) => String(text).trimEnd() + "\n";
 
 // The bytes the server sends of the shell's output, as it sends them (base64), as the text of bytes for the terminal
 export function bytesOf(encoded) {

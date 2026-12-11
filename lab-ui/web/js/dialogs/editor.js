@@ -87,7 +87,7 @@ const sectionOf = (path) => sections?.find((s) => s.files.some((f) => f.path ===
 
 // The item whose compose file or guide a path is, from the state: {item, display}, `display` being the path the person reads, relative to
 // its catalog (the item's `display_file`), never the one on this machine. Its settings (.env) are the machine's and belong to no catalog.
-const guideOf = (file) => file.replace(/[^/]+$/, "guide.md");
+const guideOf = (file) => (file.endsWith("/") ? file : file.slice(0, file.lastIndexOf("/") + 1) + "guide.md");
 function itemOf(path) {
   const { playgrounds = [], setups = [], addons = [] } = store.state || {};
   for (const item of [...playgrounds, ...setups, ...addons]) {

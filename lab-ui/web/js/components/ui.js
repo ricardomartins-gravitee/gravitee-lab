@@ -5,7 +5,7 @@
 // redraw, copy buttons, stars, the link to the catalog an item comes from, what the lists say while their content is on its way
 // or missing, the dot of the Catalogs entry of the menu, the zone a file is chosen or dropped on, and the menu's logo in a dialog
 
-import { $, $$, esc, icon, setHTML, api, store, router, drafts, hrefOf, bareTag, catalogRows } from "../core.js";
+import { $, $$, esc, icon, setHTML, api, store, router, drafts, hrefOf, bareTag, catalogRows, trimSlashes } from "../core.js";
 import { Popup } from "./popup.js";
 
 // The dialogs in the order they were opened in. The top layer stacks a modal dialog over every one opened before it, wherever it is in the
@@ -442,7 +442,7 @@ export const unopened = (link) => (dockerDown() ? store.state.wait : `${link.lab
 // consoles of one port read apart (":8085/next", ":8085")
 function whereOf(link) {
   let path = "";
-  try { path = new URL(link.url).pathname.replace(/\/+$/, ""); } catch { /* no address: its port alone */ }
+  try { path = trimSlashes(new URL(link.url).pathname); } catch { /* no address: its port alone */ }
   return `:${link.port}${path}`;
 }
 

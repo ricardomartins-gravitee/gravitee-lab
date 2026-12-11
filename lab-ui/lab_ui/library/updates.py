@@ -40,7 +40,7 @@ FRESH = 30               # seconds what was read of the repository is kept: the 
 NOTES = 50               # the most changes said of one version
 RESTARTED = "GRAVITEE_LAB_RESTARTED"   # set for the Lab UI that an update started again: it opens no browser
 GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
-PULL = re.compile(r"\s*\(#(\d+)\)\s*$")
+PULL = re.compile(r"\(#(\d+)\)\s*$")
 
 RUN = os.urandom(4).hex()   # this run of the Lab UI: the page tells the one an update started again by it
 _lock = threading.Lock()

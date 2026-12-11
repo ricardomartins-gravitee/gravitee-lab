@@ -717,7 +717,7 @@ def log(store, old: Optional[str], new: str, folders: List[str], limit: int = 5)
     out = _git(store, "log", "--no-merges", "--max-count=200", "--format=%s", span, "--", *paths).out
     subjects = []
     for line in out.decode("utf-8", "replace").splitlines():
-        text = shown(re.sub(r"\s*\(#\d+\)\s*$", "", line), 160)
+        text = shown(re.sub(r"\(#\d+\)\s*$", "", line), 160)
         if text and not re.match(r"(Bump|Merge|Revert) ", text):
             subjects.append(text)
         if len(subjects) >= limit:

@@ -28,7 +28,8 @@ def _unquote(text):
     m = DOUBLE_QUOTED.match(text)
     if m:
         return re.sub(r'\\(["\\$])', r"\1", m.group(1))
-    return re.split(r"\s+#", text)[0]
+    comment = re.search(r"(?<=\s)#", text)
+    return text[:comment.start()].rstrip() if comment else text
 
 
 def read(path):

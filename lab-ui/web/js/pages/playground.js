@@ -202,7 +202,7 @@ function save(name, data) {
 export const deleteEntry = (x) => ({ label: "Delete", danger: true, ...held(x.held?.delete), onSelect: () => deleteItem(x) });
 
 // What an item is on disk: the file of a setup, the folder of an add-on or a playground
-const home = (kind, file) => (kind === "setup" ? file : file.replace(/[^/]+$/, ""));
+const home = (kind, file) => (kind === "setup" ? file : file.slice(0, file.lastIndexOf("/") + 1));
 
 // A personal item goes with its folder. What a playground's seed created stays in Gravitee: the dialog says so. The menu of a row and of
 // a playground's page do it alike.
@@ -367,7 +367,7 @@ function guidePages(markdown) {
   let fenced = false;
   for (const line of markdown.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    const heading = !fenced && line.match(/^## +(.+?)\s*$/);
+    const heading = !fenced && line.trimEnd().match(/^## +(.+)$/);
     if (heading) {
       const numbered = heading[1].match(/^(\d+)\.\s*(.+)$/);
       pages.push({ slug: numbered ? numbered[1] : slug(heading[1]), title: heading[1],
