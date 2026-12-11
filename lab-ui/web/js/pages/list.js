@@ -116,7 +116,7 @@ export function itemButton(x) {
   const lacking = a.enabled && a.do === "start" ? barred(x) : "";
   const off = !a.enabled || !!lacking, tip = TURNS[a.label] ? ` data-tip="${TURNS[a.label]}"` : "";
   return actionButton({ key: `${x.kind}:${x.id}`, label: a.label, icon: glyph, cls: "act",
-    attrs: `data-act data-busy${a.do === "start" ? "" : '="name"'} aria-label="${esc(`${a.label} ${x.name}`)}"${tip} ${off ? `aria-disabled="true" data-why="${esc(lacking || a.reason)}"` : ""}` });
+    attrs: `data-act data-busy${a.do === "start" ? "" : '="name"'} aria-label="${esc(`${a.label} ${x.name}`)}"${tip} ${off ? 'aria-disabled="true" data-why="' + esc(lacking || a.reason) + '"' : ""}` });
 }
 
 // What a click on an item's Start or Stop does: a playground is stopped as it is on its page
@@ -159,7 +159,7 @@ const ABOUT = {
     `<div>${itemLink(store.item("addon", id))}<span class="muted">${esc(reason)}</span></div>`).join(""))
     + fact("Restarts", esc(x.restarts.join(", "))),
   setup: () => "",
-  playground: (x) => fact("Tags", x.tags.length ? `<div class="pg-tags">${x.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div>` : "")
+  playground: (x) => fact("Tags", x.tags.length ? `<div class="pg-tags">${x.tags.map((t) => '<span class="pill">' + esc(t) + "</span>").join("")}</div>` : "")
     + fact("Plugins", pluginNames(x))
     + fact("Duration", esc(x.duration))
     + fact("Links", x.source ? `<a class="text-link" href="${esc(x.source)}" target="_blank" rel="noopener">Source</a>` : ""),
@@ -171,7 +171,7 @@ const USES = 120;
 const uses = (x) => {
   const whole = reasonsOf(x), letters = Array.from(whole);
   const said = letters.length > USES ? `${letters.slice(0, USES - 1).join("").trimEnd()}\u2026` : whole;
-  return fact("Uses this machine", said ? `<span class="muted" ${whole === said ? "" : `data-tip="${esc(whole)}" `}data-tip-cut>${esc(said)}</span>` : "");
+  return fact("Uses this machine", said ? `<span class="muted" ${whole === said ? "" : 'data-tip="' + esc(whole) + '" '}data-tip-cut>${esc(said)}</span>` : "");
 };
 
 const about = (x) => panel(heading("About") + (x.description ? `<p class="panel-row">${esc(x.description)}</p>` : "") + ABOUT[x.kind](x)
@@ -249,12 +249,21 @@ const LOCAL = "local";   // the source of this machine's items: the id of its ro
 const firstId = () => added().find((c) => c.listed)?.id ?? "@first";
 const sourceOf = (x) => (x.personal ? LOCAL : x.origin?.id ?? firstId());
 const IMPORTED = "imported";   // the source of every imported playground's items: one place, as the Catalogs page shows it
-const sourceName = (id) => (id === LOCAL ? "Personal" : id === IMPORTED ? "Imported" : added().find((c) => c.id === id)?.name ?? "Catalog");
+const sourceName = (id) => {
+  if (id === LOCAL) return "Personal";
+  if (id === IMPORTED) return "Imported";
+  return added().find((c) => c.id === id)?.name ?? "Catalog";
+};
 
 // The picker lists the first catalog, then the others as they were added, then this machine
 function sourceOrder(entries) {
   const ids = added().map((c) => c.id), first = firstId();
-  const rank = (id) => (id === first ? -1 : id === LOCAL ? Infinity : ids.includes(id) ? ids.indexOf(id) : ids.length);
+  const rank = (id) => {
+    if (id === first) return -1;
+    if (id === LOCAL) return Infinity;
+    if (ids.includes(id)) return ids.indexOf(id);
+    return ids.length;
+  };
   return entries.sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
 }
 

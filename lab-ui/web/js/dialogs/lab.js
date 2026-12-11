@@ -33,9 +33,9 @@ const dated = (versions, version) => day(versions.find((v) => v.version === vers
 
 // What this Lab is: its version, the day it came out and how many changes it is past it; or a development version by its commit
 function currentHtml(lab, versions) {
-  if (!lab.version) return `<span>Development version</span>${lab.commit ? `<code class="chip">${esc(lab.commit)}</code>` : ""}`;
+  if (!lab.version) return `<span>Development version</span>${lab.commit ? '<code class="chip">' + esc(lab.commit) + "</code>" : ""}`;
   const when = dated(versions, lab.version);
-  return `<span class="lab-number">${esc(lab.version)}</span>${when ? `<span class="muted">${esc(when)}</span>` : ""}${
+  return `<span class="lab-number">${esc(lab.version)}</span>${when ? '<span class="muted">' + esc(when) + "</span>" : ""}${
     lab.ahead ? `<span class="muted">${lab.ahead} newer change${lab.ahead === 1 ? "" : "s"}</span>` : ""}`;
 }
 
@@ -63,8 +63,9 @@ function statusHtml(lab, versions) {
 
 // What each version changed: those newer than `since` (what an update brings, or what one brought), else the one this Lab is
 function picked(versions, lab, since) {
-  return since ? versions.filter((v) => newer(v.version, since) && !newer(v.version, lab.version))
-    : lab.update ? versions.filter((v) => v.newer) : versions.filter((v) => v.current);
+  if (since) return versions.filter((v) => newer(v.version, since) && !newer(v.version, lab.version));
+  if (lab.update) return versions.filter((v) => v.newer);
+  return versions.filter((v) => v.current);
 }
 
 function notesHtml(list) {

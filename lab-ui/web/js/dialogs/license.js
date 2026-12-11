@@ -256,7 +256,7 @@ function renderPacks() {
         <div class="feature-row" ${opens}>
           <span class="s-toggle">${opens ? icon("chevron") : ""}</span>
           <span class="lic ${yes ? "yes" : "no"}" role="img" aria-label="${yes ? "In the license" : "Not in the license"}" data-tip="${yes ? "In the license" : "Not in the license"}">${icon(yes ? "check" : "close")}</span>
-          <span class="feature-name"><code>${esc(f)}</code>${yes && !on ? ` <span class="feature-via">${esc(from.length ? `via ${from.join(", ")}` : "added to the license")}</span>` : ""}</span>
+          <span class="feature-name"><code>${esc(f)}</code>${yes && !on ? ' <span class="feature-via">' + esc(from.length ? `via ${from.join(", ")}` : "added to the license") + "</span>" : ""}</span>
           ${needs.length ? `<span class="feature-meta">${count(needs.length, "plugin")}</span>` : ""}
         </div>
         ${unfolded ? `<div class="feature-plugins">${needs.map((x) => `<span class="pill">${esc(x.product)} ${esc(x.name)}</span>`).join("")}</div>` : ""}

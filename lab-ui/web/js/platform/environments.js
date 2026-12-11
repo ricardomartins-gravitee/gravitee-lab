@@ -33,12 +33,20 @@ export const runs = (addon) => ["running", "partly", "starting", "stopping"].inc
 
 // The Stop of the add-on: its primary action when that is one, else the one in its menu (an add-on that runs without being on offers
 // Turn on first)
-export const stopOf = (addon) => (addon?.action?.do === "stop" ? addon.action : addon?.secondary?.do === "stop" ? addon.secondary : null);
+export const stopOf = (addon) => {
+  if (addon?.action?.do === "stop") return addon.action;
+  if (addon?.secondary?.do === "stop") return addon.secondary;
+  return null;
+};
 
 // The hybrid gateways of an environment, in the order the Lab prefers them: the one that runs here, the ones whose token the Lab
 // keeps, then the rest
 function gatewaysIn(check, env) {
-  const rank = (gateway) => (gateway.here ? 0 : gateway.kept ? 1 : 2);
+  const rank = (gateway) => {
+    if (gateway.here) return 0;
+    if (gateway.kept) return 1;
+    return 2;
+  };
   return (check?.gateways || []).filter((gateway) => hybrid(gateway) && gateway.environmentId === env.id)
     .sort((a, b) => rank(a) - rank(b));
 }
@@ -168,7 +176,11 @@ function deployedIn(platform, env) {
     .filter((record) => record.place === place && record.created.length).map((record) => ({ id: pg.id, name: pg.name, created: record.created })));
 }
 
-const said = (deployed) => (deployed.length === 1 ? `${deployed[0].name} deployed` : deployed.length ? `${deployed.length} playgrounds deployed` : "");
+const said = (deployed) => {
+  if (deployed.length === 1) return `${deployed[0].name} deployed`;
+  if (deployed.length) return `${deployed.length} playgrounds deployed`;
+  return "";
+};
 
 // --- The action -----------------------------------------------------------------------
 
@@ -265,7 +277,11 @@ export function gatewayList(platform, check, { late = false } = {}) {
     rows.push({ id: lost.gateway, name: lost.gateway, env, envName: env?.name || "", st: orphanState(addon), here: true, kept: false,
       version: "", domains: [], address: "", orphan: true });
   }
-  const rank = (row) => (row.here && ["running", "connecting", "late"].includes(row.st.key) ? 0 : row.st.key === "running" || row.st.key === "elsewhere" ? 1 : 2);
+  const rank = (row) => {
+    if (row.here && ["running", "connecting", "late"].includes(row.st.key)) return 0;
+    if (row.st.key === "running" || row.st.key === "elsewhere") return 1;
+    return 2;
+  };
   const place = (row) => environments.indexOf(row.env);
   return rows.map((row, i) => ({ row, i })).sort((a, b) => rank(a.row) - rank(b.row) || place(a.row) - place(b.row) || a.i - b.i).map(({ row }) => row);
 }
@@ -290,8 +306,12 @@ export function gatewayCell(g, extra = "") {
 function gatewayTip(g) {
   const facts = [["Version", g.version], ["Address", g.address]].filter(([, value]) => value);
   const named = facts.length && g.name ? { subject: g.name, lines: facts.map(([label, value]) => [{ who: label }, { code: value }]) } : null;
-  return !Array.isArray(g.tip) ? (named ? { ...g.tip, rows: [...g.tip.rows, named] } : g.tip)
-    : named ? { title: g.name, text: g.tip.slice(1).join(". "), rows: [{ lines: named.lines }] } : g.tip;
+  if (!Array.isArray(g.tip)) {
+    if (named) return { ...g.tip, rows: [...g.tip.rows, named] };
+    return g.tip;
+  }
+  if (named) return { title: g.name, text: g.tip.slice(1).join(". "), rows: [{ lines: named.lines }] };
+  return g.tip;
 }
 
 // Whether the Lab may deploy into it, as one state: what the Lab deployed there ("Acme Hostels API deployed"), else that its Cloud Token

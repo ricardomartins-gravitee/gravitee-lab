@@ -62,7 +62,7 @@ function unknown(answer) {
     : `Bundled plugins unknown: ${answer.bundled_error}`);
   if (answer.pull) {
     return `${why} ${actionButton({ key: "platform", verb: "pull", label: "Pull images",
-      icon: "download", cls: "primary", attrs: `data-busy data-pull data-tip="Pull ${esc(answer.pull)}"` })}`;
+      icon: "download", cls: "primary", attrs: ('data-busy data-pull data-tip="Pull ' + esc(answer.pull) + '"') })}`;
   }
   return store.state && dockerDown() ? why : `<span class="err-text">${why}</span>`;
 }
@@ -239,7 +239,11 @@ function versionSource(r) {
 
 const featureOf = (r) => installed[product]?.features?.[r.name];
 // How a plugin is installed, in the words of its row: added (an ignored one too), bundled, or not installed
-const installedAs = (r) => (r.ext ? "added" : r.bundled ? "bundled" : "none");
+const installedAs = (r) => {
+  if (r.ext) return "added";
+  if (r.bundled) return "bundled";
+  return "none";
+};
 
 function row(r) {
   const lock = lockReason(r);
@@ -290,7 +294,7 @@ function drawActions() {
   setHTML($("#plugin-refresh-slot"), actionButton({ key: `catalog:${product}`, verb: "refresh", label: "Refresh",
     icon: "restart", attrs: 'id="plugin-refresh" data-tip="Read the list again"' }));
   setHTML($("#plugin-apply-slot"), actionButton({ key: `plugins:${product}`, verb: "apply", label: "Apply", icon: "apply", cls: "primary",
-    attrs: `id="plugin-apply" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}` }));
+    attrs: `id="plugin-apply" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}` }));
   paintActions($("#plugin-actions"));
 }
 

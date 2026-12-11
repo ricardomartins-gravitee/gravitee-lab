@@ -438,7 +438,11 @@ const chart = (id) => `<span class="dash-plot" data-plot="${id}" data-tip="${esc
 const scaleSaid = (top) => `Last ${SPAN} seconds${top ? `, 0 to ${top}` : ""}`;
 
 // What the top of a scale says: the memory Docker has, the percentage a quiet CPU is drawn against until a higher point needs more
-const axisTop = (id, top = null) => (id === "cpu" ? `${Math.round(top ?? FLOOR)}%` : (top ?? data?.docker?.memory) ? `${gb(top ?? data.docker.memory, true)} GB` : "");
+const axisTop = (id, top = null) => {
+  if (id === "cpu") return `${Math.round(top ?? FLOOR)}%`;
+  if (top ?? data?.docker?.memory) return `${gb(top ?? data.docker.memory, true)} GB`;
+  return "";
+};
 
 // A figure: its value (a live one is written apart, `id`, so that a sample changes a word and leaves the chart in place), then what it
 // is of, muted, on its baseline: the same markup in every cell
@@ -513,7 +517,7 @@ function storageBody() {
 // then Compose's, muted
 function engineBody() {
   const { engine, compose } = data?.docker || {};
-  return `<span class="dash-label">Docker</span> ${engine || compose ? figure(esc(engine || "—"), compose ? `Compose ${esc(compose)}` : "") : figure("—")}`;
+  return `<span class="dash-label">Docker</span> ${engine || compose ? figure(esc(engine || "—"), compose ? "Compose " + esc(compose) : "") : figure("—")}`;
 }
 
 // What the line of Resources says while it is folded: the figures a person looks for, the load and the memory, from the same samples as the
@@ -522,7 +526,7 @@ function summaryBody() {
   const item = (label, value) => `<span class="dash-res-item"><span class="dash-res-label">${label}</span> <span class="dash-res-value">${value}</span></span>`;
   const { engine, compose } = data?.docker || {};
   const docker = failed && !data ? `<span class="dash-res-docker err-text" data-tip="${esc(failed)}" data-tip-cut>${esc(failed)}</span>`
-    : engine || compose ? `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${compose ? ` <span>Compose ${esc(compose)}</span>` : ""}</span>` : "";
+    : engine || compose ? `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${compose ? " <span>Compose " + esc(compose) + "</span>" : ""}</span>` : "";
   return `${item("CPU", '<span data-value="cpu">—</span>')}${item("Memory", '<span data-value="memory">—</span>')}${docker}`;
 }
 

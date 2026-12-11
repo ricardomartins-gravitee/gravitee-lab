@@ -37,7 +37,11 @@ function size(wanted, start, { min, max }) {
 export const guideWidth = (wanted, width) => size(wanted, GUIDE_START, limits(width));
 
 // Which end of its travel a divider is at, for its cursor: it can only go the other way
-export const edge = (now, { min, max }) => (now <= min ? "min" : now >= max ? "max" : "");
+export const edge = (now, { min, max }) => {
+  if (now <= min) return "min";
+  if (now >= max) return "max";
+  return "";
+};
 
 // What a key does to the divider: the new width of the guide's panel, or null for a key that is not its own.
 // Left and Right move it by a step, Shift by a bigger one; Home and End take it to its limits.

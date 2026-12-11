@@ -161,7 +161,7 @@ const bandOpen = (key) => !shut[bandKey(key)] || bandForced(key);
 function portsOf(services) {
   const ports = [...new Set(services.flatMap((s) => s.ports))];
   if (!ports.length) return '<span class="s-ports"></span>';
-  return `<span class="s-ports"${ports.length > 1 ? ` data-tip="${esc(ports.join(", "))}"` : ""}><span>${esc(ports[0])}</span>${
+  return `<span class="s-ports"${ports.length > 1 ? ' data-tip="' + esc(ports.join(", ")) + '"' : ""}><span>${esc(ports[0])}</span>${
     ports.length > 1 ? `<span>+${ports.length - 1}</span>` : ""}</span>`;
 }
 
@@ -276,7 +276,11 @@ function renderLinks(state) {
 
 // The action of the head that leads, its one primary button: Start while the platform is stopped, else Apply when something
 // runs behind what is saved; none otherwise
-const leadOf = (platform) => (platform.state.key === "stopped" && platform.start.needed ? "start" : platform.apply.needed ? "apply" : "");
+const leadOf = (platform) => {
+  if (platform.state.key === "stopped" && platform.start.needed) return "start";
+  if (platform.apply.needed) return "apply";
+  return "";
+};
 
 // The head offers what fits the state, as the row of a group does: Start while something that is on does not run;
 // Apply while something runs behind what is saved; Stop, Restart and Update while something of what is on runs, an
@@ -311,7 +315,7 @@ export function paintHead(root, { platform }) {
 function runtimeHead(scope) {
   const root = $("[data-container-head]", page);
   const verbs = scope ? [...(scope.running || scope.active ? ["stop"] : ["start"]), ...(scope.running ? ["restart", "update"] : []), ...(scope.initialized ? ["apply"] : [])] : [];
-  setHTML(root, scope ? `<div class="page-actions">${scope.source ? `<a class="btn" href="#/playgrounds/${esc(scope.id)}">Open sandbox</a>` : ""}${verbs.map((verb) => actionButton({
+  setHTML(root, scope ? `<div class="page-actions">${scope.source ? '<a class="btn" href="#/playgrounds/' + esc(scope.id) + '">Open sandbox</a>' : ""}${verbs.map((verb) => actionButton({
     key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label: sandboxActionLabel(verb),
     icon: verb === "start" ? "play" : verb === "update" ? "download" : verb,
     cls: `btn${verb === (scope.running ? "apply" : "start") ? " primary" : ""}`,

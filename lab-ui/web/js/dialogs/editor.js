@@ -358,7 +358,7 @@ function unreadable(path, err) {
 // (paintActions), and the keyboard stays on the one it was on.
 function drawSaves(save, apply) {
   const focused = document.activeElement?.id;
-  const attrs = (id, b) => `id="${id}" ${b.disabled ? `aria-disabled="true" data-why="${esc(b.title || "")}"` : `data-tip="${esc(b.title || "")}"`}${b.hidden ? " hidden" : ""}`;
+  const attrs = (id, b) => `id="${id}" ${b.disabled ? 'aria-disabled="true" data-why="' + esc(b.title || "") + '"' : 'data-tip="' + esc(b.title || "") + '"'}${b.hidden ? " hidden" : ""}`;
   const html = actionButton({ key: `file:${current || ""}`, verb: "save", label: "Save", attrs: attrs("editor-save", save) })
     + actionButton({ key: "platform", verb: ["apply", "save"], label: apply.label || "Save & apply", icon: "apply", cls: "primary",
       attrs: attrs("editor-apply", apply) });

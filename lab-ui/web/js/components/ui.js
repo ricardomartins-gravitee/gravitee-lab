@@ -329,7 +329,7 @@ export function openMenu(button, items) {
   menu.innerHTML = items.map((it, i) => {
     if (it.separator) return '<div class="menu-sep" role="separator"></div>';
     const hint = it.disabled && it.reason || it.hint;   // a disabled entry says why
-    const body = `${it.dot === undefined ? "" : `<span class="dot-status ${esc(it.dot)}"></span>`}<span>${esc(it.label)}</span>`
+    const body = `${it.dot === undefined ? "" : '<span class="dot-status ' + esc(it.dot) + '"></span>'}<span>${esc(it.label)}</span>`
       + (hint ? `<span class="menu-hint">${esc(hint)}</span>` : "");
     const attrs = `class="menu-item ${it.danger ? "danger" : ""}" role="menuitem" data-i="${i}"`;
     if (!safeHref(it.href) || it.disabled) return `<button ${attrs} ${it.disabled ? "disabled" : ""}>${body}</button>`;
@@ -577,14 +577,16 @@ const lineHtml = (parts, subject = "", columns = COLUMNS) => {
 const rowHtml = (row, columns = COLUMNS) => {
   const alone = row.subject && row.lines.length === 1 && !row.lines[0].some((part) => part?.who);
   if (alone) return `<span class="pop-row">${lineHtml(row.lines[0], row.subject, columns)}</span>`;
-  return `<span class="pop-row">${row.subject ? `<span class="pop-subject pop-head">${esc(row.subject)}</span>` : ""}${row.lines.map((line) => lineHtml(line, "", columns)).join("")}</span>`;
+  return `<span class="pop-row">${row.subject ? '<span class="pop-subject pop-head">' + esc(row.subject) + "</span>" : ""}${row.lines.map((line) => lineHtml(line, "", columns)).join("")}</span>`;
 };
 
 // A card from lines of text: the first its title when `title` says so, then its sentence when there is one (no hairline: a term and what
 // it means), else each other one a row; one long line is its sentence
-const cardOf = (lines, title) => (lines.length === 1 ? { text: lines[0], rows: [] }
-  : title && lines.length === 2 ? { title: lines[0], text: lines[1], rows: [] }
-  : { title: title ? lines[0] : "", rows: (title ? lines.slice(1) : lines).map((one) => ({ lines: [[one]] })) });
+const cardOf = (lines, title) => {
+  if (lines.length === 1) return { text: lines[0], rows: [] };
+  if (title && lines.length === 2) return { title: lines[0], text: lines[1], rows: [] };
+  return { title: title ? lines[0] : "", rows: (title ? lines.slice(1) : lines).map((one) => ({ lines: [[one]] })) };
+};
 
 // What a card says to a screen reader: its sentences, in order
 const cardSaid = (card) => [card.title, card.text, ...(card.rows || []).map((row) => [row.subject, row.lines.map((line) => partSaid(line, card.columns)).join(". ")].filter(Boolean).join(": ")), card.foot]
@@ -593,7 +595,7 @@ const cardSaid = (card) => [card.title, card.text, ...(card.rows || []).map((row
 // The inside of a popover, which the bubble of a control that acts on a click shows too. Its body scrolls when the card is taller than the
 // window allows: the card itself keeps its arrow and the bridge to its button, outside its box. A card may end with one button that leads
 // somewhere (`action`: {label, href}, or {label, attrs} for a button that the page's own handler answers): a link the pointer reaches, and the keyboard after its badge, which keeps the card open meanwhile.
-export const cardHtml = (card) => `<span class="pop-body"><span class="pop-title">${esc(card.title || "")}</span>${card.text ? `<span class="pop-text">${esc(card.text)}</span>` : ""}${
+export const cardHtml = (card) => `<span class="pop-body"><span class="pop-title">${esc(card.title || "")}</span>${card.text ? '<span class="pop-text">' + esc(card.text) + "</span>" : ""}${
   card.rows?.length ? `<span class="pop-rows">${card.rows.map((row) => rowHtml(row, card.columns || COLUMNS)).join("")}</span>` : ""}${card.foot ? `<span class="pop-foot">${esc(card.foot)}</span>` : ""}${
   card.action ? (card.action.attrs ? `<button type="button" class="btn" ${card.action.attrs}>${esc(card.action.label)}</button>`
     : `<a class="btn" href="${esc(card.action.href)}">${esc(card.action.label)}</a>`) : ""}</span>`;
@@ -618,7 +620,7 @@ export function tipHtml(inner, line, cls = "", label = "", { title = true, said 
 
 // The attributes of a control that acts on a click and is explained by the one bubble of the page (`data-tip`): a line, or a card
 // (`data-tip-card`, the card as JSON) that the bubble draws as a popover. `data-tip` is what a screen reader hears of it.
-export const tipAttrs = (said, card = null) => (said || card ? ` data-tip="${esc(said || cardSaid(card))}"${card ? ` data-tip-card="${esc(JSON.stringify(card))}"` : ""}` : "");
+export const tipAttrs = (said, card = null) => (said || card ? ` data-tip="${esc(said || cardSaid(card))}"${card ? ' data-tip-card="' + esc(JSON.stringify(card)) + '"' : ""}` : "");
 
 // What one cause of a note says, as the parts of a line (the server's `causes`). What differs from what is saved (reasons.causes): `who`,
 // the services it is about when they are not all of its owner's, then what changed (or that it is not created yet), versions and
@@ -689,7 +691,11 @@ const rowCard = (causes) => ({ title: "Differs from what is saved", rows: [{ lin
 // catalog; a missing catalog is mended by the note itself, which leads to it: no foot. A kind this page does not know says none.
 const FOOT = { needs: ["Choose it on the Images page.", "Choose them on the Images page."], unset: ["Set it in its settings.", "Set them in its settings."],
   license: ["Set a license in the license form."], catalog: [""], switch: [""],
-  blocked: [(cause) => (cause.folder ? "Change it in your catalog." : cause.owner ? `Ask the owner of ${cause.owner} to change it.` : "Ask the owner to change it.")] };
+  blocked: [(cause) => {
+    if (cause.folder) return "Change it in your catalog.";
+    if (cause.owner) return `Ask the owner of ${cause.owner} to change it.`;
+    return "Ask the owner to change it.";
+  }] };
 // The feet of a kind, by its own name: a kind the server writes is a word, never a property every object has ("constructor")
 const feetOf = (kind) => (Object.hasOwn(FOOT, kind) ? FOOT[kind] : null);
 const footOf = ([first, ...others]) => {
@@ -928,7 +934,7 @@ export function originLink(item) {
   const origin = item?.origin;
   if (!origin?.name) return "";
   return `<a class="name-link" href="${esc(hrefOf({ kind: "catalog", id: origin.id }))}">${esc(origin.name)}</a>${
-    origin.version ? ` <span class="muted">${esc(origin.version)}</span>` : ""}`;
+    origin.version ? ' <span class="muted">' + esc(origin.version) + "</span>" : ""}`;
 }
 
 // A service's version, as text: the tag its container runs, else the one saved, without the system it is built on (as every page says a
@@ -967,7 +973,7 @@ export function serviceCells(name) {
   const saved = service.running_tag && service.running_tag !== service.tag ? `${service.tag} is saved` : "";
   return `<span class="s-version" data-tip="${esc(saved || service.image)}">${service.built
     ? '<span class="muted">local build</span>' : esc(serviceVersion(service))}</span>
-  <span class="s-ports"${inLab(name, service)}>${service.ports.map((port) => `<span>${esc(port)}</span>`).join("")}</span>`;
+  <span class="s-ports"${inLab(name, service)}>${service.ports.map((port) => "<span>" + esc(port) + "</span>").join("")}</span>`;
 }
 
 // NOTICE: a fact about the lab as a whole, in a slim callout above the page (the banner): its icon in its tone (warn, err, info, calm),
@@ -1049,7 +1055,7 @@ export function contentStatus(state, { kind = "", items = 0 } = {}) {
     return block("downloading", `<span class="loading"><span class="spinner"></span>${word}</span>${progressBar("content")}`);
   }
   if (content.key === "failed" && !onPage) {
-    return block("failed", `${content.line ? `<span>${esc(content.line)}</span>` : ""}${contentButton("retry", retryOf(state), "Try again")}`);
+    return block("failed", `${content.line ? "<span>" + esc(content.line) + "</span>" : ""}${contentButton("retry", retryOf(state), "Try again")}`);
   }
   if (content.key === "none") return block("none", `<span>${NO_CATALOG}</span>${offerOf(content, onPage)}`);
   if (content.key === "ready" && !items && !onPage) return block("ready", NOTHING[kind]);
@@ -1206,12 +1212,12 @@ export function actionButton({ key, verb = "", label = "", icon: glyph = "", cls
   // measured, so that it does not move as the job goes on. At rest the button has the size of its face: it takes the
   // width of its working face only while it works (components.css).
   const measured = verbs.split(" ").some((v) => MEASURED.has(v));
-  const sizes = words ? `data-wait="${esc(words)}…"${measured ? ` data-size="${esc(words)} 100%"` : ""}` : "";
-  const face = `${glyph ? icon(glyph) : ""}${label ? `<span>${esc(label)}</span>` : ""}`;
-  return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ` data-act-verb="${esc(verbs)}"` : ""} ${attrs}>`
+  const sizes = words ? `data-wait="${esc(words)}…"${measured ? ' data-size="' + esc(words) + ' 100%"' : ""}` : "";
+  const face = `${glyph ? icon(glyph) : ""}${label ? "<span>" + esc(label) + "</span>" : ""}`;
+  return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ' data-act-verb="' + esc(verbs) + '"' : ""} ${attrs}>`
     + `<span class="pbtn-wrap"><span class="pbtn-face">${face}</span>`
     + `<span class="pbtn-side" aria-hidden="true"><span class="pbtn-fill"></span><span class="pbtn-text" ${sizes}>`
-    + `<span><span class="spinner"></span><span class="pbtn-mark"></span><span>${words ? `${esc(words)}…` : ""}</span></span>`
+    + `<span><span class="spinner"></span><span class="pbtn-mark"></span><span>${words ? esc(words) + "…" : ""}</span></span>`
     + `</span></span></span></button>`;
 }
 

@@ -115,7 +115,7 @@ function drawPicks() {
     return `<label class="pick"><input type="checkbox" data-pick="${x.kind}:${esc(x.id)}" ${by || picks[x.kind].has(x.id) ? "checked" : ""} ${by ? "disabled" : ""}>
       <span class="pick-text"><strong>${esc(x.name)}${x.personal ? ' <span class="pill">Personal</span>' : ""}</strong>
         <span class="pick-note">${esc(x.members ? x.members.map((m) => m.name).join(", ") : x.description)}</span>
-        ${by ? `<span class="pick-note">Needed by ${esc(by.join(", "))}</span>` : ""}</span></label>`;
+        ${by ? '<span class="pick-note">Needed by ' + esc(by.join(", ")) + "</span>" : ""}</span></label>`;
   };
   const group = (title, items) => (items.length
     ? `<section class="pick-group"><h3>${esc(title)}</h3>${items.map(pick).join("")}</section>` : "");
@@ -144,7 +144,7 @@ const acting = () => (editing ? { key: `setup:${editing}`, verb: "save" } : { ke
 // key has (paintActions), and the keyboard stays on it.
 function drawSubmit() {
   const focused = document.activeElement?.id === "create-save";
-  const attrs = `id="create-save"${submit.hidden ? " hidden" : ""}${submit.reason ? ` aria-disabled="true" data-why="${esc(submit.reason)}"` : ""}`;
+  const attrs = `id="create-save"${submit.hidden ? " hidden" : ""}${submit.reason ? ' aria-disabled="true" data-why="' + esc(submit.reason) + '"' : ""}`;
   const html = actionButton({ ...acting(), label: editing ? "Save" : "Create", cls: "primary", attrs });
   if (!setHTML($("#create-submit", dialog), html)) return;
   paintActions(dialog);
@@ -254,7 +254,7 @@ export function openCreate({ kind: what, mode, setup }) {
   const folders = editable();
   where.hidden = !folders.length;
   where.innerHTML = folders.length ? `<button type="button" role="radio" data-value="" data-tip="This machine, out of git">Personal</button>${
-    folders.map((c) => `<button type="button" role="radio" data-value="${esc(c.id)}"${c.address ? ` data-tip="${esc(c.address)}"` : ""}>${esc(c.name)}</button>`).join("")}` : "";
+    folders.map((c) => `<button type="button" role="radio" data-value="${esc(c.id)}"${c.address ? ' data-tip="' + esc(c.address) + '"' : ""}>${esc(c.name)}</button>`).join("")}` : "";
   // The fields another kind has are neither shown nor asked for
   for (const field of $$("[data-kind]", fields)) {
     field.hidden = !field.dataset.kind.includes(kind);

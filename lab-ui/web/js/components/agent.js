@@ -9,7 +9,7 @@ import { esc, icon, store } from "../core.js";
 
 const CLI_LIMIT = 4800;   // Claude Code takes at most 5,000 characters in a link
 
-const link = (href, glyph, words, tip = "") => `<a class="btn" href="${esc(href)}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${icon(glyph)}${words}</a>`;
+const link = (href, glyph, words, tip = "") => `<a class="btn" href="${esc(href)}"${tip ? ' data-tip="' + esc(tip) + '"' : ""}>${icon(glyph)}${words}</a>`;
 
 // The folder an agent opens, and a prompt with the word on the lab's commands that the agent needs where it runs
 export const agentFolder = () => store.state?.agent?.folder || store.state?.root || "";

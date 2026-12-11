@@ -53,30 +53,30 @@ const cell = (it) => {
   const { text, code, plain, tone, hint, mark = "" } = item(it);
   const body = code ? `<code>${esc(text)}</code>` : plain ? `<span>${esc(text)}</span>`
     : `<span class="pill${tone === "danger" ? " err" : ""}">${esc(text)}</span>`;
-  return `${body}${mark}${hint ? `<span class="muted">${esc(hint)}</span>` : ""}`;
+  return `${body}${mark}${hint ? '<span class="muted">' + esc(hint) + "</span>" : ""}`;
 };
 
 function fold(r) {
-  const lines = r.items.map((it) => `<li><span>${esc(item(it).text)}${item(it).hint ? ` <span class="muted">${esc(item(it).hint)}</span>` : ""}</span></li>`).join("");
+  const lines = r.items.map((it) => `<li><span>${esc(item(it).text)}${item(it).hint ? ' <span class="muted">' + esc(item(it).hint) + "</span>" : ""}</span></li>`).join("");
   return `<details class="choice-row choice-more${r.tone === "danger" ? " danger" : ""}"><summary><span class="choice-row-label">${esc(r.label)}</span>
-    <span class="choice-summary">${plural(r.items.length, "item", "items")}${icon("chevron")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+    <span class="choice-summary">${plural(r.items.length, "item", "items")}${icon("chevron")}${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
 }
 
 // An item of a plan on its line: its name, what is said of it, and its kind
 const KIND = Object.fromEntries(KINDS.map(([kind, one]) => [kind, capital(one)]));
-const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? ` <span class="muted">${esc(it.hint)}</span>` : ""}</span>${
+const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? ' <span class="muted">' + esc(it.hint) + "</span>" : ""}</span>${
   own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</li>`;
 
 function row(r) {
   if (!r.html && !r.items?.length) return "";
-  if (r.names) r = { ...r, html: `${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}<ul class="step-items">${r.items.map(named).join("")}</ul>` };
+  if (r.names) r = { ...r, html: `${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}<ul class="step-items">${r.items.map(named).join("")}</ul>` };
   if (!r.html && r.items.length > FOLD) return fold(r);
-  const value = r.html ?? `${r.items.map(cell).join("")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}`;
+  const value = r.html ?? `${r.items.map(cell).join("")}${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}`;
   return `<div class="choice-row${r.tone === "danger" ? " danger" : ""}"><span class="choice-row-label">${esc(r.label)}</span><span class="choice-items">${value}</span></div>`;
 }
 
 // A list of sentences, one to a line, each said whole (what is new, what a change adds): text, not a frame of names
-const sentences = (lines) => `<ul class="choice-lines">${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>`;
+const sentences = (lines) => `<ul class="choice-lines">${lines.map((line) => "<li>" + esc(line) + "</li>").join("")}</ul>`;
 
 const mark = (card, label) => tipHtml(icon("info"), card, "plat-info", label);
 
@@ -108,7 +108,7 @@ const importButton = (p) => actionButton({ key: `catalog-op:${p.catalog.id}`, ve
 function destinationHtml(p) {
   const blocked = (p.blocked || []).length > 0;
   const option = (value, label, why = "") => `<button type="button" role="radio" data-dest="${value}" aria-checked="${dest === value}"${
-    why ? ` aria-disabled="true" data-why="${esc(why)}"` : ""}>${label}</button>`;
+    why ? ' aria-disabled="true" data-why="' + esc(why) + '"' : ""}>${label}</button>`;
   return `<span class="segmented" role="radiogroup" aria-label="Import to">${option("personal", "Personal", blocked ? "What cannot run stays in Imported" : "")}${
     option("imported", "Imported")}</span>`;
 }
@@ -199,7 +199,7 @@ function planItem([it, word, tone]) {
   const tags = `<span class="pill${tone === "err" ? " err" : tone === "ok" ? " ok" : ""}">${word}</span>${it.on ? '<span class="pill warn">On</span>' : ""}`;
   return `<li><span class="plan-item-head"><span class="step-name">${esc(it.name)}</span>${tags}${
     own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</span>${said.length ? sentences(said) : ""}${
-    files.length ? `<span class="plan-item-files">${files.map((f) => `<code>${esc(f)}</code>`).join("")}</span>` : ""}</li>`;
+    files.length ? `<span class="plan-item-files">${files.map((f) => "<code>" + esc(f) + "</code>").join("")}</span>` : ""}</li>`;
 }
 
 const planItems = (p) => STATUS_OF.flatMap(([key, word, tone]) => (p[key] || []).map((it) => [it, word, tone]));
@@ -299,13 +299,19 @@ const addressTerm = (host) => (host
 const exampleHost = () => String((catalogRows().find((c) => c.kind === "git" && c.address) || {}).address ?? "").split("/")[0];
 
 const address = () => $("#catalog-input", dialog).value.trim();
-const whyNot = () => (address() ? (/[\s\u0000-\u001f\u007f]/.test(address()) ? "This is not an address Git can read" : "") : "Enter an address");
+const whyNot = () => {
+  if (address()) {
+    if (/[\s\u0000-\u001f\u007f]/.test(address())) return "This is not an address Git can read";
+    return "";
+  }
+  return "Enter an address";
+};
 
 // Continue waits for an address Git can read; at work it reads "Reading"
 function drawContinue(reading = false) {
   const why = reading ? "Reading the catalog" : whyNot();
   slot("primary", reading ? waiting("Reading", why)
-    : `<button class="btn" type="submit" id="catalog-go" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}>Continue</button>`);
+    : `<button class="btn" type="submit" id="catalog-go" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}>Continue</button>`);
   slot("secondary", "");
 }
 

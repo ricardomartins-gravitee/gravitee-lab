@@ -49,7 +49,13 @@ function checkPill(check) {
   return `<span class="pill ${tone}">${esc(word)}</span>`;
 }
 
-const stateCell = (id) => (checks.has(id) ? (asked.has(id) ? loading("Checking") : checkPill(checks.get(id))) : loading("Loading"));
+const stateCell = (id) => {
+  if (checks.has(id)) {
+    if (asked.has(id)) return loading("Checking");
+    return checkPill(checks.get(id));
+  }
+  return loading("Loading");
+};
 
 // The address without its scheme: where the platform is
 function host(url) {
@@ -67,7 +73,7 @@ function head(p) {
     <span class="plat-state">${stateCell(p.id)}</span>
     <span class="plat-tools"><button class="icon-btn" data-connection="${esc(p.id)}" aria-haspopup="dialog" data-tip="Manage connection" aria-label="Manage connection, ${esc(p.name)}">${icon("key")}</button>
       <a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open console, ${esc(p.name)}">${icon("external")}Open console</a>
-      ${moreButton(`data-account-more="${esc(p.id)}"`, `More for ${p.name}`)}</span>`;
+      ${moreButton('data-account-more="' + esc(p.id) + '"', `More for ${p.name}`)}</span>`;
 }
 
 // What an account that cannot say what it holds says, and what to do about it: the cause first. One that answered before keeps its
@@ -119,7 +125,7 @@ function row(p, env, st, first, more) {
     <strong class="plat-env" role="rowheader" data-tip="${esc(env.name)}" data-tip-cut>${esc(env.name)}</strong>
     <span class="plat-gateway" role="cell">${termLabel("Gateway", first && "gateway")}<span class="plat-cell">${gatewayCell(st.gateway, countButton(p, env, st))}</span></span>
     <span class="plat-deploys" role="cell">${termLabel("Deploys", first && "deploys")}<span class="plat-cell">${deployCell(st, seeded)}</span></span>
-    <span class="plat-actions" role="cell">${primary(p, env, st)}${more ? moreButton(`data-env-more="${esc(env.id)}"`, `More for ${env.name}`) : NO_MORE}</span></div>`;
+    <span class="plat-actions" role="cell">${primary(p, env, st)}${more ? moreButton('data-env-more="' + esc(env.id) + '"', `More for ${env.name}`) : NO_MORE}</span></div>`;
 }
 
 // An environment that is not set up: a line, and the way in
@@ -201,7 +207,7 @@ function gatewayRow(p, g) {
     ${cell("plat-gw-state", "State", gatewayState(g))}
     ${cell("plat-gw-ver", "Version", mono(g.version))}
     ${cell("plat-gw-dom", "Domains", mono(g.domains.join(", ")))}
-    <span class="plat-actions" role="cell">${gatewayAction(p, g)}${more ? moreButton(`data-gw-more="${esc(g.id)}"`, `More for ${g.name}`) : NO_MORE}</span></div>`;
+    <span class="plat-actions" role="cell">${gatewayAction(p, g)}${more ? moreButton('data-gw-more="' + esc(g.id) + '"', `More for ${g.name}`) : NO_MORE}</span></div>`;
 }
 
 // Every hybrid gateway of the account under the environments, in a table of its own under its band: the one that runs here first, then

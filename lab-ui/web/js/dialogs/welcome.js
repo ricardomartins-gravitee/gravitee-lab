@@ -54,7 +54,7 @@ function coreChoice() {
   // The Cloud card cannot be chosen while nothing can run a gateway for it: it keeps the pointer and the keyboard, and says why
   const card = (key) => {
     const choice = CHOICES[key], on = (key === "cloud") === cloud, off = key === "cloud" && !!why ? ` aria-disabled="true"` : "";
-    return `<label class="core-card" for="${name(key)}"${off}${off ? ` data-why="${esc(why)}"` : ""}><input type="radio" id="${name(key)}" name="welcome-core" value="${key}"${off}${on ? " checked" : ""}>
+    return `<label class="core-card" for="${name(key)}"${off}${off ? ' data-why="' + esc(why) + '"' : ""}><input type="radio" id="${name(key)}" name="welcome-core" value="${key}"${off}${on ? " checked" : ""}>
       <span class="cta-icon">${icon(choice.icon)}</span>
       <span class="core-card-text"><strong>${choice.card}</strong><span>${esc(choice.text(product()))}</span>${
         key === "cloud" && where ? `<span class="core-card-where">${where}</span>` : ""}</span></label>`;
@@ -71,7 +71,7 @@ const lead = () => (onCloud() ? `The platform, ${product()} in Gravitee Cloud, a
 const layersHtml = (state) => layers(state).map(([symbol, name, text, path, parts = []]) => `
       <li class="layer"><span class="layer-icon">${icon(symbol)}</span>
         <span class="layer-text"><strong>${name}</strong><span>${esc(text)}</span>
-          ${parts.length ? `<span class="layer-parts">${parts.map((p) => `<span class="pill">${esc(p)}</span>`).join("")}</span>` : ""}</span>
+          ${parts.length ? `<span class="layer-parts">${parts.map((p) => '<span class="pill">' + esc(p) + "</span>").join("")}</span>` : ""}</span>
         <code>${esc(path)}</code></li>`).join("");
 
 // Each part of the menu, and what its pages are for
@@ -231,7 +231,7 @@ function footHtml() {
   if (current === "machine") {
     const blocked = machineBlocked() || !machine.report;
     return `<span class="grow"></span><button type="button" class="btn${blocked ? "" : " primary"}" data-next${
-      blocked ? ` aria-disabled="true" data-why="${esc(machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine")}"` : ""}>Continue</button>`;
+      blocked ? ' aria-disabled="true" data-why="' + esc(machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine") + '"' : ""}>Continue</button>`;
   }
   if (current === "core") return `${back}<span class="grow"></span><button type="button" class="btn primary" data-next>Continue</button>`;
   const gap = onCloud() && gatewayWhy() ? ` aria-disabled="true" data-why="${esc(gatewayWhy())}"` : "";

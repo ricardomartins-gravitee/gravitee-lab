@@ -121,7 +121,13 @@ function bar() {
 function render() {
   const typed = $("#combo-input").value.trim(), q = typed.toLowerCase();
   const chosen = source.multi ? new Set(source.current) : null;
-  const picked = (it) => (chosen ? (it.all ? !chosen.size : chosen.has(it.value)) : it.value === source.current);
+  const picked = (it) => {
+    if (chosen) {
+      if (it.all) return !chosen.size;
+      return chosen.has(it.value);
+    }
+    return it.value === source.current;
+  };
   let html = "";
   options = [];
   for (const g of source.groups(q)) {

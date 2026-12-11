@@ -47,7 +47,11 @@ const sharesRegistry = (c, follow) => !!follow?.registry && valueOf(c.registry_k
 const componentOf = (el) => images.components.find((c) => c.id === el.closest("tr").dataset.component);
 // A component of several services goes by what owns them, with the services under it
 const titleOf = (c) => (c.services.length > 1 ? c.detail : c.label);
-const subOf = (c) => (c.services.length > 1 ? c.label : c.detail !== c.label ? c.detail : "");
+const subOf = (c) => {
+  if (c.services.length > 1) return c.label;
+  if (c.detail !== c.label) return c.detail;
+  return "";
+};
 const followedTitle = (follow) => titleOf(images.components.find((c) => c.id === follow.id));
 // What a field says after its value when that value follows another component's: whose it is, in muted words that give way first,
 // its tooltip the value and whose it is in full
@@ -60,8 +64,11 @@ const nameOf = (image) => image.replace(/^docker\.io\/(library\/)?/, "").replace
 // What owns a component, as the state holds it and names its progress: a group of the platform, an add-on or a
 // playground
 const ownerKey = (c) => sandbox ? jobKey() : `${c.owner.kind === "platform" ? "group" : c.owner.kind}:${c.owner.id}`;
-const ownerOf = (c) => sandbox ? store.item("playground", sandbox) : (c.owner.kind === "platform" ? store.state.platform.groups.find((g) => g.id === c.owner.id)
-  : store.item(c.owner.kind, c.owner.id));
+const ownerOf = (c) => {
+  if (sandbox) return store.item("playground", sandbox);
+  if (c.owner.kind === "platform") return store.state.platform.groups.find((g) => g.id === c.owner.id);
+  return store.item(c.owner.kind, c.owner.id);
+};
 
 function set(key, value) {
   if (value === saved(key)) delete draft[key]; else draft[key] = value;
@@ -69,7 +76,11 @@ function set(key, value) {
 
 // The section a component is listed in: the Gravitee ones of a group of the platform (the add-on's gateway too, it is a
 // gateway of its group), what the platform's own add-ons run, and the rest, which is not Gravitee's (the databases, Kazoo, a playground's)
-const sectionOf = (c) => (c.kind === "gravitee" && c.group ? "platform" : ofPlatform(store.item("addon", c.owner.id)) && c.owner.kind === "addon" ? "addons" : "third");
+const sectionOf = (c) => {
+  if (c.kind === "gravitee" && c.group) return "platform";
+  if (ofPlatform(store.item("addon", c.owner.id)) && c.owner.kind === "addon") return "addons";
+  return "third";
+};
 
 const dirty = () => Object.keys(draft).length > 0;
 
@@ -289,7 +300,7 @@ function renderActions() {
     attrs: `id="images-save" ${changed ? `data-tip="${sandbox ? "Save sandbox versions" : "Write .env only"}"` : 'aria-disabled="true" data-why="No changes"'}` }));
   setHTML($("#images-apply-slot"), actionButton({ key: jobKey(), verb: ["apply", "save"],
     label: changed ? "Save & apply" : "Apply", icon: "apply", cls: "primary",
-    attrs: `id="images-apply" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : `data-tip="${title}"`}` }));
+    attrs: `id="images-apply" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : `data-tip="${title}"`}` }));
   paintActions($("#images-actions"));
 }
 

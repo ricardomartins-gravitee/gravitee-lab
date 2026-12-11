@@ -220,7 +220,13 @@ async function deleteItem(x) {
 }
 
 // A button that cannot be used says why, in the server's words; one that can says what it does (`title`), both as its tooltip
-const lock = (action, title = "") => (action.enabled ? (title ? `data-tip="${esc(title)}"` : "") : `aria-disabled="true" data-why="${esc(action.reason)}"`);
+const lock = (action, title = "") => {
+  if (action.enabled) {
+    if (title) return `data-tip="${esc(title)}"`;
+    return "";
+  }
+  return `aria-disabled="true" data-why="${esc(action.reason)}"`;
+};
 // Items by name, each leading to its row in its list
 const linked = (rows, kind) => rows.map((row) => itemLink({ kind, ...row })).join(", ");
 // A plugin as people read it, its name then its type, the artifact name in its tooltip: "gravitee-policy-interrupt"
@@ -289,7 +295,7 @@ function seedButton(item) {
 function picker(item) {
   if (!registered() || item.runtime?.parent) return "";
   const held = holding(item), text = `Deploy to ${chosenPlace(item)?.name || THIS_MACHINE.name}`;
-  return `<button class="combo-btn" data-place data-busy ${held ? 'aria-disabled="true" data-why="Loading"' : `data-tip="${esc(text)}"`} aria-haspopup="dialog"
+  return `<button class="combo-btn" data-place data-busy ${held ? 'aria-disabled="true" data-why="Loading"' : 'data-tip="' + esc(text) + '"'} aria-haspopup="dialog"
     ><span class="value">${held ? loading("Loading") : esc(text)}</span>${icon("chevron")}</button>`;
 }
 
@@ -549,7 +555,7 @@ function fixButton(fix) {
 // it, at the row of the version the line is about when it names its variable. Escaped first: nothing of the file
 // becomes markup but those two.
 const helpHtml = (text, variable) => esc(text).replaceAll(/`([^`]+)`/g, "<code>$1</code>")
-  .replaceAll(/the Images page/g, `<a class="text-link" href="#/images${variable ? `/${esc(variable)}` : ""}">the Images page</a>`);
+  .replaceAll(/the Images page/g, `<a class="text-link" href="#/images${variable ? "/" + esc(variable) : ""}">the Images page</a>`);
 
 // A line's name leads to the item it names, unless that is the playground on screen
 const elsewhere = (target) => target && !(target.kind === "playground" && target.id === shown);
@@ -572,7 +578,7 @@ function deployed(item) {
   const trash = (r) => {
     const why = unreachable(item, r);
     return actionButton({ key: keyOf(item), verb: "delete", icon: "trash", cls: "icon-btn",
-      attrs: `data-delete-place="${esc(r.id)}" data-busy aria-label="Delete" data-tip="Delete" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}` });
+      attrs: `data-delete-place="${esc(r.id)}" data-busy aria-label="Delete" data-tip="Delete" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}` });
   };
   return `<h3>Deployed to</h3><ul class="pg-list">${found.map((r) => `<li class="pg-place">
     <span class="pg-place-name" data-tip="${esc(r.name)}" data-tip-cut>${esc(r.name)}</span><span class="sub">${esc(r.what.join(", "))}</span>

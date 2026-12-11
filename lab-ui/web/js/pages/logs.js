@@ -241,7 +241,11 @@ function add(entries) {
   }
   if (arriving) {
     // The first lines of each service arrive interleaved: keep them in time order
-    buffer.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    buffer.sort((a, b) => {
+      if (a.ts < b.ts) return -1;
+      if (a.ts > b.ts) return 1;
+      return 0;
+    });
     clearTimeout(renderTimer);
     renderTimer = setTimeout(renderAll, 120);
   } else {

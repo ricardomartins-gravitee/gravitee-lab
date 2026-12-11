@@ -32,7 +32,11 @@ const total = (counts = {}) => HOLDS.reduce((sum, [kind]) => sum + (counts[kind]
 const opens = (row) => ["git", "folder", "machine", "imports"].includes(row.kind);
 const installed = (row) => row.kind !== "git" || !!row.commit;
 const noGit = () => store.state?.git?.available === false;
-const offline = () => (store.offline ? "Lab UI offline" : store.error ? "Lab UI error" : "");
+const offline = () => {
+  if (store.offline) return "Lab UI offline";
+  if (store.error) return "Lab UI error";
+  return "";
+};
 const updates = (row) => row.kind === "git" && (UPDATES.has(row.state?.key) || (row.state?.key === "lab_old" && row.attention === "update"));
 // A catalog that is being downloaded now; one with no copy that is not offers Try again (its last try failed, or none was made)
 const downloading = (row) => typeof row.progress === "number" || row.state?.key === "downloading";
@@ -126,7 +130,7 @@ function about(row) {
   const git = row.kind === "git", folder = row.kind === "folder", uses = !row.listed && (row.uses_machine || []).length > 0;
   const where = row.address ? `<code>${esc(row.address)}</code>${copyButton(row.url || row.address, "Copy the address")}` : "";
   const count = Number(row.ignored) || 0;
-  return `<section class="panel">${heading("About")}${row.description ? `<p class="panel-row">${esc(row.description)}</p>` : ""}
+  return `<section class="panel">${heading("About")}${row.description ? '<p class="panel-row">' + esc(row.description) + "</p>" : ""}
     ${fact("Address", where)}
     ${git ? fact("Version", row.version && mono(row.version)) + fact("Commit", row.commit && mono(String(row.commit).slice(0, 7)))
       + fact("Updated", esc(old(row.updated))) + fact("Checked", esc(old(row.checked)))

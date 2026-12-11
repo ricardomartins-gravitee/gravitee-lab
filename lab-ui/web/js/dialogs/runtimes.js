@@ -38,7 +38,7 @@ export async function createRuntime(item, current = null) {
       $("#runtime-create-name").value = "";
       const select = $("#runtime-create-source");
       select.innerHTML = `<option value="${FRESH}">Fresh from playground</option>` + choices.map((row) =>
-        `<option value="${esc(row.id)}">Clone ${esc(row.name)}${row.reason ? ` — ${esc(row.reason)}` : ""}</option>`).join("");
+        `<option value="${esc(row.id)}">Clone ${esc(row.name)}${row.reason ? " — " + esc(row.reason) : ""}</option>`).join("");
       select.value = current && choices.some((row) => row.id === current && !row.reason) ? current : FRESH;
       showCopyNote();
     });
