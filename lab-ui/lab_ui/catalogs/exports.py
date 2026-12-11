@@ -233,8 +233,8 @@ def _shared(carried, units, ns):
 def _catalog_yml(text, gathered):
     """The template's catalog.yml with the playground's description, the version of an export, and the catalogs it needs."""
     description = json.dumps(gathered["unit"].get("description") or f"{gathered['name']}, exported from Gravitee Lab", ensure_ascii=False)
-    text = re.sub(r'(?m)^(  description: ).*$', lambda m: m.group(1) + description, text)
-    text = re.sub(r"(?m)^(  version: ).*$", lambda m: m.group(1) + VERSION, text)
+    text = re.sub(r'(?m)^( {2}description: ).*$', lambda m: m.group(1) + description, text)
+    text = re.sub(r"(?m)^( {2}version: ).*$", lambda m: m.group(1) + VERSION, text)
     rows = project.loaded()[1].get("catalogs") or {}
     needed = []
     for ns in gathered["needs"]:

@@ -49,11 +49,15 @@ function portsOf(ports) {
 // the caller made. The label is red in the `danger` tone. Past FOLD items a row is one line that counts them, which opens on a list. A row of
 // `names` (the items of a plan) is a list instead, one item to a line with its kind, every one of them shown: the hint of the row over it.
 const item = (it) => (typeof it === "string" ? { text: it } : it);
+const mutedHint = (hint) => hint ? `<span class="muted">${esc(hint)}</span>` : "";
+const kindLabel = (kind) => own(KIND, kind) ? `<span class="step-kind">${KIND[kind]}</span>` : "";
 const cell = (it) => {
   const { text, code, plain, tone, hint, mark = "" } = item(it);
-  const body = code ? `<code>${esc(text)}</code>` : plain ? `<span>${esc(text)}</span>`
-    : `<span class="pill${tone === "danger" ? " err" : ""}">${esc(text)}</span>`;
-  return `${body}${mark}${hint ? '<span class="muted">' + esc(hint) + "</span>" : ""}`;
+  let body;
+  if (code) body = `<code>${esc(text)}</code>`;
+  else if (plain) body = `<span>${esc(text)}</span>`;
+  else body = `<span class="pill${tone === "danger" ? " err" : ""}">${esc(text)}</span>`;
+  return `${body}${mark}${mutedHint(hint)}`;
 };
 
 function fold(r) {
@@ -64,8 +68,7 @@ function fold(r) {
 
 // An item of a plan on its line: its name, what is said of it, and its kind
 const KIND = Object.fromEntries(KINDS.map(([kind, one]) => [kind, capital(one)]));
-const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? ' <span class="muted">' + esc(it.hint) + "</span>" : ""}</span>${
-  own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</li>`;
+const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? " " + mutedHint(it.hint) : ""}</span>${kindLabel(it.kind)}</li>`;
 
 function row(r) {
   if (!r.html && !r.items?.length) return "";
@@ -203,10 +206,10 @@ function lines(it) {
 
 function planItem([it, word, tone]) {
   const said = lines(it), files = it.what || [];
-  const tags = `<span class="pill${tone === "err" ? " err" : tone === "ok" ? " ok" : ""}">${word}</span>${it.on ? '<span class="pill warn">On</span>' : ""}`;
-  return `<li><span class="plan-item-head"><span class="step-name">${esc(it.name)}</span>${tags}${
-    own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</span>${said.length ? sentences(said) : ""}${
-    files.length ? `<span class="plan-item-files">${files.map((f) => "<code>" + esc(f) + "</code>").join("")}</span>` : ""}</li>`;
+  const badge = tone === "err" || tone === "ok" ? " " + tone : "";
+  const tags = `<span class="pill${badge}">${word}</span>${it.on ? '<span class="pill warn">On</span>' : ""}`;
+  const fileList = files.length ? `<span class="plan-item-files">${files.map((f) => "<code>" + esc(f) + "</code>").join("")}</span>` : "";
+  return `<li><span class="plan-item-head"><span class="step-name">${esc(it.name)}</span>${tags}${kindLabel(it.kind)}</span>${said.length ? sentences(said) : ""}${fileList}</li>`;
 }
 
 const planItems = (p) => STATUS_OF.flatMap(([key, word, tone]) => (p[key] || []).map((it) => [it, word, tone]));
@@ -626,7 +629,8 @@ async function applyShown() {
         toast(err.message, true);
       }
     }
-    toast(plan.version ? `${kind === "undo" ? "Back to" : "Updated to"} ${plan.version}` : "Updated");   // the version the catalog is on now
+    const change = kind === "undo" ? "Back to" : "Updated to";
+    toast(plan.version ? `${change} ${plan.version}` : "Updated");   // the version the catalog is on now
     store.refresh();
     if (live()) dialog.close();
   } catch (err) {
@@ -905,7 +909,10 @@ const NEW_FIELDS = `
   <dl class="pairs" id="catalog-new-agent" hidden></dl>`;
 
 let how = "form";
-const line = (name, value, copy) => `<div><dt>${name}</dt><dd>${value}${copy ? copyButton(copy, `Copy ${name.toLowerCase()}`) : ""}</dd></div>`;
+const line = (name, value, copy) => {
+  const label = `Copy ${name.toLowerCase()}`;
+  return `<div><dt>${name}</dt><dd>${value}${copy ? copyButton(copy, label) : ""}</dd></div>`;
+};
 
 // The form or the prompt: a prompt is copied, there is nothing to create here
 function drawNew() {
@@ -926,7 +933,8 @@ function drawNew() {
   links.hidden = !agent;
   if (!agent) return;
   const task = $("#catalog-task").value.trim();
-  const prompt = forAgent(`Use the ${skill.split("/").slice(-2)[0]} skill (${skill}) to create a catalog.${task ? ` What it should hold: ${task}` : ""}`);
+  const contents = task ? ` What it should hold: ${task}` : "";
+  const prompt = forAgent(`Use the ${skill.split("/").slice(-2)[0]} skill (${skill}) to create a catalog.${contents}`);
   $("#catalog-new-agent").innerHTML = line("Prompt", `<code class="snippet">${esc(prompt)}</code>`, prompt) + (root ? line("Folder", `<code>${esc(root)}</code>`, root) : "");
   setHTML(links, agentLinks(prompt, root));
 }

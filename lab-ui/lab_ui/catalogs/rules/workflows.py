@@ -255,9 +255,9 @@ class _Reader(object):
                 col, text = len(row) - len(inner), inner
             if col == 0 and text[:3] in ("---", "...") and text[3:4] in ("", " ", "\t"):
                 tail = text[3:].lstrip(" \t")
-                if (text[:3] == "---" and self.started) or (tail and tail[0] != "#"):
+                if (text.startswith("---") and self.started) or (tail and tail[0] != "#"):
                     self.flag(i + 1, "a second document, or a document marker with something after it")
-                self.ended = self.ended or text[:3] == "..."
+                self.ended = self.ended or text.startswith("...")
                 i += 1
                 continue
             if col == 0 and text[0] == "%":
@@ -395,7 +395,7 @@ class _Reader(object):
         if first in "|>":
             header = _BLOCK_HEADER.match(text)
             tail = text[header.end():] if header else "?"
-            if header and (not tail.strip(" \t") or (tail[:1] in " \t" and tail.lstrip(" \t")[:1] == "#")):
+            if header and (not tail.strip(" \t") or (tail[:1] in " \t" and tail.lstrip(" \t").startswith("#"))):
                 return self._block(i, col, owner, header.end(), first == ">")
             self.flag(number, "a block scalar header the rules do not know")
         elif first in "'\"":
@@ -431,7 +431,7 @@ class _Reader(object):
         node.parts.append((number, text[:keep]))
         if end < 0:
             self.flag(number, "a quote that is not closed on its line")
-        elif text[keep:].strip(" \t") and text[keep:].lstrip(" \t")[:1] != "#":
+        elif text[keep:].strip(" \t") and not text[keep:].lstrip(" \t").startswith("#"):
             self.flag(number, "text after a quoted scalar")
         if quote == '"' and "\\" in inner:
             self.flag(number, "a backslash in a double-quoted scalar")
@@ -448,7 +448,7 @@ class _Reader(object):
         node.text = text[:close + 1]
         node.parts.append((number, node.text))
         tail = text[close + 1:]
-        if tail.strip(" \t") and tail.lstrip(" \t")[:1] != "#":
+        if tail.strip(" \t") and not tail.lstrip(" \t").startswith("#"):
             self.flag(number, "text after a flow collection")
         if deepest > 1:
             self.flag(number, "a flow collection inside a flow collection")
@@ -480,7 +480,7 @@ def _split_key(text: str) -> Optional[Tuple[str, int, bool]]:
             return None
         after = text[end + 1:]
         inner = after.lstrip(" \t")
-        if inner[:1] == ":" and inner[1:2] in ("", " ", "\t"):
+        if inner.startswith(":") and inner[1:2] in ("", " ", "\t"):
             return text[1:end], end + 1 + len(after) - len(inner) + 1, True
         return None
     if first in "[{&*!|>%@`?":

@@ -253,8 +253,8 @@ def merged(sets, passed, keys=None):
     return [*builds, *(found for line in pres for found in of(line, True)), *(found for line in releases for found in of(line, False))]
 
 
-TESTED = re.compile(r"^  tested:[^\n]*\n(?:(?:    [^\n]*|[ \t]*)\n)*", re.M)
-KEY = re.compile(r"^  [A-Za-z_][A-Za-z0-9_-]*:", re.M)
+TESTED = re.compile(r"^ {2}tested:[^\n]*\n(?:(?: {4}[^\n]*|[ \t]*)\n)*", re.M)
+KEY = re.compile(r"^ {2}[A-Za-z_][A-Za-z0-9_-]*:", re.M)
 
 
 def _ordered(found, order=()):
@@ -299,20 +299,20 @@ def write(text, sets):
     end = re.search(r"^[^\s#]", text[start.end():], re.M)
     end = start.end() + end.start() if end else len(text)
     body = text[start.end():end]
-    if not re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)*  [A-Za-z_]", body):
+    if not re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)* {2}[A-Za-z_]", body):
         raise ValueError("the keys of its x-gravitee are not indented by two spaces")
     if not body.endswith("\n"):
         body += "\n"
     found = TESTED.search(body)
     if found:
         block = found.group(0)
-        if re.match(r"[ \t]*-", body[found.end():]) or not re.fullmatch(r"  tested:[ \t]*(?:#[^\n]*)?\n(?:    [- ] [A-Z][A-Z0-9_]*: [^\n]*\n|[ \t]*\n|    #[^\n]*\n)*", block):
+        if re.match(r"[ \t]*-", body[found.end():]) or not re.fullmatch(r" {2}tested:[ \t]*(?:#[^\n]*)?\n(?: {4}[- ] [A-Z][A-Z0-9_]*: [^\n]*\n|[ \t]*\n| {4}#[^\n]*\n)*", block):
             raise ValueError("its tested is not a list of sets indented under its key")
-        order = list(dict.fromkeys(re.findall(r"^    [ -] ([A-Z][A-Z0-9_]*):", block, re.M)))
+        order = list(dict.fromkeys(re.findall(r"^ {4}[ -] ([A-Z][A-Z0-9_]*):", block, re.M)))
         trailing = block[len(block.rstrip("\n")) + 1:] if block.endswith("\n\n") else ""
         body = body[:found.start()] + _block(sets, order) + trailing + body[found.end():]
     else:
-        if re.search(r"^  tested:", body, re.M):
+        if re.search(r"^ {2}tested:", body, re.M):
             raise ValueError("its tested is not a list of sets indented under its key")
         keys = list(KEY.finditer(body))
         after = next((key for key in keys if key.group(0) == "  requires:"), None)

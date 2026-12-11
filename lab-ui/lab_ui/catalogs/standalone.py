@@ -366,7 +366,7 @@ def _services(config, keep, gathered, root: Path):
     return {name: _tidy(services[name]) for name in order}, sorted(set(missing))
 
 
-SERVICE_LINE = re.compile(r"^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$")
+SERVICE_LINE = re.compile(r"^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$")
 
 
 def _written_order(gathered):

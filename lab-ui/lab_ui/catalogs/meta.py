@@ -243,7 +243,7 @@ def _unquoted(raw):
     raw = raw.strip()
     found = QUOTED[raw[:1]].match(raw) if raw[:1] in QUOTED else None
     if found:
-        return _unescaped(found.group(1)) if raw[:1] == '"' else found.group(1).replace("''", "'")
+        return _unescaped(found.group(1)) if raw.startswith('"') else found.group(1).replace("''", "'")
     comment = re.search(r"[ \t]#", raw)
     return (raw[:comment.start()] if comment else raw).strip()
 

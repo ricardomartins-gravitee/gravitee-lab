@@ -131,18 +131,24 @@ function updateCell(product, asking = false) {
 
 // --- Products ---------------------------------------------------------------------------
 
+function pageCountLink(route, label, count) {
+  const name = count ? ` aria-label="${label}, ${count}"` : "";
+  const number = count ? `<span class="muted">${count}</span>` : "";
+  return `<a class="btn" href="#/${route}"${name}>${label}${number}</a>`;
+}
+
 // How many containers the platform has, and the page that lists them and holds their actions; and the page of the versions. Without
 // Docker nothing is known of the count. Their words stay at every width: a card too narrow for them puts them under its title.
 function toolsBody({ platform }) {
   const { total } = platform.containers, count = !dockerDown() && total ? total : "";
-  return `<a class="btn" href="#/containers"${count ? ` aria-label="Containers, ${count}"` : ""}>Containers${count ? `<span class="muted">${count}</span>` : ""}</a>
+  return `${pageCountLink("containers", "Containers", count)}
     <a class="btn" href="#/images">Change versions</a>`;
 }
 
 // How many catalogs the Lab has, and the page that lists them and holds their actions. Without any, the page is where one is added.
 function catalogsBody(state) {
   const count = catalogRows(state).filter((c) => ["git", "folder"].includes(c.kind)).length;
-  return `<a class="btn" href="#/catalogs"${count ? ` aria-label="Catalogs, ${count}"` : ""}>Catalogs${count ? `<span class="muted">${count}</span>` : ""}</a>`;
+  return pageCountLink("catalogs", "Catalogs", count);
 }
 
 // A product some of whose containers do not run says how many do, in amber; nothing else is said of how many run
@@ -174,7 +180,10 @@ const linksOf = (unit, state) => state.links.filter((link) => link.up && unit.se
 function consolesCell(unit, state) {
   const mine = linksOf(unit, state), main = mine.filter((link) => !link.legacy), older = mine.length - main.length;
   if (!mine.length) return "";
-  const tip = (link) => `Open ${link.label}${link.username ? `, sign in as ${link.username} / ${link.password || ""}` : ""}`;
+  const tip = (link) => {
+    const credentials = link.username ? `, sign in as ${link.username} / ${link.password || ""}` : "";
+    return `Open ${link.label}${credentials}`;
+  };
   const open = (link, label = link.label) => `<a class="btn" href="${esc(safeHref(link.url))}" target="_blank" rel="noopener" data-tip="${esc(tip(link))}" aria-label="Open ${esc(link.label)}">${icon("external")}<span class="dash-clip">${esc(label)}</span></a>`;
   const more = older ? `<button class="btn" data-consoles="older:${esc(unit.id)}" aria-haspopup="true" aria-label="More, consoles of ${esc(unit.name)}">More${icon("chevron")}</button>` : "";
   const all = mine.length === 1 ? open(mine[0], "Open")
@@ -458,7 +467,10 @@ const chart = (id) => `<span class="dash-plot" data-plot="${id}" data-tip="${esc
   <g clip-path="url(#dash-clip-${id})"><path class="chart-line"/></g><path class="chart-dot"/></svg></span>`;
 
 // What a chart's tooltip says: the time it covers, and what it is drawn against
-const scaleSaid = (top) => `Last ${SPAN} seconds${top ? `, 0 to ${top}` : ""}`;
+const scaleSaid = (top) => {
+  const range = top ? `, 0 to ${top}` : "";
+  return `Last ${SPAN} seconds${range}`;
+};
 
 // What the top of a scale says: the memory Docker has, the percentage a quiet CPU is drawn against until a higher point needs more
 const axisTop = (id, top = null) => {
@@ -469,15 +481,21 @@ const axisTop = (id, top = null) => {
 
 // A figure: its value (a live one is written apart, `id`, so that a sample changes a word and leaves the chart in place), then what it
 // is of, muted, on its baseline: the same markup in every cell
-const figure = (text, of = "", id = "") => `<span class="dash-figure"><span class="dash-value"${id ? ` data-value="${id}"` : ""}>${text}</span>${
-  of ? ` <span class="dash-of muted">${of}</span>` : ""}</span>`;
+function figure(text, of = "", id = "") {
+  const data = id ? ` data-value="${id}"` : "";
+  const context = of ? ` <span class="dash-of muted">${of}</span>` : "";
+  return `<span class="dash-figure"><span class="dash-value"${data}>${text}</span>${context}</span>`;
+}
 
 // A cell: its label, which says which containers weigh most when there is a load to say it of (its popover is written by
 // `paintValues`, as the load comes), its live figure and what it is a share of, its chart
 const meter = (label, id, of) => {
   const mark = `<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`;
-  const named = data && !down() ? `<span data-top="${id}">${tipHtml(`${label}${mark}`, { title: "Heaviest containers" }, "", label, { short: true })}</span>` : label;
-  return `<span class="dash-label">${named}</span>${figure("—", data && !down() ? `of ${of}` : "", id)}${data && !down() ? chart(id) : ""}`;
+  const measured = data && !down();
+  const name = label + mark;
+  const named = measured ? `<span data-top="${id}">${tipHtml(name, { title: "Heaviest containers" }, "", label, { short: true })}</span>` : label;
+  const context = measured ? `of ${of}` : "";
+  return `<span class="dash-label">${named}</span>${figure("—", context, id)}${measured ? chart(id) : ""}`;
 };
 
 // The load of the containers as a share of the cores Docker has, against the larger of FLOOR percent and its highest point.

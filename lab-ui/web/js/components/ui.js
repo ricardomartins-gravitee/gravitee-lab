@@ -405,14 +405,19 @@ export const GAP = '<span class="icon-gap"></span>';
 // to its catalog, else the file itself), never one of this machine once the server says it. The editor is opened on `data-file`, the real path.
 export function fileButtons(unit, aligned = true) {
   const said = esc(unit.readonly ? `View ${String(unit.file).split("/").pop()}` : `Edit ${unit.display_file || unit.file}`);
+  let settings = aligned ? GAP : "";
+  if (unit.settings.length) settings = settingsButton(unit);
   return `
   <button class="icon-btn" data-file="${esc(unit.file)}" data-tip="${said}" aria-label="${said}">${icon("file")}</button>
-  ${unit.settings.length ? settingsButton(unit) : aligned ? GAP : ""}`;
+  ${settings}`;
 }
 
 // The key that opens the settings of an add-on, a setup, a playground or the platform (`unit`: its kind and id), named after it when it has a name
-export const settingsButton = (unit) => `<button class="icon-btn" data-settings="${esc(`${unit.kind}:${unit.id}`)}" data-tip="Settings" aria-label="${
-  esc(`Settings ${unit.name || ""}`.trim())}">${icon("key")}</button>`;
+const settingsAttr = ({ kind, id }) => `data-settings="${esc(`${kind}:${id}`)}"`;
+export function settingsButton(unit) {
+  const label = `Settings ${unit.name || ""}`.trim();
+  return `<button class="icon-btn" ${settingsAttr(unit)} data-tip="Settings" aria-label="${esc(label)}">${icon("key")}</button>`;
+}
 
 // What a row opens: nothing, a console, or the choice among several (`menu` names whose: "<kind>:<id>"). A console
 // that is down cannot be opened, and says so. An icon in its slot, with `text` the Open button of a list row, or with `named`
@@ -610,10 +615,20 @@ const cardSaid = (card) => [card.title, card.text, ...(card.rows || []).map((row
 // The inside of a popover, which the bubble of a control that acts on a click shows too. Its body scrolls when the card is taller than the
 // window allows: the card itself keeps its arrow and the bridge to its button, outside its box. A card may end with one button that leads
 // somewhere (`action`: {label, href}, or {label, attrs} for a button that the page's own handler answers): a link the pointer reaches, and the keyboard after its badge, which keeps the card open meanwhile.
-export const cardHtml = (card) => `<span class="pop-body"><span class="pop-title">${esc(card.title || "")}</span>${card.text ? '<span class="pop-text">' + esc(card.text) + "</span>" : ""}${
-  card.rows?.length ? `<span class="pop-rows">${card.rows.map((row) => rowHtml(row, card.columns || COLUMNS)).join("")}</span>` : ""}${card.foot ? `<span class="pop-foot">${esc(card.foot)}</span>` : ""}${
-  card.action ? (card.action.attrs ? `<button type="button" class="btn" ${card.action.attrs}>${esc(card.action.label)}</button>`
-    : `<a class="btn" href="${esc(card.action.href)}">${esc(card.action.label)}</a>`) : ""}</span>`;
+function cardAction(action) {
+  if (!action) return "";
+  const label = esc(action.label);
+  return action.attrs ? `<button type="button" class="btn" ${action.attrs}>${label}</button>`
+    : `<a class="btn" href="${esc(action.href)}">${label}</a>`;
+}
+
+export function cardHtml(card) {
+  const title = esc(card.title || "");
+  const text = card.text ? `<span class="pop-text">${esc(card.text)}</span>` : "";
+  const rows = card.rows?.length ? `<span class="pop-rows">${card.rows.map((row) => rowHtml(row, card.columns || COLUMNS)).join("")}</span>` : "";
+  const foot = card.foot ? `<span class="pop-foot">${esc(card.foot)}</span>` : "";
+  return `<span class="pop-body"><span class="pop-title">${title}</span>${text}${rows}${foot}${cardAction(card.action)}</span>`;
+}
 
 // Whether lines are said by a popover: more than one, or one too long for a tooltip
 const popover = (lines) => lines.length > 1 || tooLong(String(lines[0] ?? ""));
@@ -638,13 +653,24 @@ export function tipHtml(inner, line, cls = "", label = "", { title = true, said 
     : cardSaid(label && card.title === label ? { ...card, title: "" } : card));
   const bubble = card ? `<span class="tip-card" role="tooltip"${card.action ? "" : ' aria-hidden="true"'}>${cardHtml(card)}</span>`
     : `<span class="tip-text" role="tooltip" aria-hidden="true"><span>${esc(lines[0])}</span></span>`;
-  const names = short ? `aria-label="${esc(label)}" aria-description="${esc(words)}"` : `aria-label="${esc(label ? `${label}: ${words}` : words)}"`;
+  let names;
+  if (short) {
+    names = `aria-label="${esc(label)}" aria-description="${esc(words)}"`;
+  } else {
+    const accessibleName = label ? `${label}: ${words}` : words;
+    names = `aria-label="${esc(accessibleName)}"`;
+  }
   return `<span class="tip"><button type="button" class="tip-btn ${cls}" ${names}>${inner}</button>${bubble}</span>`;
 }
 
 // The attributes of a control that acts on a click and is explained by the one bubble of the page (`data-tip`): a line, or a card
 // (`data-tip-card`, the card as JSON) that the bubble draws as a popover. `data-tip` is what a screen reader hears of it.
-export const tipAttrs = (said, card = null) => (said || card ? ` data-tip="${esc(said || cardSaid(card))}"${card ? ' data-tip-card="' + esc(JSON.stringify(card)) + '"' : ""}` : "");
+export function tipAttrs(said, card = null) {
+  if (!said && !card) return "";
+  const label = esc(said || cardSaid(card));
+  const detail = card ? ` data-tip-card="${esc(JSON.stringify(card))}"` : "";
+  return ` data-tip="${label}"${detail}`;
+}
 
 // What one cause of a note says, as the parts of a line (the server's `causes`). What differs from what is saved (reasons.causes): `who`,
 // the services it is about when they are not all of its owner's, then what changed (or that it is not created yet), versions and
@@ -939,7 +965,7 @@ export function noteBadge(x) {
   if (x.note_target) return `<a class="${look}" href="${esc(hrefOf(x.note_target))}"${tip}>${go}</a>`;
   if (x.note_file) return `<button type="button" class="${look}" ${LICENSE_FORM}${tip}>${go}</button>`;
   // Settings without a value: its own settings take them
-  if (x.note_causes?.[0]?.kind === "unset") return `<button type="button" class="${look}" data-settings="${esc(`${x.kind}:${x.id}`)}"${tip}>${go}</button>`;
+  if (x.note_causes?.[0]?.kind === "unset") return `<button type="button" class="${look}" ${settingsAttr(x)}${tip}>${go}</button>`;
   // A card without a sentence of the server's says its lines, not its title again: the note is the label already
   return more || card ? tipHtml(`${words}${icon("info")}`, card || more, look, x.note, { said: more || cardSaid({ ...card, title: "" }) }) : `<span class="${look}">${words}</span>`;
 }
@@ -954,7 +980,7 @@ export function blockerButton(x, fix = "") {
   let action = null;
   if (x.note_target) action = { label: "Open", href: hrefOf(x.note_target) };
   else if (x.note_file) action = { label: "Add a license", attrs: LICENSE_FORM };
-  else if (x.note_causes?.[0]?.kind === "unset") action = { label: "Open settings", attrs: `data-settings="${esc(`${x.kind}:${x.id}`)}"` };
+  else if (x.note_causes?.[0]?.kind === "unset") action = { label: "Open settings", attrs: settingsAttr(x) };
   else if (fix) action = { label: "Fix it", attrs: `data-fix="${esc(fix)}"` };
   // The causes say what the explanation would repeat (the settings it lacks, the versions it needs)
   const card = { ...causes, title: x.note, text: causes ? "" : more, rows: causes?.rows || [], action };
@@ -990,7 +1016,8 @@ export function containerActions(name, service, { attribute = "data-act" } = {})
     } else if (act === "start") {
       label = "Start";
     }
-    const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`)}"`;
+    const description = act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`;
+    const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(description)}"`;
     if (act === "logs") return `<button class="icon-btn" ${attrs}>${icon("logs")}</button>`;
     return actionButton({ key, verb: act === "restart" ? act : ["stop", "start"], icon: act === "start" ? "play" : act,
       cls: "icon-btn", attrs: `data-busy${act === "start" ? "" : '="name"'} ${attrs}` });
@@ -1003,7 +1030,9 @@ export function containerActions(name, service, { attribute = "data-act" } = {})
 function inLab(name, service) {
   if (!store.platforms.length) return "";
   const inside = service.ports.map((port) => service.targets?.[port]).filter(Boolean);
-  return inside.length ? ` data-tip="In the lab: ${esc(inside.map((port) => `${name}:${port}`).join(", "))}"` : "";
+  if (!inside.length) return "";
+  const endpoints = inside.map((port) => `${name}:${port}`).join(", ");
+  return ` data-tip="In the lab: ${esc(endpoints)}"`;
 }
 
 // A service's version and the ports it publishes, as the Stack and a detail show them. The version is the one its
@@ -1021,8 +1050,12 @@ export function serviceCells(name) {
 // its headline, a short summary (HTML: a popover may explain it), its action at the right. `title` and `text` are HTML the caller
 // escaped.
 const NOTICE_ICON = { warn: "alert", err: "alert", calm: "info" };
-export const noticeHtml = ({ tone = "warn", title, text = "", action = "" }) => `<div class="notice ${tone}">${icon(NOTICE_ICON[tone]).replace("<svg", '<svg class="notice-icon"')}<p class="notice-body"><strong class="notice-title">${title}</strong>${
-  text ? `<span class="notice-text">${text}</span>` : ""}</p>${action ? `<span class="notice-actions">${action}</span>` : ""}</div>`;
+export function noticeHtml({ tone = "warn", title, text = "", action = "" }) {
+  const mark = icon(NOTICE_ICON[tone]).replace("<svg", '<svg class="notice-icon"');
+  const details = text ? `<span class="notice-text">${text}</span>` : "";
+  const controls = action ? `<span class="notice-actions">${action}</span>` : "";
+  return `<div class="notice ${tone}">${mark}<p class="notice-body"><strong class="notice-title">${title}</strong>${details}</p>${controls}</div>`;
+}
 
 // STATE: what something is doing, in one component wherever a line says it (a product, an environment's gateway, an account, an
 // item of the catalog): its dot (`dot`, a key of .dot-status: running, starting, stopping, stopped, off, issue, warn, or "" for what is
@@ -1541,7 +1574,11 @@ document.addEventListener("keydown", (e) => {
   if (!radio || !(e.key in STEPS || e.key === "Home" || e.key === "End")) return;
   e.preventDefault();
   const group = radio.closest(".segmented"), radios = $$(`:is(${CHOICE}):not(:disabled)`, group), n = radios.length;
-  const next = radios[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (radios.indexOf(radio) + STEPS[e.key] + n) % n];
+  let index;
+  if (e.key === "Home") index = 0;
+  else if (e.key === "End") index = n - 1;
+  else index = (radios.indexOf(radio) + STEPS[e.key] + n) % n;
+  const next = radios[index];
   if (!next || next === radio) return;
   next.focus();
   if (radio.getAttribute("role") === "tab") return;   // a tab opens its panel with Enter or Space: a UI is not loaded on the way
@@ -1576,8 +1613,12 @@ export function keyed(parent, keys, make) {
 // Starred or the Running filter alone empties it (`starred`, `running`), else "No matches", with "Clear filters" where
 // more than a search filters it (`filtered`): a plain button under the words, as every empty block has its action. The page clears them
 // on a click on [data-clear].
-export const emptyHtml = ({ filtered, running, starred } = {}) => (starred ? "Nothing starred" : running ? "Nothing running"
-  : `No matches${filtered ? '<button class="btn" data-clear>Clear filters</button>' : ""}`);
+export function emptyHtml({ filtered, running, starred } = {}) {
+  if (starred) return "Nothing starred";
+  if (running) return "Nothing running";
+  const clear = filtered ? '<button class="btn" data-clear>Clear filters</button>' : "";
+  return `No matches${clear}`;
+}
 
 // Long lists, one page at a time: "1–50 of 197" with previous / next, hidden when everything fits
 export function Pager(el, size, onChange) {
@@ -1678,8 +1719,13 @@ document.addEventListener("click", async (e) => {
 // and a list can show only that. It turns at the click; the server's word follows with the next state. It is one
 // control with one name ("Star Acme Bakery") whose pressed state says whether it is starred. On a row of a list (`row`)
 // its tooltip names the S key, which turns it from the row's toggle (the list's keys).
-export const starButton = (x, row = false) => `<button class="icon-btn star" data-star aria-pressed="${!!x.starred}"
-    data-tip="${row ? `${x.starred ? "Unstar" : "Star"} (S)` : x.starred ? "Unstar" : "Star"}" aria-label="${esc(`Star ${x.name}`)}">${icon("star")}</button>`;
+export function starButton(x, row = false) {
+  const action = x.starred ? "Unstar" : "Star";
+  const title = row ? `${action} (S)` : action;
+  const label = `Star ${x.name}`;
+  return `<button class="icon-btn star" data-star aria-pressed="${!!x.starred}"
+    data-tip="${title}" aria-label="${esc(label)}">${icon("star")}</button>`;
+}
 
 export async function toggleStar(x) {
   x.starred = !x.starred;

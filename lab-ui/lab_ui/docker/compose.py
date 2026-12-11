@@ -490,7 +490,9 @@ def _config(file_args, *options, timeout=120, environ=None):
 
 def _mapping(value):
     """labels and environment as a mapping: Compose leaves the list form (KEY=value) as written."""
-    return dict(item.partition("=")[::2] for item in value) if isinstance(value, list) else value
+    if not isinstance(value, list):
+        return value
+    return {key: part for key, _, part in (item.partition("=") for item in value)}
 
 
 def _port(port):
@@ -900,7 +902,9 @@ def target_names(copy):
     except OSError:
         return {}
     found = re.fullmatch(re.escape(HEADER) + r"\S+ \((.*)\)", first)
-    return dict(pair.split("=", 1) for pair in found.group(1).split(",") if "=" in pair) if found else {}
+    if not found:
+        return {}
+    return {name: target for name, sep, target in (pair.partition("=") for pair in found.group(1).split(",")) if sep}
 
 
 def own_services(names, core_names, theirs):
@@ -1018,9 +1022,9 @@ def _braced(body):
     if not m:
         return []
     key, rest = m.group(), body[m.end():].lstrip(":")
-    if rest[:1] == "-":
+    if rest.startswith("-"):
         return [(key, rest[1:], False)] + references(rest[1:])
-    if rest[:1] == "+":
+    if rest.startswith("+"):
         return [(key, None, False)] + references(rest[1:])
     return [(key, None, True)]
 
@@ -1235,7 +1239,7 @@ def config_hashes(files=(), env=None, dotenv=None):
             copy.unlink(missing_ok=True)
     if rc != 0:
         return None
-    return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+    return {name: value for name, sep, value in (line.partition(" ") for line in out.splitlines()) if sep}
 
 
 def reference(image):
@@ -1253,7 +1257,7 @@ def image_ids():
         rc, out, err = run(["docker", "images", "--no-trunc", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}"], timeout=30)
         if rc != 0:
             raise ComposeError(_last_line(err))
-        return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+        return {name: value for name, sep, value in (line.partition(" ") for line in out.splitlines()) if sep}
     try:
         return CACHE.get("local:image-ids", DOCKER_TTL, ask)
     except ComposeError:

@@ -348,7 +348,9 @@ _KEY = re.compile(r"""(?<![\w.$-])(["']?)(include|extends|env_file|label_file)\1
 _LOOSE = re.compile(r"""(["']?)(include|extends|env_file|label_file)\1[ \t]*:""")   # as _KEY, on a line that a fold has glued to another
 _NOT_TEXT = re.compile("[\x00\ufffd\ud800-\udfff]")   # what a file that is not UTF-8 (UTF-16 is read by Compose) leaves behind
 _DIRECTIVE = re.compile(r"^%TAG", re.M)   # a tag handle can spell !!binary without the word
-_EXPLICIT = re.compile(r"(?:^[ \t]*(?:[-?][ \t]+)*\?|[\[{,][ \t]*\?)(?![^ \t\n])", re.M)   # `? key`: the key may be anywhere
+# Explicit keys can appear at the start of a block entry or after a flow delimiter.
+_EXPLICIT_BLOCK = re.compile(r"^[ \t]*(?:[-?][ \t]+)*\?(?![^ \t\n])", re.M)
+_EXPLICIT_FLOW = re.compile(r"[\[{,][ \t]*\?(?![^ \t\n])")
 _ALIAS_KEY = re.compile(r"(?:^|(?<=[\s\[{,]))\*[^\s,\[\]{}:*]+[ \t]*:(?=[ \t]|$)", re.M)   # `*name : value`
 _TAG = re.compile(r"(?:^|(?<=[\s\[{,:?-]))![^\s,\[\]{}]*", re.M)
 _SPACE = re.compile(r"[ \t]*")
@@ -441,7 +443,7 @@ def _blind(text):
     """Whether a text holds a construct that can spell a key without its letters: a tag directive, an explicit key (`? name`,
     in a block or a flow), an alias used as a key, or a tag that decodes its scalar (`!!binary`, spelled any way). None of
     them is in a unit written by hand."""
-    if _DIRECTIVE.search(text) or _EXPLICIT.search(text) or _ALIAS_KEY.search(text):
+    if _DIRECTIVE.search(text) or _EXPLICIT_BLOCK.search(text) or _EXPLICIT_FLOW.search(text) or _ALIAS_KEY.search(text):
         return True
     return any("<" in tag or "%" in tag or "bin" in tag.lower() for tag in (found.group() for found in _TAG.finditer(text)))
 
