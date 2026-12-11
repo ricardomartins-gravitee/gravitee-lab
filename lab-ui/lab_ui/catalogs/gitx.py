@@ -457,10 +457,15 @@ def _prepare(exe, args, cwd, env):
         if not isinstance(arg, str) or "\0" in arg:
             raise TypeError(f"git was given an argument that is not text: {arg!r}")
     merged = {**environment(), **(env or {})}
+    options = HARDEN
+    if "http" in merged["GIT_ALLOW_PROTOCOL"].split(":"):
+        # An HTTP address was checked as loopback. Keep this connection on the machine.
+        options = [*options, "-c", "http.followRedirects=false", "-c", "http.proxy="]
+        merged.update({"NO_PROXY": "*", "no_proxy": "*"})
     if cwd is None:
         cwd = _neutral()
         merged["GIT_CEILING_DIRECTORIES"] = os.path.dirname(cwd)
-    return [exe, *HARDEN, *args], str(cwd), merged
+    return [exe, *options, *args], str(cwd), merged
 
 
 # The commands being run, to end with their group if the Lab UI exits before they do. The lock is reentrant: a signal

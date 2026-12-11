@@ -347,6 +347,18 @@ class Environment(Case):
         self.patch(gitx, "PROTOCOLS", "https:ssh:file")
         self.assertEqual(gitx.environment()["GIT_ALLOW_PROTOCOL"], "https:ssh:file")
 
+    def test_local_http_connections_do_not_follow_redirects_or_use_an_ambient_proxy(self):
+        a = gitx.parse_address("http://localhost:3000/a/b.git")
+        with mock.patch.dict(os.environ, self.PASSED, clear=True):
+            options, _, local = gitx._prepare("git", ["ls-remote", a.url], "/tmp", gitx.address_env(a))
+            normal, _, remote = gitx._prepare("git", ["ls-remote", GITHUB], "/tmp", {})
+        self.assertIn("http.followRedirects=false", options)
+        self.assertIn("http.proxy=", options)
+        self.assertEqual((local["NO_PROXY"], local["no_proxy"]), ("*", "*"))
+        self.assertNotIn("http.followRedirects=false", normal)
+        self.assertEqual(remote["HTTPS_PROXY"], self.PASSED["HTTPS_PROXY"])
+        self.assertEqual(remote["NO_PROXY"], self.PASSED["NO_PROXY"])
+
     def test_an_http_loopback_address_adds_http_to_the_protocols_of_its_commands_alone(self):
         self.assertEqual(gitx.address_env(gitx.parse_address("http://localhost:3000/a/b.git")),
                          {"GIT_ALLOW_PROTOCOL": "https:ssh:http"})
