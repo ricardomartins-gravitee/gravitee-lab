@@ -301,10 +301,11 @@ def _contents(tree, entries, ctx: Context) -> List[Problem]:
                 found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
         if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
             found.append(problem(RULES, "ST12", path))
-        if name == ".gitattributes":
-            lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
-            if lfs:
-                found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
+        if not (name == ".gitattributes"):
+            continue
+        lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
+        if lfs:
+            found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
     spdx = ctx.meta("license")
     if spdx and spdx.lower() in FINGERPRINTS and tree.exists("LICENSE"):
         data = tree.read("LICENSE", 256 * 1024)
@@ -375,11 +376,12 @@ def _named(tree, entries) -> List[Problem]:
             continue
         name, line = named
         wanted = paths.slug(name)   # the one rule the Lab UI also names a new item by
-        if wanted and wanted != folder:
-            shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
-            place = entry.path if kind == "setup" else f"{kind}s/{folder}"
-            found.append(problem(RULES, "ST23", entry.path, line, template=MORE["ST23"][0] if kind == "setup" else None,
-                                 name=shown, folder=place, slug=wanted))
+        if not (wanted and wanted != folder):
+            continue
+        shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
+        place = entry.path if kind == "setup" else f"{kind}s/{folder}"
+        found.append(problem(RULES, "ST23", entry.path, line, template=MORE["ST23"][0] if kind == "setup" else None,
+                             name=shown, folder=place, slug=wanted))
     return found
 
 

@@ -43,11 +43,17 @@ from .rules import catalog_meta, say, table
 from .rules.codeowners import OwnerError, maintainers as parse_maintainers, parse as parse_owners
 from .tree import REGULAR, FolderTree, TreeError
 
+LINUX_AMD64 = "linux/amd64"
+SEED_MODULE_PREFIX = "module:"
+CATALOG_MANIFEST = "catalog.yml"
+DEPENDABOT_CONFIG = ".github/dependabot.yml"
+ORIGIN_MAIN = "origin/main"
+
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "catalog"
 STANDARD = ".github/standard.json"
 STANDARD_LIMIT = 4096                  # the size SD04 allows `.github/standard.json`
 TEXT_LIMIT = 1024 * 1024               # the most of a file that is read to compare it
-PLATFORMS = ("linux/amd64", "linux/arm64")
+PLATFORMS = (LINUX_AMD64, "linux/arm64")
 MODULES = ("e2e",)
 LICENSES = {"agpl-3.0-only": "AGPL-3.0-only", "apache-2.0": "Apache-2.0", "mit": "MIT"}
 SHOWN = 80                             # characters of a stranger's word that a message shows
@@ -363,7 +369,7 @@ def dump_standard(data: dict) -> str:
 
 def standard_for(given: dict) -> dict:
     return {"form": "inline", "lab": {"ref": given["lab_ref"], "repository": given["lab_repository"]},
-            "platforms": ["linux/amd64"], "standard": LEVEL}
+            "platforms": [LINUX_AMD64], "standard": LEVEL}
 
 
 class _Refused(ValueError):
@@ -464,8 +470,8 @@ def wanted(entry: dict, given: dict) -> bool:
     """Whether a file of the manifest belongs to a catalog with these parameters."""
     if entry["when"] == "images":
         return bool(given["images"])
-    if entry["when"].startswith("module:"):
-        return entry["when"][len("module:"):] in given["with"]
+    if entry["when"].startswith(SEED_MODULE_PREFIX):
+        return entry["when"][len(SEED_MODULE_PREFIX):] in given["with"]
     return True
 
 
@@ -529,7 +535,7 @@ def _file(tree, path: str) -> Tuple[str, Optional[str]]:
 
 
 def _images_set(tree) -> bool:
-    data = tree.read("catalog.yml", TEXT_LIMIT)
+    data = tree.read(CATALOG_MANIFEST, TEXT_LIMIT)
     return bool(catalog_meta(data.decode("utf-8", "replace")).get("images")) if data is not None else False
 
 
@@ -547,7 +553,7 @@ def _managed(tree, images: bool, modules: Iterable[str]) -> Iterable[Tuple[dict,
             continue
         when, (kind, text) = entry["when"], _file(tree, entry["path"])
         if kind == "missing" and (when == "images" and not images
-                                  or when.startswith("module:") and when[len("module:"):] not in modules):
+                                  or when.startswith(SEED_MODULE_PREFIX) and when[len(SEED_MODULE_PREFIX):] not in modules):
             continue
         if kind == "file":
             kind = "owned" if marker_level(text, entry["path"]) is None \
@@ -591,16 +597,16 @@ _INCLUDE = re.compile(r"^-?include[ \t]+(?:\./)?\.catalog/standard\.mk[ \t]*(?:#
 def _owned_checks(tree) -> List[Problem]:
     """SD09 for a Dependabot file the catalog owns and SD10 for a Makefile that leaves the standard's targets out."""
     found: List[Problem] = []
-    kind, text = _file(tree, ".github/dependabot.yml")
-    if kind == "file" and marker_level(text, ".github/dependabot.yml") is None:
+    kind, text = _file(tree, DEPENDABOT_CONFIG)
+    if kind == "file" and marker_level(text, DEPENDABOT_CONFIG) is None:
         text = text.replace("\r\n", "\n")
         starts = [found_.end() for found_ in _ECOSYSTEM.finditer(text)]
         blocks = [text[start:(starts[i + 1] if i + 1 < len(starts) else len(text))] for i, start in enumerate(starts)]
         mine = [block for block in blocks if _ACTIONS.match(block)]
         if not mine:
-            found.append(_issue("SD09", ".github/dependabot.yml", ecosystem="github-actions"))
+            found.append(_issue("SD09", DEPENDABOT_CONFIG, ecosystem="github-actions"))
         elif any(not _COOLDOWN.search(block) for block in mine):
-            found.append(_issue("SD09", ".github/dependabot.yml", ecosystem="cooldown"))
+            found.append(_issue("SD09", DEPENDABOT_CONFIG, ecosystem="cooldown"))
     kind, text = _file(tree, "Makefile")
     if kind != "file" or not _INCLUDE.search(text.replace("\r\n", "\n")):
         found.append(_issue("SD10", "Makefile"))
@@ -642,10 +648,10 @@ def release_state(lab, ref: str, git=None) -> str:
         return "the Lab checkout cannot be asked"
     if have.code != 0:
         return f"the Lab checkout does not hold {ref[:7]}: update it with git pull, then run again"
-    main = run(["rev-parse", "--verify", "--quiet", "origin/main"])
+    main = run(["rev-parse", "--verify", "--quiet", ORIGIN_MAIN])
     if main is None or main.code != 0:
         return "the Lab checkout has no origin/main to compare with"
-    on_main = run(["merge-base", "--is-ancestor", ref, "origin/main"])
+    on_main = run(["merge-base", "--is-ancestor", ref, ORIGIN_MAIN])
     tags = run(["tag", "--points-at", ref])
     named = tags is not None and tags.code == 0 and any(RELEASE_TAG.fullmatch(line.strip())
                                                          for line in tags.out.decode("utf-8", "replace").splitlines())
@@ -692,7 +698,7 @@ def latest_release(lab, git=None) -> str:
     that checkout knows it with no fetch; '' when it has none. What `--lab-ref latest` pins, and what `new` pins by default.
     `git` is the seam of a caller that runs git its own way (the fleet)."""
     run = git or _lab_git(lab)
-    listed = run(["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--merged", "origin/main"])
+    listed = run(["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--merged", ORIGIN_MAIN])
     if listed is None or listed.code != 0:
         return ""
     names = [line.strip() for line in listed.out.decode("utf-8", "replace").splitlines() if RELEASE_TAG.fullmatch(line.strip())]
@@ -745,7 +751,7 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         plan["refused"] = why
         return plan
 
-    meta_raw = tree.read("catalog.yml", TEXT_LIMIT)
+    meta_raw = tree.read(CATALOG_MANIFEST, TEXT_LIMIT)
     if meta_raw is None:
         return refuse("catalog.yml is missing: this folder is not a catalog.")
     meta = catalog_meta(meta_raw.decode("utf-8", "replace"))
@@ -779,8 +785,8 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
     images = bool(meta.get("images"))
     data = manifest()
     # A module the catalog has, by any of its files: a file the new standard adds to that module comes with the upgrade
-    extra = tuple(dict.fromkeys((*extra, *(entry["when"][len("module:"):] for entry in data["files"]
-                                           if entry["when"].startswith("module:") and _file(tree, entry["path"])[0] != "missing"))))
+    extra = tuple(dict.fromkeys((*extra, *(entry["when"][len(SEED_MODULE_PREFIX):] for entry in data["files"]
+                                           if entry["when"].startswith(SEED_MODULE_PREFIX) and _file(tree, entry["path"])[0] != "missing"))))
     files: List[dict] = []
     for entry, kind, text in _managed(tree, images, extra):
         path = entry["path"]
@@ -798,7 +804,7 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
             files.append(_entry(path, UPDATE, "managed", "behind" if (state.level or LEVEL) < LEVEL else "differs",
                                 carry_pins(want, text).encode("utf-8")))
     # standard.json: the level goes up, the pin moves when asked; every other key stays as the catalog wrote it
-    new = copy.deepcopy(state.data) if state.data else {"platforms": ["linux/amd64"]}
+    new = copy.deepcopy(state.data) if state.data else {"platforms": [LINUX_AMD64]}
     new.update({"standard": LEVEL, "form": "inline"})
     new["lab"] = {**(new.get("lab") if isinstance(new.get("lab"), dict) else {}), "repository": repo, "ref": ref}
     if not state.present:
@@ -812,7 +818,7 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         text = meta_raw.decode("utf-8", "replace")
         legacy = with_legacy(text, options["legacy_lab"])
         if legacy != text:
-            files.append(_entry("catalog.yml", UPDATE, "seeded", "the lines older Gravitee Labs read",
+            files.append(_entry(CATALOG_MANIFEST, UPDATE, "seeded", "the lines older Gravitee Labs read",
                                 legacy.encode("utf-8")))
     if adopt:
         problem = _adopt(tree, meta, options, repo, ref, files, extra)
@@ -832,7 +838,7 @@ def _adopt(tree, meta: dict, options: dict, repo: str, ref: str, files: List[dic
     given = _derived(tree, meta, {**options, "lab_repository": repo, "lab_ref": ref})
     given["with"] = list(extra)
     missing = [each["path"] for each in entries() if each["class"] == "seeded" and each["path"] not in (
-        "catalog.yml", STANDARD) and tree.entry(each["path"]) is None]
+        CATALOG_MANIFEST, STANDARD) and tree.entry(each["path"]) is None]
     if not missing:
         return ""
     if not given.get("maintainers") and any(path in (".github/CODEOWNERS", "SECURITY.md") for path in missing):

@@ -18,6 +18,8 @@ import tempfile
 
 from .common import REFUSED, Api, SeedError, adopted, files, forget, load, log, making, owned, record, setting, wait_until
 
+STORES_PATH = "/stores"
+
 SECTION = "openfga"
 # What it records
 ORDER = ["store"]
@@ -59,7 +61,7 @@ def seed():
     if not paths:
         return {}
     api = Api(setting("OPENFGA_API_URL"), SECTION)
-    wait_until(SECTION, "OpenFGA", lambda: api.get("/stores"), final=REFUSED)
+    wait_until(SECTION, "OpenFGA", lambda: api.get(STORES_PATH), final=REFUSED)
     stores = {}
     for path in paths:
         spec = load(path)
@@ -68,13 +70,13 @@ def seed():
         name = spec.get("name") or path.stem
         model = to_json(spec["model"])
 
-        store = next((s for s in api.get("/stores").json().get("stores", []) if s["name"] == name), None)
+        store = next((s for s in api.get(STORES_PATH).json().get("stores", []) if s["name"] == name), None)
         if store:
             adopted(SECTION, "store", name, store["id"])
             log(SECTION, f"Store '{name}' exists")
         else:
             with making(SECTION, "store", "OpenFGA stores", name, missing=True):
-                store = api.post("/stores", json={"name": name}).json()
+                store = api.post(STORES_PATH, json={"name": name}).json()
                 record(SECTION, "store", "OpenFGA stores", name, store["id"])
             log(SECTION, f"✓ Store '{name}' created")
 

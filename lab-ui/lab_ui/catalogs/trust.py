@@ -1500,11 +1500,12 @@ class _Run:
             for volume in _volumes(service):
                 path = self.resolve(volume.get("source")) if volume.get("type") == "bind" else ""
                 plugins.update(posixpath.basename(root) for root in self.roots["plugins"] if paths.under(path, root))
-            if self.hits.get(name):
-                found["uses_machine"].append({
-                    "service": name, "label": self.label(name),
-                    "what": elevations(service, self.roots, self.realpath, context.get("home"), self.members),
-                    "why": _clean(declared[name]) if isinstance(declared.get(name), str) else ""})
+            if not self.hits.get(name):
+                continue
+            found["uses_machine"].append({
+                "service": name, "label": self.label(name),
+                "what": elevations(service, self.roots, self.realpath, context.get("home"), self.members),
+                "why": _clean(declared[name]) if isinstance(declared.get(name), str) else ""})
         found["ports"], found["plugins"] = sorted(ports), sorted(plugins)
         found["core"] = [{"service": name, "label": self.label(name), "keys": sorted(added)}
                          for name, added in self.overlaid.items() if added]

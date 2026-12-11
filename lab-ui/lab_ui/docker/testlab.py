@@ -71,7 +71,8 @@ def resources(value, project, roots, run, fresh=False):
         for mount in row.get("Mounts", []):
             if mount["Type"] == "bind" and not within(mount["Source"], roots):
                 raise AssertionError("The fixture container has a foreign host mount")
-            if mount["Type"] == "volume" and mount.get("Name") not in expected["volume"]:
-                # Anonymous image volumes belong to this exact container and are removed only with it.
-                if not (len(mount.get("Name", "")) == 64 and all(c in "0123456789abcdef" for c in mount["Name"])):
-                    raise AssertionError("The fixture container has a foreign named volume")
+            if not (mount["Type"] == "volume" and mount.get("Name") not in expected["volume"]):
+                continue
+            # Anonymous image volumes belong to this exact container and are removed only with it.
+            if not (len(mount.get("Name", "")) == 64 and all(c in "0123456789abcdef" for c in mount["Name"])):
+                raise AssertionError("The fixture container has a foreign named volume")

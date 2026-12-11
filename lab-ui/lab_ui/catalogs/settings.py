@@ -37,6 +37,36 @@ from .report import spelled
 from .resolve import as_dict, as_list
 from .standard import LEVEL
 
+LAB_KEY_SETTING = "lab.key"
+REPO_DEFAULT_BRANCH = "repo.default_branch"
+REPO_MERGE = "repo.merge"
+REPO_TOPIC = "repo.topic"
+REPO_FORKING = "repo.forking"
+REPO_IMMUTABLE_RELEASES = "repo.immutable_releases"
+ACTIONS_PINNING = "actions.pinning"
+ACTIONS_LISTED = "actions.listed"
+ACTIONS_TOKEN = "actions.token"
+ACTIONS_FORK = "actions.fork"
+ACTIONS_ACCESS = "actions.access"
+ACTIONS_RETENTION = "actions.retention"
+ACTIONS_SECRETS = "actions.secrets"
+ACTIONS_ORG_SECRETS = "actions.org_secrets"
+ACTIONS_RUNNERS = "actions.runners"
+ACTIONS_OIDC = "actions.oidc"
+ACTIONS_NIGHTLY = "actions.nightly"
+ENVIRONMENTS_POLICY = "environments.policy"
+PACKAGES_ACTIONS_ACCESS = "packages.actions_access"
+RULES_PULL_REQUEST = "rules.pull_request"
+RULES_CHECKS = "rules.checks"
+RULES_BYPASS = "rules.bypass"
+RULES_TAGS = "rules.tags"
+RULES_DEPLOY_KEY = "rules.deploy_key"
+SECURITY_SCANNING = "security.scanning"
+SECURITY_DEPENDABOT = "security.dependabot"
+SECURITY_REPORTING = "security.reporting"
+FILES_CODEOWNERS = "files.codeowners"
+PEOPLE_WRITE = "people.write"
+
 ACTIONS_APP_ID = 15368            # the integration id of GitHub Actions: only a workflow can pass the required check
 REQUIRED_CHECK = "Catalog CI result"
 TOPIC = "gravitee-lab-catalog"
@@ -81,47 +111,47 @@ MERGE = {"allow_squash_merge": True, "allow_merge_commit": False, "allow_rebase_
          "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "BLANK"}
 
 TITLES = {
-    "repo.default_branch": "The default branch is main",
-    "repo.merge": "Squash merges only, with the pull request title and no body; the branch goes with the merge; "
+    REPO_DEFAULT_BRANCH: "The default branch is main",
+    REPO_MERGE: "Squash merges only, with the pull request title and no body; the branch goes with the merge; "
                   "no auto-merge; no wiki",
-    "repo.topic": "The repository has the topic " + TOPIC,
-    "repo.forking": "Nobody forks a private repository",
-    "repo.immutable_releases": "A published release cannot change",
-    "actions.pinning": "Every action is pinned to a full commit, or the run does not start",
-    "actions.listed": "Only listed actions run",
-    "actions.token": "The token reads by default and cannot approve a pull request",
-    "actions.fork": "A fork's pull request gets no write token and no secret",
-    "actions.access": "Other repositories cannot call this repository's workflows",
-    "actions.retention": "Logs and artifacts are kept 30 days at most",
-    "actions.secrets": "No secret but " + LAB_SECRET,
-    "actions.org_secrets": "Organization secrets and variables scoped to this repository",
-    "actions.runners": "No self-hosted runner can run this repository's workflows",
-    "actions.oidc": "Cloud trust policies pin the workflow or an environment",
-    "actions.nightly": "The nightly workflow is active",
-    "lab.key": "The Lab's deploy key exists and is read only",
-    "environments.policy": "Publishing runs from main and from release tags only",
-    "packages.actions_access": "Only the publish environment can write the package",
+    REPO_TOPIC: "The repository has the topic " + TOPIC,
+    REPO_FORKING: "Nobody forks a private repository",
+    REPO_IMMUTABLE_RELEASES: "A published release cannot change",
+    ACTIONS_PINNING: "Every action is pinned to a full commit, or the run does not start",
+    ACTIONS_LISTED: "Only listed actions run",
+    ACTIONS_TOKEN: "The token reads by default and cannot approve a pull request",
+    ACTIONS_FORK: "A fork's pull request gets no write token and no secret",
+    ACTIONS_ACCESS: "Other repositories cannot call this repository's workflows",
+    ACTIONS_RETENTION: "Logs and artifacts are kept 30 days at most",
+    ACTIONS_SECRETS: "No secret but " + LAB_SECRET,
+    ACTIONS_ORG_SECRETS: "Organization secrets and variables scoped to this repository",
+    ACTIONS_RUNNERS: "No self-hosted runner can run this repository's workflows",
+    ACTIONS_OIDC: "Cloud trust policies pin the workflow or an environment",
+    ACTIONS_NIGHTLY: "The nightly workflow is active",
+    LAB_KEY_SETTING: "The Lab's deploy key exists and is read only",
+    ENVIRONMENTS_POLICY: "Publishing runs from main and from release tags only",
+    PACKAGES_ACTIONS_ACCESS: "Only the publish environment can write the package",
     "rules.deletion": "The default branch cannot be deleted",
     "rules.non_fast_forward": "No force push to the default branch",
     "rules.required_linear_history": "The default branch keeps a linear history",
     "rules.required_signatures": "Commits on the default branch are signed",
-    "rules.pull_request": "A pull request, an approval of a code owner after the last push, squash only",
-    "rules.checks": "The check " + REQUIRED_CHECK + ", run by GitHub Actions, passes first, on an up to date branch",
-    "rules.bypass": "Nobody bypasses the rules",
-    "rules.tags": "Only an administrator creates, moves or deletes a tag",
-    "rules.deploy_key": "The deploy key of versions.yml is the only one that writes, and it never deletes or rewrites main or a tag",
+    RULES_PULL_REQUEST: "A pull request, an approval of a code owner after the last push, squash only",
+    RULES_CHECKS: "The check " + REQUIRED_CHECK + ", run by GitHub Actions, passes first, on an up to date branch",
+    RULES_BYPASS: "Nobody bypasses the rules",
+    RULES_TAGS: "Only an administrator creates, moves or deletes a tag",
+    RULES_DEPLOY_KEY: "The deploy key of versions.yml is the only one that writes, and it never deletes or rewrites main or a tag",
     "rules.push": "Machine files never enter",
     "rules.protected_paths": "Only an administrator changes the files that run with a token",
-    "security.scanning": "Secret scanning and push protection",
-    "security.dependabot": "Dependabot alerts and security updates",
-    "security.reporting": "Private vulnerability reporting",
-    "files.codeowners": "CODEOWNERS is valid",
-    "people.write": "Who can push a branch, and so publish an image",
+    SECURITY_SCANNING: "Secret scanning and push protection",
+    SECURITY_DEPENDABOT: "Dependabot alerts and security updates",
+    SECURITY_REPORTING: "Private vulnerability reporting",
+    FILES_CODEOWNERS: "CODEOWNERS is valid",
+    PEOPLE_WRITE: "Who can push a branch, and so publish an image",
 }
 IDS = tuple(TITLES)
 # What `--effective-only` reads: what a read-only token can see, the effective rules of the default branch and the files
 MAIN_RULES = ("rules.deletion", "rules.non_fast_forward", "rules.required_linear_history", "rules.required_signatures")
-EFFECTIVE_RULES = MAIN_RULES + ("rules.pull_request", "rules.checks")
+EFFECTIVE_RULES = MAIN_RULES + (RULES_PULL_REQUEST, RULES_CHECKS)
 ALL_RULES = tuple(i for i in IDS if i.startswith("rules."))
 
 # How a live value is compared with the template's, which holds the strict value of each key. Not in the table: it must be
@@ -614,63 +644,63 @@ class _Audit:
         meta, repo = self.meta, self.repo
         branch = meta.get("default_branch")
         if branch == "main":
-            self.add("repo.default_branch", OK)
+            self.add(REPO_DEFAULT_BRANCH, OK)
         elif isinstance(branch, str):
-            self.add("repo.default_branch", FAIL, now=shows(meta, ("default_branch",)),
+            self.add(REPO_DEFAULT_BRANCH, FAIL, now=shows(meta, ("default_branch",)),
                      fix=f"Rename it: gh api --method POST repos/{repo}/branches/{quote(branch, safe='')}/rename "
                          "-f new_name=main")
         else:
-            self.add("repo.default_branch", MANUAL, now="GitHub did not say which branch it is")
+            self.add(REPO_DEFAULT_BRANCH, MANUAL, now="GitHub did not say which branch it is")
 
         present = {key: meta[key] for key in MERGE if key in meta}
         differ = [key for key in MERGE if key in present and present[key] != MERGE[key]]
         if differ:
-            self.add("repo.merge", FAIL, now=shows(meta, differ),
+            self.add(REPO_MERGE, FAIL, now=shows(meta, differ),
                      fix=[request("PATCH", f"repos/{repo}", {key: MERGE[key] for key in differ})])
         elif len(present) < len(MERGE):
-            self.add("repo.merge", MANUAL, now="GitHub did not return " + ", ".join(k for k in MERGE if k not in present)
+            self.add(REPO_MERGE, MANUAL, now="GitHub did not return " + ", ".join(k for k in MERGE if k not in present)
                      + ": write access is needed to read them")
         else:
-            self.add("repo.merge", OK)
+            self.add(REPO_MERGE, OK)
 
         topics = meta.get("topics")
         if not isinstance(topics, list):
             reply = self.reads.get(f"repos/{repo}/topics")
             topics = as_dict(reply.body).get("names") if reply.code == 200 else None
         if not isinstance(topics, list):
-            self.add("repo.topic", MANUAL, now="the topics could not be read")
+            self.add(REPO_TOPIC, MANUAL, now="the topics could not be read")
         elif TOPIC in topics:
-            self.add("repo.topic", OK)
+            self.add(REPO_TOPIC, OK)
         else:
             wanted = sorted({name for name in topics if isinstance(name, str) and TOPIC_NAME.fullmatch(name)} | {TOPIC})
-            self.add("repo.topic", FAIL, now="topics: " + (", ".join(clean(name, 40) for name in topics) or "none"),
+            self.add(REPO_TOPIC, FAIL, now="topics: " + (", ".join(clean(name, 40) for name in topics) or "none"),
                      fix=[request("PUT", f"repos/{repo}/topics", {"names": wanted})])
 
         allow = meta.get("allow_forking")
         if not isinstance(allow, bool):
-            self.add("repo.forking", MANUAL, now="allow_forking is not returned: administration rights are needed to read it")
+            self.add(REPO_FORKING, MANUAL, now="allow_forking is not returned: administration rights are needed to read it")
         elif self.public:
             title = "A public repository can be forked"
             if self.visibility == "public" or allow:
-                self.add("repo.forking", OK, title)
+                self.add(REPO_FORKING, OK, title)
             else:
-                self.add("repo.forking", FAIL, title, now="allow_forking=false",
+                self.add(REPO_FORKING, FAIL, title, now="allow_forking=false",
                          fix=f"Switch forking on at the go-public step: PATCH repos/{repo} allow_forking=true")
         elif allow and self.personal:   # GitHub answers 422 (measured): only an organization may turn it off on a private repository
-            self.add("repo.forking", NA, now="the repository belongs to a user: GitHub lets only an organization turn forking off")
+            self.add(REPO_FORKING, NA, now="the repository belongs to a user: GitHub lets only an organization turn forking off")
         elif allow:
-            self.add("repo.forking", FAIL, now="allow_forking=true",
+            self.add(REPO_FORKING, FAIL, now="allow_forking=true",
                      fix=[request("PATCH", f"repos/{repo}", {"allow_forking": False})])
         else:
-            self.add("repo.forking", OK)
+            self.add(REPO_FORKING, OK)
 
         reply = self.reads.get(f"repos/{repo}/immutable-releases")
         if reply.code != 200:
-            self.refused_or("repo.immutable_releases", reply)
+            self.refused_or(REPO_IMMUTABLE_RELEASES, reply)
         elif as_dict(reply.body).get("enabled") is True:
-            self.add("repo.immutable_releases", OK)
+            self.add(REPO_IMMUTABLE_RELEASES, OK)
         else:
-            self.add("repo.immutable_releases", WARN if self.personal else FAIL, now=shows(reply.body, ("enabled",)),
+            self.add(REPO_IMMUTABLE_RELEASES, WARN if self.personal else FAIL, now=shows(reply.body, ("enabled",)),
                      fix=[request("PUT", f"repos/{repo}/immutable-releases")])
 
     # --- actions.*
@@ -685,26 +715,26 @@ class _Audit:
         self.org_secrets()
         self.runners()
         if self.org:
-            self.add("actions.oidc", MANUAL, now="id-token: write can be requested by a workflow on any branch",
+            self.add(ACTIONS_OIDC, MANUAL, now="id-token: write can be requested by a workflow on any branch",
                      fix="Have the organization's cloud trust policies pin job_workflow_ref or an environment, "
                          "never repo:ORG/*")
         else:
-            self.add("actions.oidc", NA, now="the repository belongs to a user")
+            self.add(ACTIONS_OIDC, NA, now="the repository belongs to a user")
         self.nightly()
 
     def pinning_and_list(self):
         repo = self.repo
         perms = self.reads.get(f"repos/{repo}/actions/permissions")
         if perms.code != 200:
-            self.refused_or("actions.pinning", perms)
-            return self.refused_or("actions.listed", perms)
+            self.refused_or(ACTIONS_PINNING, perms)
+            return self.refused_or(ACTIONS_LISTED, perms)
         body = as_dict(perms.body)
         have = body.get("allowed_actions")
         if body.get("sha_pinning_required") is True:
-            self.add("actions.pinning", OK)
+            self.add(ACTIONS_PINNING, OK)
         else:
             # A PUT of these settings carries all of them, as they are now: it must not undo another
-            self.add("actions.pinning", FAIL, now=shows(body, ("sha_pinning_required",)),
+            self.add(ACTIONS_PINNING, FAIL, now=shows(body, ("sha_pinning_required",)),
                      fix=[request("PUT", f"repos/{repo}/actions/permissions",
                                   {"enabled": True, "allowed_actions": have if have in ALLOWED_ACTIONS else "all",
                                    "sha_pinning_required": True})])
@@ -716,25 +746,25 @@ class _Audit:
         if body.get("allowed_actions") == "selected":
             sel = self.reads.get(f"repos/{repo}/actions/permissions/selected-actions")
             if sel.code != 200:
-                return self.unreadable("actions.listed", sel)
+                return self.unreadable(ACTIONS_LISTED, sel)
         patterns_now = as_list(as_dict(sel.body).get("patterns_allowed")) if sel is not None else []
         good = sel is not None and body.get("enabled") is True and as_dict(sel.body).get("github_owned_allowed") is True \
             and as_dict(sel.body).get("verified_allowed") is not True \
             and all(within(pattern, DOCKER_PATTERNS) for pattern in patterns_now)
         if good:
-            return self.add("actions.listed", OK)
+            return self.add(ACTIONS_LISTED, OK)
         now = shows(body, ("enabled", "allowed_actions")) + (
             ", " + shows(sel.body, ("github_owned_allowed", "verified_allowed", "patterns_allowed"))
             if sel is not None else "")
         patterns = sorted(DOCKER_PATTERNS)
         if self.personal:
             # The pattern list may apply to public repositories only: a list half in place is worse than none
-            return self.add("actions.listed", WARN, now=now,
+            return self.add(ACTIONS_LISTED, WARN, now=now,
                             fix=f"Once the plan enforces it: PUT repos/{repo}/actions/permissions "
                                 "with "
                                 f"allowed_actions=selected, then PUT repos/{repo}/actions/permissions/selected-actions with "
                                 f"{', '.join(patterns)}")
-        self.add("actions.listed", FAIL, now=now, fix=[
+        self.add(ACTIONS_LISTED, FAIL, now=now, fix=[
             request("PUT", f"repos/{repo}/actions/permissions",
                     {"enabled": True, "allowed_actions": "selected", "sha_pinning_required": True}),
             request("PUT", f"repos/{repo}/actions/permissions/selected-actions",
@@ -743,11 +773,11 @@ class _Audit:
     def token(self):
         reply = self.reads.get(f"repos/{self.repo}/actions/permissions/workflow")
         if reply.code != 200:
-            return self.refused_or("actions.token", reply)
+            return self.refused_or(ACTIONS_TOKEN, reply)
         want = {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
         if all(as_dict(reply.body).get(key) == value for key, value in want.items()):
-            return self.add("actions.token", OK)
-        self.add("actions.token", FAIL, now=shows(reply.body, want),
+            return self.add(ACTIONS_TOKEN, OK)
+        self.add(ACTIONS_TOKEN, FAIL, now=shows(reply.body, want),
                  fix=[request("PUT", f"repos/{self.repo}/actions/permissions/workflow", want)])
 
     def fork(self):
@@ -756,28 +786,28 @@ class _Audit:
             title = "A first-time contributor's run waits for a maintainer"
             reply = self.reads.get(f"repos/{repo}/actions/permissions/fork-pr-contributor-approval")
             if plan_limit(reply):
-                return self.add("actions.fork", NA, title, now="the approval policy of a public repository is read once the "
+                return self.add(ACTIONS_FORK, NA, title, now="the approval policy of a public repository is read once the "
                                                                "repository is public")
             if reply.code != 200:
-                return self.add("actions.fork", MANUAL, title, now=refusal(reply))
+                return self.add(ACTIONS_FORK, MANUAL, title, now=refusal(reply))
             if as_dict(reply.body).get("approval_policy") in ("first_time_contributors", "all_external_contributors"):
-                return self.add("actions.fork", OK, title)
-            return self.add("actions.fork", FAIL, title, now=shows(reply.body, ("approval_policy",)),
+                return self.add(ACTIONS_FORK, OK, title)
+            return self.add(ACTIONS_FORK, FAIL, title, now=shows(reply.body, ("approval_policy",)),
                             fix=[request("PUT", f"repos/{repo}/actions/permissions/fork-pr-contributor-approval",
                                          {"approval_policy": "first_time_contributors"})])
         reply = self.reads.get(f"repos/{repo}/actions/permissions/fork-pr-workflows-private-repos")
         if reply.code != 200:
-            return self.refused_or("actions.fork", reply)
+            return self.refused_or(ACTIONS_FORK, reply)
         body = as_dict(reply.body)
         run, write, secrets, approval = ("run_workflows_from_fork_pull_requests", "send_write_tokens_to_workflows",
                                          "send_secrets_and_variables", "require_approval_for_fork_pr_workflows")
         missing = [key for key in (run, write, secrets, approval) if not isinstance(body.get(key), bool)]
         if missing:
-            return self.add("actions.fork", MANUAL, now="GitHub did not return " + ", ".join(missing))
+            return self.add(ACTIONS_FORK, MANUAL, now="GitHub did not return " + ", ".join(missing))
         # Forks may run, with no write token and no secret and after approval; or they do not run at all
         if not body[write] and not body[secrets] and (not body[run] or body[approval]):
-            return self.add("actions.fork", OK)
-        self.add("actions.fork", FAIL, now=shows(body, (run, write, secrets, approval)),
+            return self.add(ACTIONS_FORK, OK)
+        self.add(ACTIONS_FORK, FAIL, now=shows(body, (run, write, secrets, approval)),
                  fix=[request("PUT", f"repos/{repo}/actions/permissions/fork-pr-workflows-private-repos",
                               {run: body[run], write: False, secrets: False, approval: True})])
 
@@ -786,20 +816,20 @@ class _Audit:
             return
         reply = self.reads.get(f"repos/{self.repo}/actions/permissions/access")
         if reply.code != 200:
-            return self.refused_or("actions.access", reply)
+            return self.refused_or(ACTIONS_ACCESS, reply)
         if as_dict(reply.body).get("access_level") == "none":
-            return self.add("actions.access", OK)
-        self.add("actions.access", WARN, now=shows(reply.body, ("access_level",)),
+            return self.add(ACTIONS_ACCESS, OK)
+        self.add(ACTIONS_ACCESS, WARN, now=shows(reply.body, ("access_level",)),
                  fix=[request("PUT", f"repos/{self.repo}/actions/permissions/access", {"access_level": "none"})])
 
     def retention(self):
         reply = self.reads.get(f"repos/{self.repo}/actions/permissions/artifact-and-log-retention")
         if reply.code != 200:
-            return self.refused_or("actions.retention", reply)
+            return self.refused_or(ACTIONS_RETENTION, reply)
         days = as_dict(reply.body).get("days")
         if is_int(days) and days <= 30:
-            return self.add("actions.retention", OK)
-        self.add("actions.retention", WARN, now=shows(reply.body, ("days",)),
+            return self.add(ACTIONS_RETENTION, OK)
+        self.add(ACTIONS_RETENTION, WARN, now=shows(reply.body, ("days",)),
                  fix=[request("PUT", f"repos/{self.repo}/actions/permissions/artifact-and-log-retention", {"days": 30})])
 
     def lab_is_public(self) -> Optional[bool]:
@@ -817,10 +847,10 @@ class _Audit:
         for label, path in (("Actions", f"repos/{repo}/actions/secrets"), ("Dependabot", f"repos/{repo}/dependabot/secrets")):
             reply, items = self.reads.pages(path, "secrets")
             if reply.code != 200:
-                return self.unreadable("actions.secrets", reply)
+                return self.unreadable(ACTIONS_SECRETS, reply)
             stores[label] = set(names_of(items))
         none = self.public or self.lab_is_public() is True
-        title = "No secret" if none else TITLES["actions.secrets"]
+        title = "No secret" if none else TITLES[ACTIONS_SECRETS]
         have = [label for label, names in stores.items() if LAB_SECRET in names]
         where = f"the {' and '.join(have)} store" + ("s" if len(have) > 1 else "")
         problems = []
@@ -839,42 +869,42 @@ class _Audit:
                 problems.append(f"{label} also holds {', '.join(clean(name, 60) for name in extra)}")
         self.secret_state = f"{LAB_SECRET} is in {where}" if have else f"{LAB_SECRET} is in no store"
         if not problems:
-            return self.add("actions.secrets", OK, title)
+            return self.add(ACTIONS_SECRETS, OK, title)
         fix = f"Remove it from both stores: gh secret delete {LAB_SECRET} --repo {repo}, and the same with --app dependabot" \
             if none and have else None
-        self.add("actions.secrets", FAIL if self.public and have else WARN, title, now="; ".join(problems), fix=fix)
+        self.add(ACTIONS_SECRETS, FAIL if self.public and have else WARN, title, now="; ".join(problems), fix=fix)
 
     def org_secrets(self):
         names = []
         for what, key in (("organization-secrets", "secrets"), ("organization-variables", "variables")):
             reply, items = self.reads.pages(f"repos/{self.repo}/actions/{what}", key)
             if reply.code == 422 and not self.org:
-                return self.add("actions.org_secrets", NA, now="the repository belongs to a user")
+                return self.add(ACTIONS_ORG_SECRETS, NA, now="the repository belongs to a user")
             if reply.code != 200:
-                return self.unreadable("actions.org_secrets", reply)
+                return self.unreadable(ACTIONS_ORG_SECRETS, reply)
             names += names_of(items)
         if not names:
-            return self.add("actions.org_secrets", OK)
-        self.add("actions.org_secrets", FAIL, now="also: " + ", ".join(clean(name, 60) for name in sorted(set(names))),
+            return self.add(ACTIONS_ORG_SECRETS, OK)
+        self.add(ACTIONS_ORG_SECRETS, FAIL, now="also: " + ", ".join(clean(name, 60) for name in sorted(set(names))),
                  fix="Scope them to other repositories: they reach a workflow on any branch")
 
     def runners(self):
         repo, setting = self.repo, "Runner groups: Selected repositories, never a catalog; Allow public repositories off"
         reply = self.reads.get(f"repos/{repo}/actions/runners")
         if reply.code != 200:
-            return self.unreadable("actions.runners", reply)
+            return self.unreadable(ACTIONS_RUNNERS, reply)
         total = as_dict(reply.body).get("total_count")
         if not is_int(total):
-            return self.add("actions.runners", MANUAL, now="GitHub did not say how many runners the repository has")
+            return self.add(ACTIONS_RUNNERS, MANUAL, now="GitHub did not say how many runners the repository has")
         if total > 0:
-            return self.add("actions.runners", FAIL, now=f"{total} self-hosted runner(s) on the repository",
+            return self.add(ACTIONS_RUNNERS, FAIL, now=f"{total} self-hosted runner(s) on the repository",
                             fix="Remove them in the repository's settings: a pull request's code can run on them")
         if not self.org:
-            return self.add("actions.runners", OK)
+            return self.add(ACTIONS_RUNNERS, OK)
         groups, items = self.reads.pages(f"orgs/{self.owner}/actions/runner-groups?visible_to_repository={quote(self.name)}",
                                          "runner_groups")
         if groups.code != 200:
-            return self.add("actions.runners", MANUAL, now="the runner groups of the organization cannot be read: "
+            return self.add(ACTIONS_RUNNERS, MANUAL, now="the runner groups of the organization cannot be read: "
                             + refusal(groups), fix=setting)
         busy = []
         for item in map(as_dict, items):
@@ -883,32 +913,32 @@ class _Audit:
             inside = self.reads.get(f"orgs/{self.owner}/actions/runner-groups/{item['id']}/runners")
             count = as_dict(inside.body).get("total_count")
             if inside.code != 200 or not is_int(count):
-                return self.add("actions.runners", MANUAL, now=refusal(inside), fix=setting)
+                return self.add(ACTIONS_RUNNERS, MANUAL, now=refusal(inside), fix=setting)
             if count > 0:
                 busy.append(clean(item.get("name") or item["id"], 60))
         if busy:
-            return self.add("actions.runners", FAIL, now="self-hosted runners in " + ", ".join(busy), fix=setting)
-        self.add("actions.runners", OK)
+            return self.add(ACTIONS_RUNNERS, FAIL, now="self-hosted runners in " + ", ".join(busy), fix=setting)
+        self.add(ACTIONS_RUNNERS, OK)
 
     def nightly(self):
         standard = self.standard()
         if standard is None:
-            return self.add("actions.nightly", NA, now="there is no .github/standard.json: this is not a catalog yet")
+            return self.add(ACTIONS_NIGHTLY, NA, now="there is no .github/standard.json: this is not a catalog yet")
         if standard.error or standard.level is None:
-            return self.add("actions.nightly", MANUAL, now="the level of the standard cannot be read: "
+            return self.add(ACTIONS_NIGHTLY, MANUAL, now="the level of the standard cannot be read: "
                             + (standard.error or "it has no level"))
         if standard.level < 2:
-            return self.add("actions.nightly", NA, now=f"standard {standard.level} has no nightly.yml")
+            return self.add(ACTIONS_NIGHTLY, NA, now=f"standard {standard.level} has no nightly.yml")
         reply, items = self.reads.pages(f"repos/{self.repo}/actions/workflows", "workflows")
         if reply.code != 200:
-            return self.unreadable("actions.nightly", reply)
+            return self.unreadable(ACTIONS_NIGHTLY, reply)
         for item in map(as_dict, items):
             if item.get("path") == ".github/workflows/nightly.yml":
                 if item.get("state") == "active":
-                    return self.add("actions.nightly", OK)
-                return self.add("actions.nightly", FAIL, now=shows(item, ("state",)),
+                    return self.add(ACTIONS_NIGHTLY, OK)
+                return self.add(ACTIONS_NIGHTLY, FAIL, now=shows(item, ("state",)),
                                 fix=[request("PUT", f"repos/{self.repo}/actions/workflows/nightly.yml/enable")])
-        self.add("actions.nightly", FAIL, now="nightly.yml is not there",
+        self.add(ACTIONS_NIGHTLY, FAIL, now="nightly.yml is not there",
                  fix=f"Bring the managed files to the Lab's level, the repository is on standard {standard.level}: "
                      "catalog.py upgrade")
 
@@ -920,11 +950,11 @@ class _Audit:
         # The key reads the Lab: whether one is needed is the Lab's visibility, not this repository's
         if self.public or self.lab_is_public() is True:
             if self.secret_state.endswith("in no store"):
-                return self.add("lab.key", NA, now="the Lab is public: no key reads it")
-            return self.add("lab.key", MANUAL, now=self.secret_state,
+                return self.add(LAB_KEY_SETTING, NA, now="the Lab is public: no key reads it")
+            return self.add(LAB_KEY_SETTING, MANUAL, now=self.secret_state,
                             fix=f"A public Lab needs no key: remove {LAB_SECRET} from both stores and the deploy key "
                                 "from the Lab repository")
-        self.add("lab.key", MANUAL, now=self.secret_state, fix="\n".join([
+        self.add(LAB_KEY_SETTING, MANUAL, now=self.secret_state, fix="\n".join([
             "d=$(mktemp -d)", f"ssh-keygen -t ed25519 -N '' -C \"lab-read-{self.repo}\" -f \"$d/key\"",
             f"gh repo deploy-key add \"$d/key.pub\" --repo {lab} --title \"{self.repo}\"",
             f"gh secret set {LAB_SECRET} --repo {self.repo} < \"$d/key\"",
@@ -933,15 +963,15 @@ class _Audit:
     def environments(self):
         repo = self.repo
         if self.personal:
-            self.add("environments.policy", NA, now="a personal private repository has no environments with a branch policy")
-            return self.add("packages.actions_access", NA, now="a personal private repository has no environments with a "
+            self.add(ENVIRONMENTS_POLICY, NA, now="a personal private repository has no environments with a branch policy")
+            return self.add(PACKAGES_ACTIONS_ACCESS, NA, now="a personal private repository has no environments with a "
                                                               "branch policy")
         reply, items = self.reads.pages(f"repos/{repo}/environments", "environments")
         if reply.code != 200:
-            self.refused_or("environments.policy", reply)
+            self.refused_or(ENVIRONMENTS_POLICY, reply)
         else:
             self.environment_policy({item["name"]: item for item in map(as_dict, items) if isinstance(item.get("name"), str)})
-        self.add("packages.actions_access", MANUAL,
+        self.add(PACKAGES_ACTIONS_ACCESS, MANUAL,
                  fix="Only for the hardened publish option: in the settings of the package, Manage Actions access, "
                      "remove this repository")
 
@@ -979,8 +1009,8 @@ class _Audit:
                     requests.append(request("POST", f"repos/{repo}/environments/{name}/deployment-branch-policies",
                                             {"name": policy, "type": kind}))
         if not problems:
-            return self.add("environments.policy", OK)
-        self.add("environments.policy", FAIL, now="; ".join(problems), fix=requests or None)
+            return self.add(ENVIRONMENTS_POLICY, OK)
+        self.add(ENVIRONMENTS_POLICY, FAIL, now="; ".join(problems), fix=requests or None)
 
     # --- rules.*
 
@@ -1023,18 +1053,18 @@ class _Audit:
 
     def pull_request(self, by_type, want, fix):
         if "pull_request" not in by_type:
-            return self.add("rules.pull_request", FAIL, now="missing", fix=fix)
+            return self.add(RULES_PULL_REQUEST, FAIL, now="missing", fix=fix)
         unmet = _unmet("pull_request", want["pull_request"], by_type["pull_request"])
         if unmet:
-            return self.add("rules.pull_request", FAIL, now=", ".join(unmet), fix=fix)
-        self.add("rules.pull_request", OK)
+            return self.add(RULES_PULL_REQUEST, FAIL, now=", ".join(unmet), fix=fix)
+        self.add(RULES_PULL_REQUEST, OK)
 
     def checks(self, by_type, want, fix):
         params = want["required_status_checks"]
         names = [check["context"] for check in params["required_status_checks"]]
         instances = by_type.get("required_status_checks", [])
         if not instances:
-            return self.add("rules.checks", FAIL, now="missing", fix=fix)
+            return self.add(RULES_CHECKS, FAIL, now="missing", fix=fix)
         bound = {(plain(as_dict(c).get("context")), plain(as_dict(c).get("integration_id"))) for item in instances
                  for c in as_list(item.get("required_status_checks"))}
         problems = []
@@ -1045,8 +1075,8 @@ class _Audit:
         flags = {key: value for key, value in params.items() if key != "required_status_checks"}
         problems += _unmet("required_status_checks", flags, instances)
         if problems:
-            return self.add("rules.checks", FAIL, now="; ".join(problems), fix=fix)
-        self.add("rules.checks", OK)
+            return self.add(RULES_CHECKS, FAIL, now="; ".join(problems), fix=fix)
+        self.add(RULES_CHECKS, OK)
 
     def bypass(self, effective):
         # GitHub lists the rules of push rulesets among those of the branch; who may push past them is no way to merge a pull
@@ -1062,45 +1092,46 @@ class _Audit:
                 continue
             actors += [_actor(a) for a in as_list(body["bypass_actors"])]
         if hidden or not ids:
-            return self.add("rules.bypass", MANUAL, now=hidden or "GitHub did not say which ruleset the rules come from")
+            return self.add(RULES_BYPASS, MANUAL, now=hidden or "GitHub did not say which ruleset the rules come from")
         actors = sorted(set(actors) - {DEPLOY_TUPLE}, key=repr)   # a deploy key pushes what versions.yml recorded
         if not actors:
-            return self.add("rules.bypass", OK)
+            return self.add(RULES_BYPASS, OK)
         if actors == [SOLE_MAINTAINER]:
-            return self.add("rules.bypass", WARN, now="one administrator can merge their own pull request")
-        self.add("rules.bypass", FAIL, now="bypass: " + clean(actors), fix=self.ruleset_fix("main"))
+            return self.add(RULES_BYPASS, WARN, now="one administrator can merge their own pull request")
+        self.add(RULES_BYPASS, FAIL, now="bypass: " + clean(actors), fix=self.ruleset_fix("main"))
 
     def tags(self):
         listing = self.rulesets()
         if not listing and self.listing_reply.code != 200:
-            return self.refused_or("rules.tags", self.listing_reply, NO_RULES)
+            return self.refused_or(RULES_TAGS, self.listing_reply, NO_RULES)
         need, active, narrow = {"creation", "deletion", "non_fast_forward"}, False, False
         # The rule types of the rulesets that reach every tag, by who may bypass them: an administrator at most (they bind
         # everyone else), anyone else too, or a list that the reply does not tell. A ruleset that anyone writes to is no
         # protection against a tag that starts the publishing workflow
         bound, loose, hidden = set(), set(), set()
         for item in listing:
-            if item["target"] == "tag" and item["enforcement"] == "active":
-                reply = self.detail(item["id"])
-                if reply.code != 200:
-                    return self.unreadable("rules.tags", reply)
-                body = as_dict(reply.body)
-                if not reaches_every_tag(body.get("conditions")):
-                    narrow = True
-                    continue
-                active = True
-                types = {r["type"] for r in map(as_dict, as_list(body.get("rules"))) if isinstance(r.get("type"), str)}
-                odd = outsiders(body, TAGGERS)
-                (hidden if odd is None else loose if odd else bound).update(types)
+            if not (item["target"] == "tag" and item["enforcement"] == "active"):
+                continue
+            reply = self.detail(item["id"])
+            if reply.code != 200:
+                return self.unreadable(RULES_TAGS, reply)
+            body = as_dict(reply.body)
+            if not reaches_every_tag(body.get("conditions")):
+                narrow = True
+                continue
+            active = True
+            types = {r["type"] for r in map(as_dict, as_list(body.get("rules"))) if isinstance(r.get("type"), str)}
+            odd = outsiders(body, TAGGERS)
+            (hidden if odd is None else loose if odd else bound).update(types)
         if need <= bound:
-            return self.add("rules.tags", OK)
+            return self.add(RULES_TAGS, OK)
         if not need <= bound | loose | hidden:
             now = ("missing: " + ", ".join(sorted(need - bound - loose - hidden))) if active else \
                 "the tag ruleset does not reach every tag" if narrow else "no active tag ruleset"
-            return self.add("rules.tags", FAIL, now=now, fix=self.ruleset_fix("tags"))
+            return self.add(RULES_TAGS, FAIL, now=now, fix=self.ruleset_fix("tags"))
         if need <= bound | hidden:
-            return self.add("rules.tags", MANUAL, now=HIDDEN_BYPASS)
-        self.add("rules.tags", FAIL, now=BYPASS_OTHERS, fix=self.ruleset_fix("tags"))
+            return self.add(RULES_TAGS, MANUAL, now=HIDDEN_BYPASS)
+        self.add(RULES_TAGS, FAIL, now=BYPASS_OTHERS, fix=self.ruleset_fix("tags"))
 
     def deploy_key(self):
         """A deploy key may push past the rules of main and create a tag, for versions.yml (DEPLOY_KEY in the rulesets): then
@@ -1108,14 +1139,15 @@ class _Audit:
         one deploy key that writes, at most."""
         listing = self.rulesets()
         if not listing and self.listing_reply.code != 200:
-            return self.refused_or("rules.deploy_key", self.listing_reply, NO_RULES)
+            return self.refused_or(RULES_DEPLOY_KEY, self.listing_reply, NO_RULES)
         details = {}
         for item in listing:
-            if item["enforcement"] == "active" and item["source"] == "Repository":
-                reply = self.detail(item["id"])
-                if reply.code != 200 or not isinstance(as_dict(reply.body).get("bypass_actors"), list):
-                    return self.add("rules.deploy_key", MANUAL, now=HIDDEN_BYPASS)
-                details[item["id"]] = (item, as_dict(reply.body))
+            if not (item["enforcement"] == "active" and item["source"] == "Repository"):
+                continue
+            reply = self.detail(item["id"])
+            if reply.code != 200 or not isinstance(as_dict(reply.body).get("bypass_actors"), list):
+                return self.add(RULES_DEPLOY_KEY, MANUAL, now=HIDDEN_BYPASS)
+            details[item["id"]] = (item, as_dict(reply.body))
         keyed = [item for item, body in details.values() if DEPLOY_KEY in as_list(body.get("bypass_actors"))]
         if not keyed:
             # A key that writes is the one of versions.yml: what it records reaches main only when the rulesets let it through
@@ -1123,30 +1155,31 @@ class _Audit:
             writes = reply.code == 200 and any(as_dict(key).get("read_only") is False for key in keys)
             fixes = self.deploy_key_fixes(details) if writes else []
             if fixes:
-                return self.add("rules.deploy_key", FAIL, fix=fixes,
+                return self.add(RULES_DEPLOY_KEY, FAIL, fix=fixes,
                                 now="versions.yml has its deploy key, and the rulesets of main and of the tags do not let it "
                                     "through: what it records never reaches main")
-            return self.add("rules.deploy_key", OK, now="no deploy key passes the rules")
+            return self.add(RULES_DEPLOY_KEY, OK, now="no deploy key passes the rules")
         problems, fixes = [], []
         for key, target, allowed in (("history", "branch", ()), ("tag_history", "tag", ADMINS)):
             guarded = any(item["target"] == target and {"deletion", "non_fast_forward"} <= {
                 as_dict(rule).get("type") for rule in as_list(body.get("rules"))} and outsiders(body, allowed) == []
                 and (self.reaches_main(body.get("conditions")) if target == "branch" else reaches_every_tag(body.get("conditions")))
                 for item, body in details.values())
-            if not guarded:
-                problems.append(f"nothing keeps a deploy key from deleting or rewriting {'main' if target == 'branch' else 'a tag'}")
-                fixes += self.ruleset_fix(key)
+            if guarded:
+                continue
+            problems.append(f"nothing keeps a deploy key from deleting or rewriting {'main' if target == 'branch' else 'a tag'}")
+            fixes += self.ruleset_fix(key)
         reply, keys = self.reads.pages(f"repos/{self.repo}/keys")
         if reply.code != 200 and not problems:
-            return self.add("rules.deploy_key", MANUAL, now=f"the deploy keys cannot be read ({refusal(reply)})",
+            return self.add(RULES_DEPLOY_KEY, MANUAL, now=f"the deploy keys cannot be read ({refusal(reply)})",
                             fix="An administrator checks under Settings, Deploy keys, that only the key of versions.yml can write")
         if reply.code == 200:
             writers = [as_dict(key).get("title") for key in keys if as_dict(key).get("read_only") is False]
             if len(writers) > 1:
                 problems.append(f"{len(writers)} deploy keys write: keep the one of versions.yml and make the others read only")
         if problems:
-            return self.add("rules.deploy_key", FAIL, now="; ".join(problems), fix=fixes or None)
-        self.add("rules.deploy_key", OK)
+            return self.add(RULES_DEPLOY_KEY, FAIL, now="; ".join(problems), fix=fixes or None)
+        self.add(RULES_DEPLOY_KEY, OK)
 
     def deploy_key_fixes(self, details) -> list:
         """The requests that let the deploy key of versions.yml through the rulesets of main and of the tags, as the template of
@@ -1221,16 +1254,16 @@ class _Audit:
         hidden = "permissions" in meta and as_dict(meta.get("permissions")).get("admin") is not True
         if not isinstance(analysis, dict):
             if hidden:
-                self.add("security.scanning", MANUAL, now="security_and_analysis is returned to administrators only")
+                self.add(SECURITY_SCANNING, MANUAL, now="security_and_analysis is returned to administrators only")
             else:
-                self.add("security.scanning", NA, now="needs a public repository or GitHub Secret Protection")
+                self.add(SECURITY_SCANNING, NA, now="needs a public repository or GitHub Secret Protection")
         elif all(as_dict(analysis.get(key)).get("status") == "enabled" for key in ANALYSIS_KEYS):
-            self.add("security.scanning", OK)
+            self.add(SECURITY_SCANNING, OK)
         else:
             # On a private repository it is a paid add-on, also when the repository is audited as a public one: something
             # to do when it is bought, not a failure
             wanted = {"security_and_analysis": {key: {"status": "enabled"} for key in ANALYSIS_KEYS}}
-            self.add("security.scanning", WARN if self.visibility != "public" else FAIL,
+            self.add(SECURITY_SCANNING, WARN if self.visibility != "public" else FAIL,
                      now=", ".join(f"{key}={clean(as_dict(analysis.get(key)).get('status'), 20)}" for key in ANALYSIS_KEYS),
                      fix=[request("PATCH", f"repos/{repo}", wanted)])
         alerts = self.reads.get(f"repos/{repo}/vulnerability-alerts")
@@ -1244,43 +1277,43 @@ class _Audit:
             requests.append(request("PUT", f"repos/{repo}/automated-security-fixes"))
         unread = next((reply for reply in (alerts, updates) if reply.code not in (200, 404)), None)
         if problems:   # what is known to be off is fixed, whatever the other reply
-            self.add("security.dependabot", FAIL, now=", ".join(problems), fix=requests)
+            self.add(SECURITY_DEPENDABOT, FAIL, now=", ".join(problems), fix=requests)
         elif unread is not None:
-            self.unreadable("security.dependabot", unread)
+            self.unreadable(SECURITY_DEPENDABOT, unread)
         else:
-            self.add("security.dependabot", OK)
+            self.add(SECURITY_DEPENDABOT, OK)
         if self.visibility != "public":
-            return self.add("security.reporting", NA, now="public repositories only; SECURITY.md names the channel")
+            return self.add(SECURITY_REPORTING, NA, now="public repositories only; SECURITY.md names the channel")
         reply = self.reads.get(f"repos/{repo}/private-vulnerability-reporting")
         if reply.code != 200:
-            return self.unreadable("security.reporting", reply)
+            return self.unreadable(SECURITY_REPORTING, reply)
         if as_dict(reply.body).get("enabled") is True:
-            return self.add("security.reporting", OK)
-        self.add("security.reporting", FAIL, now="disabled",
+            return self.add(SECURITY_REPORTING, OK)
+        self.add(SECURITY_REPORTING, FAIL, now="disabled",
                  fix=[request("PUT", f"repos/{repo}/private-vulnerability-reporting")])
 
     def codeowners(self):
         reply = self.reads.get(f"repos/{self.repo}/codeowners/errors")
         fix = "Add the two lines of the standard with catalog.py upgrade --adopt, and name the maintainers"
         if reply.code == 404:
-            return self.add("files.codeowners", FAIL, now="no CODEOWNERS file", fix=fix)
+            return self.add(FILES_CODEOWNERS, FAIL, now="no CODEOWNERS file", fix=fix)
         if reply.code != 200:
-            return self.unreadable("files.codeowners", reply)
+            return self.unreadable(FILES_CODEOWNERS, reply)
         errors = as_list(as_dict(reply.body).get("errors"))
         if errors:
             first = as_dict(errors[0])
-            return self.add("files.codeowners", FAIL, fix=fix,
+            return self.add(FILES_CODEOWNERS, FAIL, fix=fix,
                             now=f"{len(errors)} error(s), the first at line {clean(first.get('line'), 10)}: "
                                 f"{clean(first.get('message') or first.get('kind') or 'invalid', 120)}")
         if self.personal:
-            return self.add("files.codeowners", NA, now="a private repository of a personal account may not ask for a review "
+            return self.add(FILES_CODEOWNERS, NA, now="a private repository of a personal account may not ask for a review "
                                                         "from the file")
-        self.add("files.codeowners", OK)
+        self.add(FILES_CODEOWNERS, OK)
 
     def people(self):
         reply, items = self.reads.pages(f"repos/{self.repo}/collaborators?permission=push")
         if reply.code != 200:
-            return self.unreadable("people.write", reply)
+            return self.unreadable(PEOPLE_WRITE, reply)
         logins = sorted({item["login"] for item in map(as_dict, items) if isinstance(item.get("login"), str)
                          and as_dict(item.get("permissions")).get("push", True) is not False})
         shown = spelled((clean(login, 40) for login in logins), 20)
@@ -1288,10 +1321,10 @@ class _Audit:
         # internal catalog the rule of the protected paths in particular
         closed = self.protected_paths_ok if self.profile == "internal" else not self.no_rulesets
         if len(logins) > 1 and not closed:
-            return self.add("people.write", FAIL, now=shown,
+            return self.add(PEOPLE_WRITE, FAIL, now=shown,
                             fix="Write access is publish access here: keep one writer until the repository has rulesets"
                                 + (" and the protected paths rule" if self.profile == "internal" else ""))
-        self.add("people.write", MANUAL, now=shown)
+        self.add(PEOPLE_WRITE, MANUAL, now=shown)
 
 
 def audit(repo: str, runner: Callable, options: Optional[dict] = None) -> Findings:
@@ -1413,9 +1446,10 @@ def render(findings) -> str:
         lines.append(f"  {finding.status:<6} {finding.id:<{width}} {finding.title}")
         if finding.now and finding.status != OK:
             lines.append(f"           {'why' if finding.status == NA else 'now'}: {finding.now}")
-        if finding.status in (FAIL, WARN, MANUAL):
-            for number, line in enumerate(fix_lines(finding.fix)):
-                lines.append(("           fix: " if number == 0 else "                ") + line)
+        if finding.status not in (FAIL, WARN, MANUAL):
+            continue
+        for number, line in enumerate(fix_lines(finding.fix)):
+            lines.append(("           fix: " if number == 0 else "                ") + line)
     lines.append("Summary: " + ", ".join(f"{number} {status}" for status, number in summary(findings).items()))
     return "\n".join(lines)
 

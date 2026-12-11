@@ -939,10 +939,11 @@ def _wf17(doc):
             if action == "actions/cache" or action.startswith("actions/cache/"):
                 seen.add(entry.line)
             for each, switch in _CACHED_BY_DEFAULT.items():
-                if action == each or action.startswith(each + "/"):
-                    inputs = doc.get(entry.map, "with")
-                    if not _is_off(doc.get(inputs.value, switch) if inputs is not None else None):
-                        seen.add(entry.line)
+                if not (action == each or action.startswith(each + "/")):
+                    continue
+                inputs = doc.get(entry.map, "with")
+                if not _is_off(doc.get(inputs.value, switch) if inputs is not None else None):
+                    seen.add(entry.line)
         elif name in _CACHE_INPUTS and doc.in_with(entry) and node.kind != "null" and not _is_off(entry):
             seen.add(entry.line)
     for found in _CACHE.finditer(doc.blob()[0]):

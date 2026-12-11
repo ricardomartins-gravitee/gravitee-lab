@@ -78,6 +78,8 @@ from .common import (OK, REFUSED, Api, HttpError, SeedError, adopted, apim_sign_
                      gateway_timeout, load, log, making, owned, parallel, pause, together, record, recorded, seed_file, setting, unmade,
                      wait_until)
 
+USERS_PATH = "/users"
+
 SECTION = "apim"
 POLICY_GROUP = "shared-policy-group"
 POLICY_GROUPS = "shared-policy-groups"
@@ -115,7 +117,7 @@ CACHED = "resp_llmproxy"   # the id of an answer that comes from the semantic ca
 CACHE_TRIES = 3   # an answer may take a moment to be stored
 
 
-def users_named(api, source_id, path="/users"):
+def users_named(api, source_id, path=USERS_PATH):
     """The users of the organization with this id in their source, from every page of the search. An archived one (a
     user that was deleted) is none."""
     page = 1
@@ -129,7 +131,7 @@ def users_named(api, source_id, path="/users"):
         page += 1
 
 
-def find_user(api, source, source_id, path="/users"):
+def find_user(api, source, source_id, path=USERS_PATH):
     """The user of the organization with this source and id, None for none."""
     return next((user for user in users_named(api, source_id, path) if user.get("source") == source), None)
 
@@ -154,7 +156,7 @@ def user_of(value):
     return None
 
 
-def user_id(api, name, source=None, path="/users", folder="the seed", made=()):
+def user_id(api, name, source=None, path=USERS_PATH, folder="the seed", made=()):
     """The id of the user of API Management a seed file names (`{user: NAME}`, with its `source` where two have that
     name). `api` is the organization's Management API, or the Management API with the `path` of the organization's users.
     `folder` is where a group would make a user the platform does not have, as the message says it. `made` holds the sources

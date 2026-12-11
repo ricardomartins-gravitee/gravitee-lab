@@ -27,6 +27,8 @@ from . import am
 from .common import SeedError, adopted, forget, has_seed, items, load, log, making, owned, record, recorded, seed_file, setting, wait_until
 from .gamma import Gamma
 
+AM_CONFIG_PATH = "/am/am-config"
+
 SECTION = "am-link"
 # The one file of the seed it owns: seed/am/ itself belongs to every playground that seeds Access Management
 FOLDERS = ("am/gamma-link.yaml",)
@@ -49,8 +51,8 @@ def seed():
     domain = access.find_domain(spec["domain"])
     gamma = Gamma()
     config = gamma.platform
-    gamma.connect(SECTION, lambda: config.get("/am/am-config"), "Gamma")
-    saved = config.get("/am/am-config").json()
+    gamma.connect(SECTION, lambda: config.get(AM_CONFIG_PATH), "Gamma")
+    saved = config.get(AM_CONFIG_PATH).json()
     wanted = {"baseUrl": setting("GAMMA_AM_URL", setting("AM_MANAGEMENT_URL")), "amOrganizationId": access.org,
               "environmentId": access.env, "defaultDomainId": domain["id"],
               "defaultDomainHrid": domain.get("hrid") or domain["name"], "gatewayUrl": setting("AM_PUBLIC_URL")}
@@ -67,7 +69,7 @@ def seed():
         log(SECTION, f"Gamma is linked to the domain '{hrid}'")
         return
     else:
-        config.put("/am/am-config", json=wanted)   # no token in it: the one Gamma has stays
+        config.put(AM_CONFIG_PATH, json=wanted)   # no token in it: the one Gamma has stays
     record(SECTION, "am-link", "Gamma links", "Gamma to Access Management", domain["id"], domain=hrid)
     # A role just given to the service account takes a few seconds to count in AM
     path = f"/am/environments/{access.env}/domains/{domain['id']}"
@@ -81,7 +83,7 @@ def first_link(config, wanted, token):
     result = config.post("/am/am-config/_test", json=body).json()
     if not result.get("ok"):
         raise SeedError(f"Gamma cannot reach Access Management at {wanted['baseUrl']}: {result.get('message')}")
-    config.put("/am/am-config", json=body)
+    config.put(AM_CONFIG_PATH, json=body)
 
 
 def repairable(saved, wanted, domains):

@@ -353,12 +353,13 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
                 take = chunk[:half - len(head)]
                 head += take
                 chunk = chunk[len(take):]
-            if chunk:
-                tail_parts.append(chunk)
-                tail_size += len(chunk)
-                while tail_size - len(tail_parts[0]) >= half:
-                    tail_size -= len(tail_parts.popleft())
-                    clipped = True
+            if not chunk:
+                continue
+            tail_parts.append(chunk)
+            tail_size += len(chunk)
+            while tail_size - len(tail_parts[0]) >= half:
+                tail_size -= len(tail_parts.popleft())
+                clipped = True
         text = b"".join(tail_parts)
         if len(text) > half:
             text, clipped = text[-half:], True
@@ -575,13 +576,14 @@ def _realized(config: dict, linked) -> dict:
     for service in (config.get("services") or {}).values():
         build = service.get("build") if isinstance(service, dict) else None
         context = build.get("context") if isinstance(build, dict) else None
-        if isinstance(context, str) and os.path.isabs(context) and "\x00" not in context:
-            real = os.path.realpath(context)
-            for temporary, labs in anchors.items():
-                if real == temporary or real.startswith(temporary + os.sep):
-                    real = labs + real[len(temporary):]
-                    break
-            build["context"] = real
+        if not (isinstance(context, str) and os.path.isabs(context) and "\x00" not in context):
+            continue
+        real = os.path.realpath(context)
+        for temporary, labs in anchors.items():
+            if real == temporary or real.startswith(temporary + os.sep):
+                real = labs + real[len(temporary):]
+                break
+        build["context"] = real
     return config
 
 

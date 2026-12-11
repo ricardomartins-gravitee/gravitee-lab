@@ -48,13 +48,19 @@ from pathlib import Path
 
 import yaml
 
+YAML_SUFFIX = ".yaml"
+JSON_SUFFIX = ".json"
+MISSING_MESSAGE = "does not exist"
+USERS_FILE = "users.yaml"
+MCP_STUDIO_LABEL = "MCP studio"
+
 try:
     from . import aim_agents, aim_guardrails, aim_proxies, apim, common
 except ImportError as e:
     raise ImportError("seedlint reads the seed as the seeder does and needs its requirements: pip install -r "
                       "seeder/requirements.txt (Python 3.10 or later), or run make setup") from e
 
-TEXT = (".yaml", ".yml", ".json", ".md", ".gapl", ".cedar", ".txt")   # whatever the seed may read, not only what it parses
+TEXT = (YAML_SUFFIX, ".yml", JSON_SUFFIX, ".md", ".gapl", ".cedar", ".txt")   # whatever the seed may read, not only what it parses
 # The pattern of Compose for a value of the seed service: ${NAME}, ${NAME-default}, ${NAME:-default}, and $$ for a dollar
 COMPOSE_VARIABLE = re.compile(r"\$(?:\$|\{[A-Za-z_]\w*(?::?-([^}]*))?\})")
 # A default opened and, when nothing closes it, read to the end of the text by every pattern of the seeder
@@ -232,7 +238,7 @@ def _slow(path, text):
     """How many characters the seeder's loader would read for the defaults that nothing closes, when it is more than SLOW
     (a JSON file is read string by string, so its strings are counted as the loader reads them), else 0."""
     texts = [text]
-    if str(path).endswith(".json"):
+    if str(path).endswith(JSON_SUFFIX):
         try:
             texts = list(_strings(_parsed(text)))
         except (ValueError, RecursionError):
@@ -248,7 +254,7 @@ def _uses(path, text):
     is written in the string, else, when an escape wrote it, where the string starts."""
     if "$" not in text and "\\" not in text:   # no variable, and no escape to write one: nothing to compose
         return []
-    if path.suffix in (".yaml", ".yml") and not any(a == "portal" and b in TEXTS for a, b in zip(path.parts, path.parts[1:])):
+    if path.suffix in (YAML_SUFFIX, ".yml") and not any(a == "portal" and b in TEXTS for a, b in zip(path.parts, path.parts[1:])):
         try:
             root = yaml.compose(text, Loader=yaml.SafeLoader)
         # a text that does not compose is replaced as text by the seeder
@@ -394,7 +400,7 @@ def _referred(folder, base, name):
     """(file, why) a file of `base` names with `name`: the file, when it is a regular file of `folder` that no link leads
     to, else (None, "is outside the folder") or (None, "does not exist"), a link counting as no file."""
     if not isinstance(name, str) or not name or "\0" in name:
-        return None, "does not exist"
+        return None, MISSING_MESSAGE
     root = Path(os.path.normpath(folder))
     try:
         parts = Path(os.path.normpath(os.path.join(base, name))).relative_to(root).parts
@@ -407,10 +413,10 @@ def _referred(folder, base, name):
         here = here / part
         try:
             if stat.S_ISLNK(os.lstat(here).st_mode):
-                return None, "does not exist"
+                return None, MISSING_MESSAGE
         except OSError:
-            return None, "does not exist"
-    return (here, None) if here.is_file() else (None, "does not exist")
+            return None, MISSING_MESSAGE
+    return (here, None) if here.is_file() else (None, MISSING_MESSAGE)
 
 
 def _loaded(path, provided=None):
@@ -451,7 +457,7 @@ def _reader(folder, variables, found):
     def says(path, text):
         found.append((str(path.relative_to(folder)), text))
 
-    def specs(*parts, suffixes=(".yaml", ".yml", ".json")):
+    def specs(*parts, suffixes=(YAML_SUFFIX, ".yml", JSON_SUFFIX)):
         folders = folder.joinpath(*parts)
         if folders.is_symlink():
             says(folders, "is a link. Fix: a seed holds files, not links: copy the folder")
@@ -464,10 +470,10 @@ def _reader(folder, variables, found):
 def _people(folder, given, rendered, says, specs):
     """The users.yaml and groups/ of an environment's folder, checked against one another: the hrids of its groups."""
     users = set()
-    if _present(folder / "users.yaml"):
-        for user in rendered(folder / "users.yaml", given).get("users") or []:
+    if _present(folder / USERS_FILE):
+        for user in rendered(folder / USERS_FILE, given).get("users") or []:
             if not (user.get("source") and user.get("sourceId")):
-                says(folder / "users.yaml", f"a user needs a source and a sourceId: {_brief(user)}")
+                says(folder / USERS_FILE, f"a user needs a source and a sourceId: {_brief(user)}")
             users.add(user.get("sourceId"))
     hrids = set()
     for path in specs("groups"):
@@ -502,7 +508,7 @@ def _own_findings(folder, variables, found=None):
         if name in names:
             says(path, f"two categories are named {_brief(category['name'])}")
         names.add(name)
-    definitions = [(rendered(path, None), path) for path in specs("apis", suffixes=(".json",))]
+    definitions = [(rendered(path, None), path) for path in specs("apis", suffixes=(JSON_SUFFIX,))]
     for definition, path in definitions:
         _owner(definition, path, says)
     _policy_groups(None, rendered, says, specs, definitions)
@@ -512,7 +518,7 @@ def _own_findings(folder, variables, found=None):
 def _policy_groups(given, rendered, says, specs, definitions):
     """The shared-policy-groups/ of a folder, checked as the seed checks them (apim.policy_group_problems) against its API
     exports (`definitions`, [(definition, path)])."""
-    groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(".json",))]
+    groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(JSON_SUFFIX,))]
     for path, text in apim.policy_group_problems(groups, definitions):
         says(path, text)
 
@@ -547,7 +553,7 @@ def _environment_findings(folder, variables, found=None):
     given = {"ENV_ID": id, "ENV_NAME": identity.get("name") or ""}
     hrids = _people(folder, given, rendered, says, specs)
     apis, cross_ids, definitions = {}, set(), []
-    for path in specs("apis", suffixes=(".json",)):
+    for path in specs("apis", suffixes=(JSON_SUFFIX,)):
         definition = rendered(path, given)
         definitions.append((definition, path))
         _owner(definition, path, says)
@@ -584,10 +590,11 @@ def _environment_findings(folder, variables, found=None):
                 says_about_subscription(path, where, sub, plan, says)
     for path in specs("portal", "pages"):
         page = rendered(path, given)
-        if page.get("file"):
-            _, why = _referred(folder, path.parent, page["file"])
-            if why:
-                says(path, f"file {_brief(page['file'])} {why}")
+        if not page.get("file"):
+            continue
+        _, why = _referred(folder, path.parent, page["file"])
+        if why:
+            says(path, f"file {_brief(page['file'])} {why}")
     theme = folder / "portal" / "theme.yaml"
     if _present(theme):
         for what, asset in (rendered(theme, given).get("assets") or {}).items():
@@ -643,11 +650,11 @@ def studio_problems(spec):
         found.append("a protocol version is text: quote it")
     if "primaryOwner" in spec:
         try:
-            apim.owner_named(spec["primaryOwner"], "MCP studio")
+            apim.owner_named(spec["primaryOwner"], MCP_STUDIO_LABEL)
         except common.SeedError as e:
             found.append(str(e))
     try:
-        aim_proxies.check_upstream_auth(spec, "MCP studio")
+        aim_proxies.check_upstream_auth(spec, MCP_STUDIO_LABEL)
     except common.SeedError as e:
         found.append(str(e))
     try:
@@ -655,7 +662,7 @@ def studio_problems(spec):
     except common.SeedError as e:
         found.append(str(e))
     try:
-        aim_proxies.check_studio_flows(spec, "MCP studio")
+        aim_proxies.check_studio_flows(spec, MCP_STUDIO_LABEL)
     except common.SeedError as e:
         found.append(str(e))
     try:
@@ -767,21 +774,21 @@ def _lint(folder):
                 out.append(Problem("variable", str(path), 0, f"{len(unset) - MANY} more variables have no value."))
             blocked = bool(unset)
         spec = None
-        if not blocked and path.suffix in (".yaml", ".yml", ".json"):
+        if not blocked and path.suffix in (YAML_SUFFIX, ".yml", JSON_SUFFIX):
             failure, spec = _parse(path, text, matches, environment, provided)
             if failure:
                 out.append(failure)
                 blocked = True
         if blocked:
             unread.add(path)
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "studios":
+        elif path.suffix in (YAML_SUFFIX, ".yml") and path.parent == folder / "seed" / "aim" / "studios":
             out.extend(Problem("studio", str(path), 0, _short(said)) for said in studio_problems(spec))
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "agents" and isinstance(spec, dict):
+        elif path.suffix in (YAML_SUFFIX, ".yml") and path.parent == folder / "seed" / "aim" / "agents" and isinstance(spec, dict):
             try:
                 aim_agents.agent_fields(spec, path.name)
             except common.SeedError as e:
                 out.append(Problem("agent", str(path), 0, _short(_flat(e))))
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "guardrails":
+        elif path.suffix in (YAML_SUFFIX, ".yml") and path.parent == folder / "seed" / "aim" / "guardrails":
             try:
                 if not isinstance(spec, dict):
                     raise common.SeedError("seed fields need an object")

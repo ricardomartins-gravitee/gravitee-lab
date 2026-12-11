@@ -25,6 +25,15 @@ from .. import paths
 from .report import spelled
 from .resolve import as_dict
 
+CORE_SERVICE_RULE = "core.service"
+CORE_NETWORK_RULE = "core.network"
+CORE_CATEGORY_RULE = "core.category"
+SEED_FOLDER_RULE = "seed.folder"
+SEED_FILE_RULE = "seed.file"
+SEED_SETTING_RULE = "seed.setting"
+LABEL_VALUE_RULE = "label.value"
+UNIT_KEY_RULE = "unit.key"
+
 LOCK_FILE = "contract.lock"   # what the engine promises units, with the level each item appeared at
 _TOKEN = re.compile(r'"[^"]*"|\S+')
 _SINCE = re.compile(r"since=(\d+)")
@@ -38,10 +47,10 @@ SEED_RUN = "SEED_"   # the settings of the seeder's run start with it: one that 
 SEED_ENTRIES = 5000   # as many entries of a seed folder as the screen reads
 SHOWN = 3   # the items a line spells out before it counts the rest
 # How an item of the lock is named in a line: the keys, the labels and the anchors by their own name, the others by what they are
-ITEM = {"core.service": "core service {}", "core.network": "network {}", "core.variable": "setting {}",
-        "core.image_variable": "setting {}", "core.category": "category {}", "seed.folder": "seed folder {}",
-        "seed.file": "seed file {}", "seed.setting": "seed setting {}", "guide.block": "{} block of a guide",
-        "label": "label {}", "label.value": "label {}", "anchor": "place of the engine {}",
+ITEM = {CORE_SERVICE_RULE: "core service {}", CORE_NETWORK_RULE: "network {}", "core.variable": "setting {}",
+        "core.image_variable": "setting {}", CORE_CATEGORY_RULE: "category {}", SEED_FOLDER_RULE: "seed folder {}",
+        SEED_FILE_RULE: "seed file {}", SEED_SETTING_RULE: "seed setting {}", "guide.block": "{} block of a guide",
+        "label": "label {}", LABEL_VALUE_RULE: "label {}", "anchor": "place of the engine {}",
         "catalog.key": "catalog.yml key {}", "catalog.value": "catalog.yml value {}"}
 
 Item = Tuple[str, str]
@@ -120,10 +129,10 @@ def seed_names(folder) -> Set[Item]:
         depth = len(Path(top).relative_to(base).parts)
         folders[:] = [name for name in folders if not name.startswith(".")] if depth < 3 else []
         for name in folders:
-            found.add(("seed.folder", (Path(top) / name).relative_to(base).as_posix()))
+            found.add((SEED_FOLDER_RULE, (Path(top) / name).relative_to(base).as_posix()))
         for name in names:
             if not name.startswith("."):
-                found.add(("seed.file", (Path(top) / name).relative_to(base).as_posix()))
+                found.add((SEED_FILE_RULE, (Path(top) / name).relative_to(base).as_posix()))
         if len(found) > SEED_ENTRIES:   # the screen reads no more, and this is no place to walk a bomb
             break
     return found
@@ -156,10 +165,10 @@ def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None
     needs that catalog instead."""
     config = as_dict(config)
     meta = as_dict(config.get("x-gravitee"))
-    found = {("unit.key", f"x-gravitee.{key}") for key in meta}
-    found |= {("unit.key", f"x-gravitee.requires.{key}") for key in as_dict(meta.get("requires"))}
+    found = {(UNIT_KEY_RULE, f"x-gravitee.{key}") for key in meta}
+    found |= {(UNIT_KEY_RULE, f"x-gravitee.requires.{key}") for key in as_dict(meta.get("requires"))}
     if isinstance(meta.get("category"), str) and meta["category"]:
-        found.add(("core.category", meta["category"]))
+        found.add((CORE_CATEGORY_RULE, meta["category"]))
     services = as_dict(config.get("services"))
     declared = set(_names(config.get("networks")))
     project_root = os.path.realpath(str(root or paths.ROOT))
@@ -167,18 +176,18 @@ def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None
     consoles = meta.get("consoles")
     listed = consoles if isinstance(consoles, list) else _names(consoles)
     # A console written as a mapping ({console, as}, a persona's tab) uses the keys it has: a Lab that does not read one says so
-    found |= {("unit.key", f"x-gravitee.consoles.{key}") for one in listed if isinstance(one, dict) for key in one}
+    found |= {(UNIT_KEY_RULE, f"x-gravitee.consoles.{key}") for one in listed if isinstance(one, dict) for key in one}
     named = [name for name in [*(one.get("console") if isinstance(one, dict) else one for one in listed), meta.get("terminal")]
              if isinstance(name, str)]
     for name, service in services.items():
         service = as_dict(service)
         if not service.get("image") and not service.get("build") and not partial:   # it adds to a service it does not define
-            found.add(("core.service", str(name)))
+            found.add((CORE_SERVICE_RULE, str(name)))
         named += _names(service.get("depends_on"))
-        found |= {("core.network", net) for net in _names(service.get("networks")) if net not in declared and not partial}
+        found |= {(CORE_NETWORK_RULE, net) for net in _names(service.get("networks")) if net not in declared and not partial}
         labels = as_dict(service.get("labels"))
         found |= {("label", label_of(str(key))) for key in labels if str(key).startswith("io.gravitee.")}
-        found |= {("label.value", f"{label_of(str(key))}={value}") for key, value in labels.items()
+        found |= {(LABEL_VALUE_RULE, f"{label_of(str(key))}={value}") for key, value in labels.items()
                   if label_of(str(key)) in LABEL_VALUES and isinstance(value, str)}
         build = service.get("build")
         context = build if isinstance(build, str) else as_dict(build).get("context")
@@ -186,8 +195,8 @@ def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None
                                if as_dict(volume).get("type", "bind") == "bind"]
         found |= {("anchor", place) for place in (_anchor(source, project_root, lab) for source in sources) if place}
         if labels.get("io.gravitee.role") == "seed":
-            found |= {("seed.setting", str(key)) for key in as_dict(service.get("environment"))}
-    found |= {("core.service", name) for name in named if name not in services and not partial}
+            found |= {(SEED_SETTING_RULE, str(key)) for key in as_dict(service.get("environment"))}
+    found |= {(CORE_SERVICE_RULE, name) for name in named if name not in services and not partial}
     if kind == "playground" and folder is not None:
         found |= seed_names(folder)
     return found
@@ -195,7 +204,7 @@ def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None
 
 def _parents(rows: Iterable[Item]) -> Set[str]:
     """The folders of a seed whose entries the lock names: the top of `seed/` ("") and every folder above a listed entry."""
-    return {posixpath.dirname(name) for kind, name in rows if kind in ("seed.folder", "seed.file")}
+    return {posixpath.dirname(name) for kind, name in rows if kind in (SEED_FOLDER_RULE, SEED_FILE_RULE)}
 
 
 def unknown(found: Iterable[Item], held: Optional[Lock]) -> List[Item]:
@@ -204,14 +213,14 @@ def unknown(found: Iterable[Item], held: Optional[Lock]) -> List[Item]:
     if held is None:
         return []
     rows, parents, out = held.rows, _parents(held.rows), set()
-    valued = {name.partition("=")[0] for kind, name in rows if kind == "label.value"}   # the labels whose values the lock lists
+    valued = {name.partition("=")[0] for kind, name in rows if kind == LABEL_VALUE_RULE}   # the labels whose values the lock lists
     for kind, name in found:
         if (kind, name) in rows:
             continue
-        if kind in ("unit.key", "label", "core.service", "core.network", "core.category", "anchor") \
-                or kind in ("seed.folder", "seed.file") and posixpath.dirname(name) in parents \
-                or kind == "seed.setting" and name.startswith(SEED_RUN) \
-                or kind == "label.value" and name.partition("=")[0] in valued:
+        if kind in (UNIT_KEY_RULE, "label", CORE_SERVICE_RULE, CORE_NETWORK_RULE, CORE_CATEGORY_RULE, "anchor") \
+                or kind in (SEED_FOLDER_RULE, SEED_FILE_RULE) and posixpath.dirname(name) in parents \
+                or kind == SEED_SETTING_RULE and name.startswith(SEED_RUN) \
+                or kind == LABEL_VALUE_RULE and name.partition("=")[0] in valued:
             out.add((kind, name))
     return sorted(out)
 

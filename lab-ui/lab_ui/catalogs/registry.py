@@ -1038,12 +1038,13 @@ def scan(data):
     lines = []
     for line in text.splitlines()[:4000]:
         stripped = _uncomment(line).rstrip()
-        if stripped.strip():
-            content = stripped.lstrip(" \t")
-            lead = stripped[:len(stripped) - len(content)]
-            if "\t" in lead:
-                return {}   # a tab in an indent is not YAML
-            lines.append((len(lead), content))
+        if not stripped.strip():
+            continue
+        content = stripped.lstrip(" \t")
+        lead = stripped[:len(stripped) - len(content)]
+        if "\t" in lead:
+            return {}   # a tab in an indent is not YAML
+        lines.append((len(lead), content))
     start = next((at for at, (indent, content) in enumerate(lines) if indent == 0 and _TOP.fullmatch(content)), None)
     if start is None:
         return {}
@@ -1075,11 +1076,12 @@ def scan(data):
     requires = block.get("requires")
     declared = requires.get("catalogs") if isinstance(requires, dict) else None
     for ns, want in (declared.items() if isinstance(declared, dict) else ()):
-        if _namespace(ns) and isinstance(want, dict):
-            floor = want.get("min")
-            needs[ns] = {"name": shown(want["name"], 40) if isinstance(want.get("name"), str) else None,
-                         "url": _git_url(want.get("url")),
-                         "min": floor if isinstance(floor, str) and _VERSION.fullmatch(floor) else None}
+        if not (_namespace(ns) and isinstance(want, dict)):
+            continue
+        floor = want.get("min")
+        needs[ns] = {"name": shown(want["name"], 40) if isinstance(want.get("name"), str) else None,
+                     "url": _git_url(want.get("url")),
+                     "min": floor if isinstance(floor, str) and _VERSION.fullmatch(floor) else None}
     found["requires_catalogs"] = needs
     return found
 

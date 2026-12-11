@@ -34,6 +34,8 @@ from . import gitx, registry, understood
 from . import store as bare
 from .registry import CatalogError
 
+CATALOG_UNREADABLE = "catalog.yml: it could not be read."
+
 SCHEMA = 1   # the format of catalog.yml and of the layout that this Lab reads
 LEGACY_NOTE = "# For older Gravitee Labs: written by catalog.py"   # the comment of their lines in a file catalog.py writes
 # The versions of a catalog whose files `searched` reads to find one this Lab understands, and the seconds it spends on them: a real
@@ -491,11 +493,11 @@ def _screen(file) -> None:
     or a file without end would hold or fill the process that reads it."""
     data, _ = registry._read(os.fspath(file), FILE_LIMIT, follow=False)
     if data is None:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400)
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400) from None
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400) from None
     text = text.lstrip("\ufeff")
     if _ODD.search(text):
         raise CatalogError("catalog_invalid", "catalog.yml: it holds a control character or an unusual line break.", 400)
@@ -526,7 +528,7 @@ def read_catalog(path: str, address: Optional[gitx.Address] = None, borrowed: It
     try:
         config = compose.raw(str(path), timeout=20)
     except compose.ComposeError as error:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400, output=str(error)) from None
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400, output=str(error)) from None
     block = config.get(BLOCK) if isinstance(config, dict) else None
     if block is None:
         raise CatalogError("catalog_invalid", f"catalog.yml: it has no {BLOCK} block.", 400)

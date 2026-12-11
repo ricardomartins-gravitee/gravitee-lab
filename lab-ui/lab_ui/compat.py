@@ -143,10 +143,11 @@ def candidates(unit, tags, follow=None):
     have = {}
     for found in numeric:
         versions = _versions(found, set(keys))
-        if all(key in versions for key in keys):
-            line = _line_of(versions, keys)
-            if line not in have or _newer(versions, have[line], keys):
-                have[line] = versions
+        if not all(key in versions for key in keys):
+            continue
+        line = _line_of(versions, keys)
+        if line not in have or _newer(versions, have[line], keys):
+            have[line] = versions
     latest = numeric[-1] if numeric else {}
     carried = {key: str(value) for key, value in latest.items()
                if key not in keys and key[:-len("_REGISTRY")] + "_VERSION" not in keys}

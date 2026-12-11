@@ -24,6 +24,8 @@ from pathlib import Path
 
 from ..paths import CATALOGS_DIR, COMPOSE_FILE, CORE_FILE, ON_FILE, ROOT, write_atomic
 
+COMPOSE_MANIFEST = "compose.yml"
+
 COMPOSE = ["docker", "compose", "--progress", "plain"]
 
 # How long after its last start a container that Docker restarted still counts as restarting, in seconds: one that has run
@@ -604,7 +606,7 @@ def _readable(path, skip=(), text=None):
             yield ["-f", path], {}
             return
         with tempfile.TemporaryDirectory(dir=scratch()) as folder:   # the text as it is, read from the folder of its file
-            copy_of_text = Path(folder) / "compose.yml"
+            copy_of_text = Path(folder) / COMPOSE_MANIFEST
             copy_of_text.write_text(text, encoding="utf-8")
             yield ["--project-directory", str((ROOT / path).parent), "-f", str(copy_of_text)], {str(copy_of_text): str(ROOT / path)}
         return
@@ -684,7 +686,7 @@ def _project_path(folder, name):
     return name if rel == "." else f"{rel}/{name}"
 
 
-def x_gravitee(text, folder, name="compose.yml"):
+def x_gravitee(text, folder, name=COMPOSE_MANIFEST):
     """The x-gravitee block of a compose text as Compose reads it in `folder`, where the item is, the way raw() reads the item for
     gather: what it includes is found from there, and what it includes under the catalogs' folder that is not there is left out
     by the same rule and the same code (left_out, _readable), so that the readings agree; an included file never brings an x- key
@@ -793,7 +795,7 @@ def explained(error, known=(), defined=(), file="", fine_here=False):
     return cause(error, known), f"run docker compose -f {file or 'its compose file'} config from the Lab's folder to see why"
 
 
-def named_by(text, folder, name="compose.yml"):
+def named_by(text, folder, name=COMPOSE_MANIFEST):
     """The project files a refusal may name (cause) of the compose `text`, the file `name` in `folder` of the project: the file
     itself, its folder's .env, which Compose reads with it, and the files its includes reach. An empty list outside the project."""
     path = _project_path(folder, name)
@@ -917,12 +919,13 @@ def top_keys(text, block):
             continue
         if re.match(r"[^\s#]", line):
             inside = False
-        if inside and line.strip() and not line.lstrip().startswith("#"):
-            here = len(line) - len(line.lstrip())
-            indent = here if indent is None else indent
-            key = re.match(r"\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)[\"']?\s*:", line)
-            if here == indent and key:
-                found.add(key.group(1))
+        if not (inside and line.strip() and not line.lstrip().startswith("#")):
+            continue
+        here = len(line) - len(line.lstrip())
+        indent = here if indent is None else indent
+        key = re.match(r"\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)[\"']?\s*:", line)
+        if here == indent and key:
+            found.add(key.group(1))
     return found
 
 
@@ -944,9 +947,10 @@ def _include_items(text, file, copied=False):
         one_line = None if copied else FLOW_INCLUDE.match(line)
         if one_line:   # the list on one line: its plain items
             for written in (item.strip().strip("\"'") for item in one_line.group(1).split(",")):
-                if written and not re.search(r"[{}:#\s]", written):
-                    path = Path(os.path.normpath(base / written))
-                    yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
+                if not (written and not re.search(r"[{}:#\s]", written)):
+                    continue
+                path = Path(os.path.normpath(base / written))
+                yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
             inside = False
             continue
         if re.match(r"include:\s*(#.*)?$", line):
@@ -1165,9 +1169,10 @@ def _inspect(names, variable=None):
         age = time.time() - calendar.timegm(time.strptime(started[:19], "%Y-%m-%dT%H:%M:%S"))
         found[name.lstrip("/")] = {"oom": oom == "true", "restarts": int(restarts) if age < RESTART_WINDOW else 0,
                                    "config_hash": config_hash or None, "image_id": image or None}
-        if variable:
-            _, set_, value = parts[6].partition("=")
-            found[name.lstrip("/")]["variable"] = digest(value) if set_ else None
+        if not variable:
+            continue
+        _, set_, value = parts[6].partition("=")
+        found[name.lstrip("/")]["variable"] = digest(value) if set_ else None
     return found
 
 

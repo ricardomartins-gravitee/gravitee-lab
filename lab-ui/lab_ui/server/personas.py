@@ -9,6 +9,8 @@ import http.client
 import re
 from urllib.parse import urlsplit
 
+PLAIN_TEXT_MEDIA_TYPE = "text/plain; charset=utf-8"
+
 API = ("localhost", 8083)   # the Management API, as this machine reaches it: the address its UIs are told to use
 # The addresses of the API that its answers name: a redirect to one goes back through the relay, as the persona's
 ORIGINS = ("http://localhost:8083", "http://127.0.0.1:8083")
@@ -81,10 +83,10 @@ def relay(handler, method, api_for=None):
     target = found.group(2) + (f"?{query}" if query else "")
     size = handler.headers.get("Content-Length") or "0"
     if not (size.isascii() and size.isdigit()):   # a negative number reads until the connection closes
-        handler.answer(400, b"The Content-Length must be a number of bytes", "text/plain; charset=utf-8")
+        handler.answer(400, b"The Content-Length must be a number of bytes", PLAIN_TEXT_MEDIA_TYPE)
         return
     if int(size) > BODY_LIMIT:
-        handler.answer(413, b"", "text/plain; charset=utf-8")
+        handler.answer(413, b"", PLAIN_TEXT_MEDIA_TYPE)
         return
     body = handler.rfile.read(int(size)) if int(size) else None
     headers = {key: value for key, value in handler.headers.items() if key.lower() not in HOP and key.lower() != "cookie"}
@@ -98,7 +100,7 @@ def relay(handler, method, api_for=None):
         response = connection.getresponse()
         data = response.read()
     except (OSError, http.client.HTTPException) as error:   # not reached, or no answer of HTTP
-        handler.answer(502, str(error).encode(), "text/plain; charset=utf-8")
+        handler.answer(502, str(error).encode(), PLAIN_TEXT_MEDIA_TYPE)
         return
     finally:
         connection.close()

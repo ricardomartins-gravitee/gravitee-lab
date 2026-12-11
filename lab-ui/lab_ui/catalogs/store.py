@@ -22,6 +22,8 @@ from . import gitx
 from .gitx import CatalogError, fail
 from .registry import shown
 
+CATALOG_MANIFEST = "catalog.yml"
+
 MIB = 1024 * 1024
 # A store over this size is removed and the catalog refused (the fetch is stopped as soon as it is known)
 STORE_LIMIT = 300 * MIB
@@ -440,15 +442,15 @@ def _judge(entries):
     codes, pending = {}, []   # [(position, unit)] of the files that the rules about one file let through
     for position, entry in enumerate(entries):
         parts = entry.path.split("/")
-        if entry.path != "catalog.yml" and parts[0] not in AREAS:
+        if entry.path != CATALOG_MANIFEST and parts[0] not in AREAS:
             if parts[0] in ("", ".", "..") or not _SEGMENT.fullmatch(parts[0]):
                 codes[position] = "ST03"   # a top-level name that is not a name
             continue   # README.md, Makefile, .github/, tests/: not installed, not counted
         if entry.path in LISTINGS and entry.mode in REGULAR:
             continue   # a guide of a kind folder: not a unit's file
-        unit = None if entry.path == "catalog.yml" else _unit_of(parts)
+        unit = None if entry.path == CATALOG_MANIFEST else _unit_of(parts)
         code = _why(entry, parts)
-        if code is None and entry.path != "catalog.yml":
+        if code is None and entry.path != CATALOG_MANIFEST:
             if unit is None:
                 code = "ST15"
             elif _NAME.fullmatch(unit[1]):
@@ -592,7 +594,7 @@ def unit_digests(kept: Iterable[Entry]) -> Dict[str, str]:
         lines = sorted(f"{e.mode} {e.oid} {e.path}\n" for e in files)
         digests[unit] = "sha256:" + hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
     for entry in kept:
-        if entry.path == "catalog.yml":
+        if entry.path == CATALOG_MANIFEST:
             digests["@catalog"] = entry.oid
     return digests
 

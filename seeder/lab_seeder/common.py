@@ -293,10 +293,11 @@ def _copied(root):
                 pending.extend((each, False) for each in merged[id(node)])
     work = 0
     for node in mappings:
-        if merged[id(node)]:
-            work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
-            if work > COPIED:
-                return COPIED + 1
+        if not merged[id(node)]:
+            continue
+        work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
+        if work > COPIED:
+            return COPIED + 1
     return work
 
 

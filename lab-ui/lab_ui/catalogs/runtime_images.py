@@ -94,12 +94,13 @@ def _plan(project, pid, values, *, live):
             raise ValueError(f"{component['id']} requires {required} or later")
         for name in names:
             repository, previous = images.tagged(captured[name])
-            if tag != previous:
-                next_config.setdefault(independent.VERSIONS, {})[name] = tag
-                service = next_config["services"][name]
-                service["image"] = f"{repository}:{tag}"
-                if service.get("pull_policy") == "never":
-                    service["pull_policy"] = "missing"
+            if not (tag != previous):
+                continue
+            next_config.setdefault(independent.VERSIONS, {})[name] = tag
+            service = next_config["services"][name]
+            service["image"] = f"{repository}:{tag}"
+            if service.get("pull_policy") == "never":
+                service["pull_policy"] = "missing"
     rows = independent.containers(pid) if live else {}
     changed = {name: rows[name].get("ID") for name in next_config.get(independent.VERSIONS, {})
                if name in captured and rows.get(name, {}).get("State") in RUNNING and rows[name].get("Image")

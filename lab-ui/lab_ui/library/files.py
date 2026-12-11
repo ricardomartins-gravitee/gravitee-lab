@@ -21,6 +21,8 @@ from ..catalogs import registry
 from ..catalogs.resolve import shown
 from ..paths import CORE_FILE, ENV_FILE, ON_FILE, ROOT, write_atomic
 
+DOCKER_WARNING = "level=warning"
+
 SECTIONS = (("Secrets", "secret"), ("Settings", "setting"))
 POSITION = re.compile(r"L(\d+)\.C(\d+)")
 UNKNOWN_KEY = re.compile(r"additional propert(?:y|ies) '([^']+)'")
@@ -333,7 +335,7 @@ def validate(project, path, content):
     messages = [m for m in messages if _unset(m) is None or re.search(rf"\$\{{?{_unset(m)}\b", content)]
     severity = "error" if rc != 0 else "warning"
     # Every add-on is loaded with the file: a warning about one of them is not an error of this one
-    problems = [_problem(m, content, "warning" if "level=warning" in m else severity) for m in messages]
+    problems = [_problem(m, content, "warning" if DOCKER_WARNING in m else severity) for m in messages]
     if elsewhere:
         problems.append({"message": f"Another file does not load: {elsewhere}", "line": None, "column": None, "severity": "warning"})
     return {"valid": rc == 0, "problems": problems}
@@ -341,12 +343,12 @@ def validate(project, path, content):
 
 def _concerns(err, names):
     """Whether a line of Compose's errors names one of `names`: the file that was checked, or the copy that stands for it."""
-    return any(name in line for line in err.splitlines() if line.strip() and "level=warning" not in line for name in names)
+    return any(name in line for line in err.splitlines() if line.strip() and DOCKER_WARNING not in line for name in names)
 
 
 def _first_error(err):
     """The first line of Compose's errors that is not a warning, cut short."""
-    first = next((line.strip() for line in err.splitlines() if line.strip() and "level=warning" not in line), "")
+    first = next((line.strip() for line in err.splitlines() if line.strip() and DOCKER_WARNING not in line), "")
     return first.replace(f"{ROOT}/", "")[:300]   # the project's own folder says nothing to the reader
 
 

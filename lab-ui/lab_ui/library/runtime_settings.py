@@ -117,9 +117,10 @@ def initialize(ids):
                 stored[identity] = rid
             row = rows[stored[identity]]
             project = old.get("project")
-            if "project" not in row and project:
-                if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
-                    row["project"] = project
+            if not ("project" not in row and project):
+                continue
+            if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
+                row["project"] = project
         value["default"] = "shared"
         value["playgrounds"] = dict.fromkeys(ids, "shared")
         if json.dumps(value, sort_keys=True) != before or not (paths.ROOT / FILE).exists():

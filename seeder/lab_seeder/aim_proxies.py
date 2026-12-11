@@ -67,6 +67,10 @@ from .apim import (ENDED, UNSUPPORTED, digest_of, find_application, held_or_subs
 from .common import (KEYS, OK, Api, SeedError, adopted, contains, created, excerpt, files, forget, gateway_timeout, has_seed, load, log,
                      making, owned, record, recorded, slugify, wait_until, waits_for_gateway)
 
+MCP_PROXY_LABEL = "MCP proxy"
+MCP_STUDIO_LABEL = "MCP studio"
+MCP_STUDIOS_LABEL = "MCP studios"
+
 SECTION = "aim-proxies"
 # The folders of the seed it owns
 FOLDERS = ("aim/mcp-proxies", "aim/studios")
@@ -93,8 +97,8 @@ FLOW_PHASES = ("request", "response", "publish", "subscribe")
 # The keys of a file's `authorization` written as they are on the configuration of the check: authz-pep's own, in the
 # schema of 3.0.2 to 3.2.0, which API Management 4.13.0 to 4.14.3 embed
 CHECK_KEYS = ("agentIdentityResolution", "denyStatus", "denyMessage")
-KINDS = {"mcp-proxy": "MCP proxy", "studio": "MCP studio"}
-KINDS_PLURAL = {"MCP proxy": "MCP proxies", "MCP studio": "MCP studios"}   # of the label of a subscription's record
+KINDS = {"mcp-proxy": MCP_PROXY_LABEL, "studio": MCP_STUDIO_LABEL}
+KINDS_PLURAL = {MCP_PROXY_LABEL: "MCP proxies", MCP_STUDIO_LABEL: MCP_STUDIOS_LABEL}   # of the label of a subscription's record
 # The keys of a studio's file that give its protocol versions, one of the two: which one depends on the build, and a release
 # takes the first
 VERSION_KEYS = ("supportedProtocolVersions", "protocolVersion")
@@ -318,7 +322,7 @@ def of_studio(api_id):
             and ((x["kind"], x["id"]) == ("studio", api_id) or (x["kind"], x.get("api")) == ("subscription", api_id))]
 
 
-def read_subscriptions(spec, studio, kind="MCP studio"):
+def read_subscriptions(spec, studio, kind=MCP_STUDIO_LABEL):
     """The `subscriptions` of a studio's file, or of an MCP proxy's (`kind`), checked before anything is made:
     [{application, plan, apiKey}]."""
     listed = spec.get("subscriptions")
@@ -543,7 +547,7 @@ class McpProxies:
         hrid, name = automation["hrid"], automation["name"]
         templates = response_templates(spec, f"MCP proxy {name}")   # read before anything is made, written on its API
         analytics = read_analytics(spec, f"MCP proxy {name}")
-        subscriptions = read_subscriptions(spec, name, "MCP proxy")
+        subscriptions = read_subscriptions(spec, name, MCP_PROXY_LABEL)
         found_controls = controls.of("mcp-proxy", name)
         controls.align(automation.get("flows"), found_controls)   # written in both modes: a step someone switched is put back
         state = self.g.automation.get(f"/aim/mcp-proxies/{hrid}", expect=(200, 404))
@@ -564,7 +568,7 @@ class McpProxies:
         self.deploy(api_id, any(written))
         if found_controls:
             log(SECTION, f"Controls of {name} are {controls.mode()}: {controls.named(found_controls)}")
-        self.subscribe(api_id, name, subscriptions, "MCP proxy")   # before the wait: a plan may let in subscribed callers only
+        self.subscribe(api_id, name, subscriptions, MCP_PROXY_LABEL)   # before the wait: a plan may let in subscribed callers only
         self.wait_live(spec)
 
     def plans(self, api_id, wanted):
@@ -726,9 +730,9 @@ class McpProxies:
         wanted = digest_of(body)
         found, recomposed = self.kept(name, path, wanted, body)
         if found is None:
-            with making(SECTION, "studio", "MCP studios", name, missing=True):
+            with making(SECTION, "studio", MCP_STUDIOS_LABEL, name, missing=True):
                 found = self.g.aim.post("/mcp-studios", json=body).json()
-                record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
+                record(SECTION, "studio", MCP_STUDIOS_LABEL, name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
         api_id = found["id"]
         changed = self.checks(api_id, name, spec, bool(spec.get("fga")))
@@ -802,7 +806,7 @@ class McpProxies:
                  "upstreamAuth": {key: value for key, value in entry.items() if key != "api"}}
                 for entry in spec.get("upstreamAuth") or []]
 
-    def subscribe(self, api_id, name, subscriptions, kind="MCP studio"):
+    def subscribe(self, api_id, name, subscriptions, kind=MCP_STUDIO_LABEL):
         """Subscribes each application of the file to its plan of the studio or the proxy (`kind`), unless it holds a
         subscription to it, then pauses or resumes one a control names as the mode says."""
         if not subscriptions:
@@ -821,7 +825,7 @@ class McpProxies:
             paused_as_mode_says(SECTION, self.g.v2, "", api_id, subscription, found, label)
 
     @staticmethod
-    def plan_of(plans, name, sub, kind="MCP studio"):
+    def plan_of(plans, name, sub, kind=MCP_STUDIO_LABEL):
         """The published plan of the studio or the proxy a subscription of its file names, or its only one."""
         if "plan" in sub:
             plan = next((p for p in plans if p["name"] == sub["plan"]), None)
@@ -867,9 +871,9 @@ class McpProxies:
         wanted = digest_of(body)
         found, changed = self.kept(name, path, wanted, body)
         if found is None:
-            with making(SECTION, "studio", "MCP studios", name, missing=True):
+            with making(SECTION, "studio", MCP_STUDIOS_LABEL, name, missing=True):
                 found = self.g.aim.post("/mcp-studios", json=body).json()
-                record(SECTION, "studio", "MCP studios", name, found["id"], digest=wanted)
+                record(SECTION, "studio", MCP_STUDIOS_LABEL, name, found["id"], digest=wanted)
             log(SECTION, f"✓ MCP studio created: {name}")
             changed = True
         api_id = found["id"]

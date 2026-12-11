@@ -361,11 +361,12 @@ class Folder:
     def read(self):
         scope, folder = Scope(self.env, self.name), common.SEED_DIR.joinpath(*self.parts, "portal")
         for path in sorted(folder.iterdir()) if folder.is_dir() else []:
-            if path.is_file() and not path.name.startswith(".") and path.name not in ("theme.yaml", "portal.yaml", OVERVIEW, DETAILS):
-                raise SeedError(f"{shown(path)}: " + ("a second portal: there is one portal for an environment"
-                                                      if path.stem.startswith("portal") else
-                                                      f"a portal folder has theme.yaml, portal.yaml, {OVERVIEW}, {DETAILS}, pages/, content/, "
-                                                      f"listings/ and {DOCS}/"))
+            if not (path.is_file() and not path.name.startswith(".") and path.name not in ("theme.yaml", "portal.yaml", OVERVIEW, DETAILS)):
+                continue
+            raise SeedError(f"{shown(path)}: " + ("a second portal: there is one portal for an environment"
+                                                  if path.stem.startswith("portal") else
+                                                  f"a portal folder has theme.yaml, portal.yaml, {OVERVIEW}, {DETAILS}, pages/, content/, "
+                                                  f"listings/ and {DOCS}/"))
         theme, portal = seed_file(*self.parts, "portal", "theme.yaml"), seed_file(*self.parts, "portal", "portal.yaml")
         overview, details = seed_file(*self.parts, "portal", OVERVIEW), seed_file(*self.parts, "portal", DETAILS)
         pages, listings = (files(*self.parts, "portal", name) for name in ("pages", "listings"))

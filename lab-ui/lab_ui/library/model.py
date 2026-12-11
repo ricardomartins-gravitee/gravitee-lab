@@ -14,6 +14,8 @@ from .. import paths
 from ..catalogs import resolve
 from .project import license_features, shown, tag
 
+LICENSE_REQUIRED = "Needs a license"
+
 # A running container, by its health check: (state, label)
 HEALTH = {"healthy": ("healthy", "Healthy"), "starting": ("starting", "Starting"), "unhealthy": ("issue", "Unhealthy")}
 # 0, and 130 / 143 (SIGINT / SIGTERM): what a stop leaves of what runs until stopped. 137: killed, a failure only when out
@@ -380,7 +382,7 @@ def license_note(found, features, wanted):
         return _said("License expired", "err", f"Expired on {found['date']}", file=paths.ENV_FILE)
     if status in ("none", *UNUSABLE):
         missing = list(wanted)
-        word, why = "Needs a license", UNUSABLE.get(status) or "Uses: " + ", ".join(license.named(missing))
+        word, why = LICENSE_REQUIRED, UNUSABLE.get(status) or "Uses: " + ", ".join(license.named(missing))
     else:
         missing = [feature for feature in wanted if features is not None and feature not in features]
         if not missing:
@@ -388,7 +390,7 @@ def license_note(found, features, wanted):
         word, why = "Not in the license", "Uses: " + ", ".join(license.named(missing))
     part = _parts(wanted, missing)
     if part:   # the rest of the unit works without them: the note names the part, the tooltip what is missing
-        if word != "Needs a license":
+        if word != LICENSE_REQUIRED:
             why = f"{word}: " + ", ".join(license.named(missing))
         word = f"License needed for {part}"
     # What it uses, as data for its popover: the packs by name, and the form that takes a license as its way on
@@ -804,7 +806,7 @@ def _unlicensed(found):
     license.status() reads it."""
     status = (found or {}).get("status")
     why = UNUSABLE.get(status) or (f"Expired on {found['date']}" if status == "expired" else "Not started without one")
-    return _said("Needs a license", "warn", why, file=paths.ENV_FILE)
+    return _said(LICENSE_REQUIRED, "warn", why, file=paths.ENV_FILE)
 
 
 def _all_held(c, names):

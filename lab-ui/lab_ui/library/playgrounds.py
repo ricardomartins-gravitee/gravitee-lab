@@ -23,6 +23,8 @@ from ..docker.compose import COMPOSE
 from ..docker.jobs import JOBS, JobFailed, awaited
 from ..paths import ENV_FILE, ROOT
 
+STARTED_AT_START = "Started at start"
+
 CREATED_FILE = f"{platforms.STATE}/{places.RECORD}"   # where the seed records what it created (docs/playgrounds.md)
 APPS, WITH_PLATFORM = "Apps and services", "Platform, apps and services"   # the phase of a start that runs them
 GATEWAY = "Gateway"   # the phase of a deploy to a place in which its gateway connects
@@ -168,7 +170,7 @@ def _platform_lines(project, plan, up):
                  if starting & set(group["services"])]
     else:
         units = [(project["name"], _of_platform(project, {"kind": "platform"}))]
-    return [_line(name, "auto", "Started at start" if set(names) & up["created"] else "Created at start")
+    return [_line(name, "auto", STARTED_AT_START if set(names) & up["created"] else "Created at start")
             for name, names in units]
 
 
@@ -190,7 +192,7 @@ def _addon_lines(project, playground, state, up):
                   {"kind": "playground", "id": playground["id"]}, playground["env_file"])] if own else []
     return (mine + [line(aid, "warn", "Needs settings", project["addons"][aid]["env_file"]) for aid in sorted(lacking)]
             + [line(aid, "auto", "Turned on at start") for aid in sorted(set(names) - on - lacking)]
-            + [line(aid, "ok" if running(aid) else "auto", "Running" if running(aid) else "Started at start")
+            + [line(aid, "ok" if running(aid) else "auto", "Running" if running(aid) else STARTED_AT_START)
                for aid in sorted((set(names) & on) - lacking)])
 
 
@@ -274,11 +276,12 @@ def _features(project, playground):
         api = definition.get("api")
         name = api["name"] if isinstance(api, dict) and isinstance(api.get("name"), str) else path.stem
         for plugin_id in sorted(set().union(*projects.plugins_used(definition).values())):
-            if by_id.get(plugin_id):
-                users = needed.setdefault(by_id[plugin_id], [])
-                # An API published in several environments is one user: its name is said once
-                if f"{name}: {plugin_id}" not in users:
-                    users.append(f"{name}: {plugin_id}")
+            if not by_id.get(plugin_id):
+                continue
+            users = needed.setdefault(by_id[plugin_id], [])
+            # An API published in several environments is one user: its name is said once
+            if f"{name}: {plugin_id}" not in users:
+                users.append(f"{name}: {plugin_id}")
     return needed, unread
 
 
@@ -568,7 +571,7 @@ def _gateway_line(found, addon, plan, state):
     if any(row["id"] == addon["id"] for row in plan["restarts"]):
         return _line(addon["name"], "auto", f"Switches to {found['environment']['name']}", target)
     if any(row["id"] == addon["id"] for row in plan["starts"]):
-        return _line(addon["name"], "auto", "Started at start" if addon["id"] in state["effective"]
+        return _line(addon["name"], "auto", STARTED_AT_START if addon["id"] in state["effective"]
                      else "Turned on at start", target)
     if gateway["connection"] != "CONNECTED":
         return _line(addon["name"], "warn", "Not connected", target)

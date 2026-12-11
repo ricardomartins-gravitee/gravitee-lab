@@ -26,6 +26,8 @@ from typing import Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple
 
 from . import gitx, store
 
+FILE_LIMIT_MESSAGE = "This catalog lists more files than the check reads."
+
 # What a regular file's git mode is: anything else is a link, a submodule or not a file
 REGULAR = ("100644", "100755")
 LIMIT = 1024 * 1024
@@ -182,7 +184,7 @@ class FolderTree(Tree):
         except gitx.CatalogError:
             return None
         except gitx.OutputLimit:
-            raise TreeError("This catalog lists more files than the check reads.") from None
+            raise TreeError(FILE_LIMIT_MESSAGE) from None
         if tracked is None:
             return None
         found: Dict[str, Entry] = {}
@@ -210,7 +212,7 @@ class FolderTree(Tree):
             if info is not None and path not in found:
                 found[path] = Entry(_mode_of(info), path, info.st_size)
         if len(found) > MAX_ENTRIES:
-            raise TreeError("This catalog lists more files than the check reads.")
+            raise TreeError(FILE_LIMIT_MESSAGE)
         return list(found.values())
 
     def _walk(self) -> List[Entry]:
@@ -242,7 +244,7 @@ class FolderTree(Tree):
                     continue
                 found.append(Entry(_mode_of(info), path, info.st_size))
                 if len(found) > MAX_ENTRIES:
-                    raise TreeError("This catalog lists more files than the check reads.")
+                    raise TreeError(FILE_LIMIT_MESSAGE)
         return found
 
 
@@ -269,7 +271,7 @@ class GitTree(Tree):
             except gitx.CatalogError as error:
                 raise TreeError(error.message) from None
             if len(listed) > MAX_ENTRIES:
-                raise TreeError("This catalog lists more files than the check reads.")
+                raise TreeError(FILE_LIMIT_MESSAGE)
             self._oids = {each.path: each.oid for each in listed}
             self._entries = [Entry(each.mode, each.path, each.size) for each in listed]
             self._order = [each.path for each in listed if each.mode in REGULAR]

@@ -12,6 +12,8 @@ from pathlib import Path
 
 from . import compose
 
+JSON_FORMAT = "{{json .}}"
+
 FILES_IMAGE = "busybox:1.37.0"
 PROJECT = "com.docker.compose.project"
 UNITS = {"B": 1,
@@ -64,8 +66,8 @@ def resources(project):
 def usage(fresh=False):
     """Volumes are exclusive per sandbox; images and caches are machine-wide, without double-counting shared layers."""
     def read():
-        detail = json.loads(ask("system", "df", "--verbose", "--format", "{{json .}}"))
-        rc, out, err = compose.run(["docker", "system", "df", "--format", "{{json .}}"], timeout=60)
+        detail = json.loads(ask("system", "df", "--verbose", "--format", JSON_FORMAT))
+        rc, out, err = compose.run(["docker", "system", "df", "--format", JSON_FORMAT], timeout=60)
         if rc:
             raise compose.ComposeError("Docker could not read image and cache usage")
         summary = [json.loads(line) for line in out.splitlines() if line]
@@ -91,7 +93,7 @@ def remove_files_command(folder, manifest):
 def load(names):
     if not names:
         return {}
-    rows = ask("stats", "--no-stream", "--format", "{{json .}}", *names).splitlines()
+    rows = ask("stats", "--no-stream", "--format", JSON_FORMAT, *names).splitlines()
     return {row["Name"]: {"cpu_percent": float(row.get("CPUPerc", "0%").rstrip("%") or 0),
                           "memory_bytes": size(row.get("MemUsage", "0B").split("/")[0])}
             for row in (json.loads(line) for line in rows)}

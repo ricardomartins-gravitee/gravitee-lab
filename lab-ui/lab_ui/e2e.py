@@ -38,6 +38,8 @@ from .catalogs import gitx, manifest, registry
 from .catalogs.report import escape_data, escape_property
 from .paths import ON_FILE, ROOT
 
+UNVERIFIED_CLEANUP_PREFIX = "Docker could not verify cleanup ownership: "
+
 OK, FAILED, CANNOT = 0, 1, 2
 POLL = 3            # seconds between two readings of the state while waiting
 START = 1800        # seconds a start has to end
@@ -178,10 +180,11 @@ def clean_machine(files=None, environ=None):
             if service.get("privileged") or service.get("network_mode") == "host" or service.get("volumes_from"):
                 return "An end-to-end test cannot share host or foreign container access"
             for mount in service.get("volumes", []):
-                if mount.get("type") == "bind" and not mount.get("read_only"):
-                    source = Path(mount["source"])
-                    if source.exists() and (not source.is_dir() or any(source.iterdir())):
-                        return "An end-to-end test cannot use existing data in a writable host mount"
+                if not (mount.get("type") == "bind" and not mount.get("read_only")):
+                    continue
+                source = Path(mount["source"])
+                if source.exists() and (not source.is_dir() or any(source.iterdir())):
+                    return "An end-to-end test cannot use existing data in a writable host mount"
         # Explicit names can belong to another project or have no Compose labels at all.
         expected = {"volume": {row["name"] for row in resolved.get("volumes", {}).values()},
                     "network": {row["name"] for row in resolved.get("networks", {}).values()},
@@ -204,12 +207,12 @@ def cleanup_machine(shell):
     rc, out, err = shell(["docker", "container", "ls", "-aq", "--no-trunc", "--filter",
                           f"label=com.docker.compose.project={name}"], timeout=30)
     if rc:
-        return "Docker could not verify cleanup ownership: " + (err or out).strip()
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
     ids = out.split()
     if ids:
         rc, out, err = shell(["docker", "container", "inspect", *ids], timeout=30)
         if rc:
-            return "Docker could not verify cleanup ownership: " + (err or out).strip()
+            return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
         try:
             rows = json.loads(out)
             if {row["Id"] for row in rows} != set(ids):
@@ -232,7 +235,7 @@ def cleanup_machine(shell):
             for resource in sorted(expected & set(out.split())):
                 rc, out, err = shell(["docker", kind, "inspect", resource], timeout=30)
                 if rc:
-                    return "Docker could not verify cleanup ownership: " + (err or out).strip()
+                    return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
                 rows = json.loads(out)
                 if len(rows) != 1 or (rows[0].get("Labels") or {}).get("com.docker.compose.project") != name:
                     return "Cleanup refused: a declared " + kind + " belongs to another project"

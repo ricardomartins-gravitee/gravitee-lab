@@ -5,6 +5,8 @@ from .aim_catalog import unmet_need
 from .common import SeedError, adopted, created, files, forget, load, log, making, owned, record
 from .gamma import CATALOG, Gamma
 
+GUARDRAILS_PATH = "/guardrails"
+
 SECTION = "aim-guardrails"
 FOLDERS = ("aim/guardrails",)
 GAMMA = ("aim",)
@@ -159,11 +161,11 @@ class Guardrails:
         self.aim = self.g.aim
 
     def connect(self):
-        self.g.connect(SECTION, lambda: self.api.get("/guardrails", params={"perPage": 1}, what="List guardrails"),
+        self.g.connect(SECTION, lambda: self.api.get(GUARDRAILS_PATH, params={"perPage": 1}, what="List guardrails"),
                        "Guardrails")
 
     def find(self, name):
-        live = self.api.rows("/guardrails", CATALOG)
+        live = self.api.rows(GUARDRAILS_PATH, CATALOG)
         named = [row for row in live if row.get("name") == name]
         mine = owned(created(), SECTION, ORDER)
         found = next((entry for entry in mine if entry["name"] == name and
@@ -181,7 +183,7 @@ class Guardrails:
     def create(self, body):
         name = body["name"]
         with making(SECTION, KIND, LABEL, name, missing=True, attachments=[], deployPending=True):
-            made = self.api.post("/guardrails", json={key: value for key, value in body.items() if key != "policies"},
+            made = self.api.post(GUARDRAILS_PATH, json={key: value for key, value in body.items() if key != "policies"},
                                  what=f"Create guardrail '{name}'").json()
             record(SECTION, KIND, LABEL, name, made["id"], attachments=[], deployPending=True)
         log(SECTION, f"✓ Guardrail created: {name}")

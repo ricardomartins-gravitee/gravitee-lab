@@ -130,6 +130,9 @@ from .apim import ENDED, SECTION as APIM, digest_of, user_id, user_of
 from .common import Api, HttpError, SeedError, contains, excerpt, files, has_seed, load, log, owned, parallel, record, wait_until
 from .gamma import CATALOG, Gamma
 
+CATALOG_SOURCES_PATH = "/catalog/sources"
+UP_TO_DATE = "up to date"
+
 SECTION = "aim-catalog"
 LISTED = 60   # seconds the catalog has to list an API that API Management has just made
 # The folders of the seed it owns
@@ -146,8 +149,8 @@ ORDER = ["llm-proxy", "workflow-tool", "workflow-credential", "api-tools", "agen
 LABELS = {"llm-proxy": "LLM proxies", "workflow-tool": "workflow tools", "workflow-credential": "workflow credentials", "api-tools": "API tools", "agent": "agents", "skill": "skills", "knowledge": "knowledge documents",
           "mcp-server": "MCP servers", "model-source": "model sources", "model": "AI models", "provider": "AI providers",
           "credential": "credentials"}
-PATHS = {"llm-proxy": "/deployable", "workflow-tool": "/workflow-tools", "workflow-credential": "/auth-profiles", "api-tools": "/catalog/sources", "agent": "/catalog/agents", "skill": "/catalog/skills",
-         "knowledge": "/catalog/knowledge", "mcp-server": "/catalog/mcp-servers", "model-source": "/catalog/sources",
+PATHS = {"llm-proxy": "/deployable", "workflow-tool": "/workflow-tools", "workflow-credential": "/auth-profiles", "api-tools": CATALOG_SOURCES_PATH, "agent": "/catalog/agents", "skill": "/catalog/skills",
+         "knowledge": "/catalog/knowledge", "mcp-server": "/catalog/mcp-servers", "model-source": CATALOG_SOURCES_PATH,
          "model": "/catalog/models", "provider": "/providers", "credential": "/auth-profiles"}
 # What a model source may say of how its models are reached, as Gamma names it
 FORMATS = ("OPEN_AI", "OPEN_AI_COMPATIBLE", "GEMINI", "ANTHROPIC", "BEDROCK", "VERTEX_AI")
@@ -249,7 +252,7 @@ def seed_credentials(aim):
         digest = digest_of({"credentials": secret, "service": spec.get("service")})
         found, ours = find_credential(aim, name)
         if found and ours.get("digest") == digest:
-            say("credential", "up to date", name)
+            say("credential", UP_TO_DATE, name)
             continue
         service = {"serviceId": spec["service"]} if "service" in spec else {}
         if found:
@@ -316,7 +319,7 @@ def seed_providers(aim):
             found = aim.put(f"{PATHS['provider']}/{found['id']}", json={**body, "models": models}).json()
             say("provider", "updated", name)
         else:
-            say("provider", "up to date", name)
+            say("provider", UP_TO_DATE, name)
         sync_models(aim, found, models)
 
 
@@ -325,8 +328,8 @@ def seed_providers(aim):
 def manual_source(aim, name):
     """The source of what is made by hand. Gamma has a single one in the environment, named after the first item it held:
     `name` is for the seed to give it when there is none yet."""
-    found = next(iter(aim.rows("/catalog/sources", CATALOG, sourceKind="manual")), None)
-    return found or aim.post("/catalog/sources", json={"sourceKind": "manual", "definition": {"type": "manual", "name": name}}).json()
+    found = next(iter(aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="manual")), None)
+    return found or aim.post(CATALOG_SOURCES_PATH, json={"sourceKind": "manual", "definition": {"type": "manual", "name": name}}).json()
 
 
 def model_rows(rows, slug):
@@ -370,7 +373,7 @@ def seed_item(aim, kind, spec, name, body, source, **extra):
         record(SECTION, kind, LABELS[kind], name, found["id"], source=spec["source"], digest=digest, **extra)
         did = "updated"
     else:
-        did = "up to date"
+        did = UP_TO_DATE
     say(kind, did, name)
 
 
@@ -535,7 +538,7 @@ def source_definition(spec):
 def find_model_source(aim, spec):
     """The source of the seed of that kind, with its record, (None, None) when there is none. It is looked up by its kind,
     not its name: Gamma keeps one source of each kind, and a create of another answers with the one it has, unchanged."""
-    rows = aim.rows("/catalog/sources", CATALOG, sourceKind=source_kind(spec))
+    rows = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind=source_kind(spec))
     return own("model-source", rows, f"The model source {source_kind(spec)} ({spec['name']})", spec["name"])
 
 
@@ -569,7 +572,7 @@ def seed_model_sources(aim):
         if {k: v for k, v in found["definition"].items() if k != "slug"} == definition:   # 4.14.x adds a slug of its own
             if ours.get("file") != file:   # a file renamed: the record follows, so a later change of kind finds it
                 record(SECTION, "model-source", LABELS["model-source"], name, found["id"], file=file)
-            say("model-source", "up to date", name)
+            say("model-source", UP_TO_DATE, name)
             continue
         aim.put(f"{PATHS['model-source']}/{found['id']}", json={"sourceKind": kind, "definition": definition})
         if ours["name"] != name:   # renamed: its record goes under the new name
@@ -856,11 +859,11 @@ def discover(url):
 
 def mcp_source(aim, endpoint):
     """The source a server is registered under, one for each server: it is named after the endpoint."""
-    sources = aim.rows("/catalog/sources", CATALOG, sourceKind="mcp.server")
+    sources = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="mcp.server")
     found = next((s for s in sources if s["definition"].get("name") == endpoint), None)
     if found:
         return found   # left by an import that failed: nothing is registered under it
-    return aim.post("/catalog/sources", json={"sourceKind": "mcp.server", "definition": {"type": "mcp-gateway", "name": endpoint}}).json()
+    return aim.post(CATALOG_SOURCES_PATH, json={"sourceKind": "mcp.server", "definition": {"type": "mcp-gateway", "name": endpoint}}).json()
 
 
 def import_server(aim, spec, discovered, found, digest):
@@ -888,7 +891,7 @@ def seed_mcp_servers(aim):
         if found is None or ours.get("digest") != digest:
             found = import_server(aim, spec, discovered, found, digest)
         else:
-            say("mcp-server", "up to date", spec["name"])
+            say("mcp-server", UP_TO_DATE, spec["name"])
         if found["entityId"] != spec["entityId"]:
             raise SeedError(f"The MCP server calls itself '{discovered['serverInfo']['name']}', so its entity id is "
                             f"{found['entityId']} and not {spec['entityId']}: the access policies are written for the second")
@@ -937,7 +940,7 @@ def seed_skills(aim):
         found, ours = own("skill", rows, f"The skill '{name}'", name)
         digest = digest_of({file: hashlib.sha256(data).hexdigest() for file, data in contents.items()})
         if found and ours.get("digest") == digest:
-            say("skill", "up to date", name)
+            say("skill", UP_TO_DATE, name)
             continue
         if found:
             aim.delete(f"{PATHS['skill']}/{found['id']}")
@@ -1062,11 +1065,11 @@ def seed_api_tools(aim):
         generated = aim.post("/catalog/api-tools/_generateCapabilities", json={"apiIds": [api["id"]]}).json()["data"][0]
         tools = tools_of(name, api["id"], generated, operations)
         digest = digest_of(tools)
-        sources = aim.rows("/catalog/sources", CATALOG, sourceKind="apim.api")
+        sources = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="apim.api")
         source = next((s for s in sources if s["definition"].get("apiId") == api["id"]), None)
         found, ours = own("api-tools", [source] if source else [], f"The tools of the API '{name}'", name)
         if found and ours.get("digest") == digest:
-            say("api-tools", "up to date", name)
+            say("api-tools", UP_TO_DATE, name)
             continue
         if found:
             release_studios(aim)
@@ -1132,7 +1135,7 @@ def seed_workflow_tools(aim):
         if found and ours.get("digest") == digest:
             if found.get("status") != "ACTIVE":   # made, but its publication was not answered
                 aim.post(f"{PATHS['workflow-tool']}/{found['id']}/publish", json={}, idempotent=True)
-            say("workflow-tool", "up to date", name)
+            say("workflow-tool", UP_TO_DATE, name)
             continue
         checked = aim.post(f"{PATHS['workflow-tool']}/validate", json={"draftArazzo": document}).json()
         if not checked.get("valid"):
@@ -1236,7 +1239,7 @@ def delete(aim, x):
 def release_sources(aim, names):
     """The manual source, when it carries the name the seed gave it and holds nothing now. It is the one source of what is
     made by hand in the environment, so it stays while it holds an item the seed did not make."""
-    for source in aim.rows("/catalog/sources", CATALOG, sourceKind="manual"):
+    for source in aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="manual"):
         if source["definition"].get("name") in names:
             items = aim.get("/catalog/items", params={"sourceId": source["id"], "perPage": 1}).json()["data"]
             if not items:

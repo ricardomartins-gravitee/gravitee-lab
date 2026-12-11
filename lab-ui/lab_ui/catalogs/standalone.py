@@ -45,6 +45,9 @@ from ..library import project
 from . import exports, resolve
 from .registry import CatalogError
 
+GENERATE_SCRIPT = "generate.sh"
+SHELL_FENCE = "```bash"
+
 MARK = "@@{}@@"                     # a setting a person keeps, while Compose reads the files: written back as ${NAME:-default}
 MARKED = re.compile(r"@@([A-Za-z_]\w*)@@", flags=re.ASCII)
 FROZEN = re.compile(r"_(VERSION|REGISTRY|PULL_POLICY)$")   # set by the archive: the tested versions, how the images come
@@ -383,8 +386,8 @@ def _certificates(root: Path):
     """Demo certificates of the gateway, made for this archive with the Lab's script, which it carries too."""
     folder = root / CERTS
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(paths.ROOT / CERTS / "generate.sh", folder / "generate.sh")
-    done = subprocess.run(["sh", str(folder / "generate.sh")], env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+    shutil.copy2(paths.ROOT / CERTS / GENERATE_SCRIPT, folder / GENERATE_SCRIPT)
+    done = subprocess.run(["sh", str(folder / GENERATE_SCRIPT)], env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                                                                       KEYSTORE: "gravitee"},
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
@@ -570,9 +573,10 @@ def _readme(gathered, raw, services, consoles, seed, missing):
     listed = meta.get("accounts") if isinstance(meta, dict) else None
     accounts = []
     for one in listed if isinstance(listed, list) else []:
-        if isinstance(one, dict):
-            name = one.get("username")
-            accounts.append({**one, "username": project.user_name(_default(name) if isinstance(name, str) else name)})
+        if not isinstance(one, dict):
+            continue
+        name = one.get("username")
+        accounts.append({**one, "username": project.user_name(_default(name) if isinstance(name, str) else name)})
     guide_file = folder / "guide.md"
     guide = _guide(guide_file.read_text(encoding="utf-8"), accounts) \
         if guide_file.is_file() else f"# {unit['name']}\n\n{unit.get('description') or ''}\n"
@@ -590,8 +594,8 @@ def _readme(gathered, raw, services, consoles, seed, missing):
         before.append(f"- **{host['name']}**" + (f": {help_.rstrip('.')}." if help_ else ""))
     for pid in missing:
         before.append(f"- **The plugin {pid}**, from download.gravitee.io, in `plugins/`: this Lab did not have it to carry.")
-    start = ["## Start it", "", "```bash", "cp .env.example .env", "```", "",
-             "Put your license in `.env` (`GRAVITEE_LICENSE=`), then:", "", "```bash", "docker compose up -d", "```", ""]
+    start = ["## Start it", "", SHELL_FENCE, "cp .env.example .env", "```", "",
+             "Put your license in `.env` (`GRAVITEE_LICENSE=`), then:", "", SHELL_FENCE, "docker compose up -d", "```", ""]
     if seed:
         start += [f"It is ready when its seed has ended: `docker compose logs -f {seed}` ends with *Playground ready*.", ""]
     if consoles:
@@ -603,7 +607,7 @@ def _readme(gathered, raw, services, consoles, seed, missing):
         start.append("")
     if unit.get("terminal") in services:
         start += [f"The guide's commands run in the shell of `{unit['terminal']}`: `docker compose exec {unit['terminal']} sh`.", ""]
-    stop = ["## Stop it", "", "```bash", "docker compose down", "```", "",
+    stop = ["## Stop it", "", SHELL_FENCE, "docker compose down", "```", "",
             "`docker compose down -v` deletes its data too: the next start is a first one."]
     return intro.rstrip() + "\n\n" + "\n".join(before) + "\n\n" + "\n".join(start).rstrip() + "\n\n" + steps.rstrip() \
         + "\n\n" + "\n".join(stop) + "\n"

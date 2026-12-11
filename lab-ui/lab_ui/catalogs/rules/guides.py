@@ -230,14 +230,15 @@ def scan(masked: str) -> Iterator[Tuple[str, int, str]]:
             if _in_tag(starts, blanks, match.start()):
                 done += 1
                 yield "html", match.start(), f"an {match.group(1).lower()}= attribute"
-    if "data:" in masked.lower():
-        low = masked.lower()
-        at = low.find("data:text/html")
-        count = 0
-        while at != -1 and count < CAP:
-            yield "html", at, "a data:text/html URL"
-            at = low.find("data:text/html", at + 14)
-            count += 1
+    if "data:" not in masked.lower():
+        return
+    low = masked.lower()
+    at = low.find("data:text/html")
+    count = 0
+    while at != -1 and count < CAP:
+        yield "html", at, "a data:text/html URL"
+        at = low.find("data:text/html", at + 14)
+        count += 1
 
 
 def is_image(masked: str, offset: int) -> bool:
@@ -379,11 +380,12 @@ def check_markdown(path: str, text: str, files: Set[str], folders: Set[str]) -> 
             taken: Dict[str, int] = {}
             for match in _INLINE.finditer(masked):
                 value = _target(match.group(1) or "", match.group(2) or "")
-                if value in wanted and taken.get(value, 0) < PER_FILE:
-                    taken[value] = taken.get(value, 0) + 1
-                    kind = "image" if wanted[value] and is_image(masked, match.start()) else "link"
-                    for code, fields in judge(kind, value):
-                        add(code, 0 if code == "GD05" else line_of(offsets, match.start()), fields)
+                if not (value in wanted and taken.get(value, 0) < PER_FILE):
+                    continue
+                taken[value] = taken.get(value, 0) + 1
+                kind = "image" if wanted[value] and is_image(masked, match.start()) else "link"
+                for code, fields in judge(kind, value):
+                    add(code, 0 if code == "GD05" else line_of(offsets, match.start()), fields)
     for kind, offset, value in scan(masked):
         if kind == "html":
             add("GD03", line_of(offsets, offset), {"what": value})

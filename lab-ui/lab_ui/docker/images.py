@@ -18,6 +18,9 @@ from .. import paths
 from ..products import AZURE, GHCR
 from .jobs import JOBS, JobFailed
 
+VARIABLE_REFERENCE = "${%s}"
+DOCKER_HUB_LABEL = "Docker Hub"
+
 TAG = re.compile(r"\w[A-Za-z0-9._-]{0,127}", flags=re.ASCII)
 REGISTRY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*")
 DOCKER_HUB = ("docker.io", "index.docker.io")
@@ -34,7 +37,7 @@ OCI_PAGES = 5   # pages of a thousand tags read of a registry's list, which come
 def _reference(text):
     """(variable, default) when the text is exactly ${VARIABLE}, ${VARIABLE:-default} or ${VARIABLE-default}."""
     for key, default, _ in compose.references(text)[:1]:
-        if text in ("${%s}" % key, "${%s:-%s}" % (key, default), "${%s-%s}" % (key, default)):
+        if text in (VARIABLE_REFERENCE % key, "${%s:-%s}" % (key, default), "${%s-%s}" % (key, default)):
             return key, default
     return None
 
@@ -56,7 +59,7 @@ def _bare(default, unset=()):
     if not default:
         return default
     text = re.sub(r"\$\{(\w+)\}", lambda m: "" if m.group(1) in unset else m.group(0), default)
-    return compose.interpolated(text, lambda key: None if key in unset else "${%s}" % key)
+    return compose.interpolated(text, lambda key: None if key in unset else VARIABLE_REFERENCE % key)
 
 
 def _locate(name):
@@ -84,7 +87,7 @@ def _component(services, names):
             "registry_key": registry[0] if registry else None,
             "registry_default": registry[1] if registry else None,
             "host": host, "repository": listed,
-            "source": None if registry else _locate(repository)[0] or "Docker Hub",
+            "source": None if registry else _locate(repository)[0] or DOCKER_HUB_LABEL,
             "services": names, "owner": owner}
 
 
@@ -189,7 +192,7 @@ def registry_label(registry):
     """What the page calls a registry: where it is hosted when the value is only a namespace, else its host."""
     host = registry_host(registry)
     if host is None:
-        return "Docker Hub"
+        return DOCKER_HUB_LABEL
     if AZURE.fullmatch(host):
         return "Azure"
     return host
@@ -452,7 +455,7 @@ def tags(project, component, registry=None):
     places = dict.fromkeys((*where, "", "") for where in _places(project, c, registry))
     for other in found:
         for follow in other["follows"]:
-            before, mark, after = follow["version"].partition("${%s}" % component)
+            before, mark, after = follow["version"].partition(VARIABLE_REFERENCE % component)
             if follow["id"] == component and other["registry_key"] and mark and "$" not in before + after:
                 theirs = registry if "registry" in follow else _registry(project, other)
                 places.update(dict.fromkeys((*where, before, after) for where in _places(project, other, theirs)))
@@ -499,9 +502,9 @@ def repository_tags(host, repository):
                 return _hub_tags(repository)
             return _azure_tags(host, repository) if AZURE.fullmatch(host) else _oci_tags(host, repository)
         except (OSError, http.client.HTTPException) as error:
-            raise RuntimeError(web_error(error, host or "Docker Hub")) from error
+            raise RuntimeError(web_error(error, host or DOCKER_HUB_LABEL)) from error
         except (ValueError, LookupError, TypeError, AttributeError) as error:   # an answer that is not a registry's
-            raise RuntimeError(f"{host or 'Docker Hub'} answered what is not a list of tags") from error
+            raise RuntimeError(f"{host or DOCKER_HUB_LABEL} answered what is not a list of tags") from error
     return compose.CACHE.get(f"tags:{host}:{repository}", 600, ask)
 
 
@@ -600,8 +603,9 @@ def private_images(images):
         public = dict(zip(places, pool.map(ask, places)))
     found = {}
     for image, where in asked.items():
-        if public[where] is False:
-            found.setdefault("Docker Hub" if where[0] is None else where[0], []).append(image)
+        if public[where] is not False:
+            continue
+        found.setdefault(DOCKER_HUB_LABEL if where[0] is None else where[0], []).append(image)
     return found
 
 

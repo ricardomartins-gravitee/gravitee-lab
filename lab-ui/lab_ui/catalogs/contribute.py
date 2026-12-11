@@ -351,8 +351,9 @@ def _named(text) -> List[str]:
             if not key and not token.startswith("./") and token != ".":
                 continue
             where = posixpath.normpath(token)
-            if not where.startswith(".."):
-                found.add("" if where == "." else where)
+            if where.startswith(".."):
+                continue
+            found.add("" if where == "." else where)
     return sorted(found)
 
 

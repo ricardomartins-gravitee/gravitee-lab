@@ -12,6 +12,8 @@ from .apim import merge
 from .common import SeedError, contains, created, forget, load, log, owned, record, seed_file
 from .gamma import UNSERVED, Gamma
 
+EDGE_CONFIGURATION_LABEL = "Edge configuration"
+
 SECTION = "edge"
 KIND = "configuration"
 ORDER = [KIND]
@@ -59,8 +61,8 @@ def seed():
         log(SECTION, "✓ Edge configuration up to date")
         return
     earlier = next(iter(owned(created(), SECTION, ORDER)), None)
-    answer = api.put(PATH, json=wanted, what="Edge configuration")
-    record(SECTION, KIND, "Edge configurations", "Edge configuration", KIND,
+    answer = api.put(PATH, json=wanted, what=EDGE_CONFIGURATION_LABEL)
+    record(SECTION, KIND, "Edge configurations", EDGE_CONFIGURATION_LABEL, KIND,
            before=earlier["before"] if earlier else live, wrote=answer.json() if answer.content else wanted)
     log(SECTION, "✓ Edge configuration saved and deployed")
 
@@ -80,6 +82,6 @@ def remove(records):
         elif saved["before"] is None:
             log(SECTION, "! Edge configuration stays in place: interception still points at the playground's APIs")
         else:
-            api.put(PATH, json=saved["before"], what="Edge configuration")
+            api.put(PATH, json=saved["before"], what=EDGE_CONFIGURATION_LABEL)
             log(SECTION, "✓ Previous Edge configuration restored")
         forget(saved)

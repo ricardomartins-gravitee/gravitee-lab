@@ -54,6 +54,8 @@ from . import tree as trees
 from .registry import CatalogError
 from .report import Problem
 
+STANDARD_RECORD = ".github/standard.json"
+
 # The refusals that are the person's usage or this machine's state, not a problem found in a catalog: exit 2
 ENVIRONMENT = ("bad_address", "bad_address_secret", "folder_missing", "folder_not_catalog", "folder_not_shared",
                "branch_missing", "not_listed", "symlink_unsupported", "git_missing", "git_old", "docker_missing", "unread",
@@ -535,7 +537,7 @@ def _target(text):
     return Target("catalog", os.path.realpath(Path(paths.ROOT) / paths.CATALOGS_DIR / wanted), wanted)
 
 
-CATALOG_SIGNS = (manifest.FILE, ".github/standard.json", "addons", "setups", "playgrounds")
+CATALOG_SIGNS = (manifest.FILE, STANDARD_RECORD, "addons", "setups", "playgrounds")
 
 
 def _is_catalog(folder):
@@ -782,7 +784,7 @@ def _pin_problems(tree, notes):
     """SD11 for `check --online`: the commit of the Lab that `.github/standard.json` pins has to be a release of the Lab (a tag
     vX.Y.Z on its `origin/main`), as the Lab checkout that runs this knows it. A pin it cannot place is said, never taken for fine."""
     try:
-        data = tree.read(".github/standard.json", 4097)
+        data = tree.read(STANDARD_RECORD, 4097)
     except trees.TreeError:
         return []   # a catalog the check refuses to list: audit.run already says why, in what was not checked
     if data is None or len(data) > 4096:
@@ -799,7 +801,7 @@ def _pin_problems(tree, notes):
     if state == "no":
         line = _line_of(data.decode("utf-8", "replace"), sha)
         message = standards.RULES["SD11"].message.format(sha7=sha[:7])
-        return [Problem("SD11", report.ERROR, ".github/standard.json", line, message)]
+        return [Problem("SD11", report.ERROR, STANDARD_RECORD, line, message)]
     if state != "yes":
         notes.append(f"SD11: {state}")
     return []

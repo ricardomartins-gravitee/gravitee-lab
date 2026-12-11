@@ -165,10 +165,11 @@ def _moved_containers(pid, value, previous):
         directory = row["directory"]
         if row["project"] != project or directory not in (str(previous), str(current)) or row["service"] not in value["services"]:
             raise ValueError("A container does not belong to this sandbox")
-        if directory == str(previous):
-            if row["state"] not in ("exited", "created"):
-                raise ValueError("Stop the sandbox before moving the Lab")
-            moved.append(row)
+        if not (directory == str(previous)):
+            continue
+        if row["state"] not in ("exited", "created"):
+            raise ValueError("Stop the sandbox before moving the Lab")
+        moved.append(row)
     for kind in ("volumes", "networks"):
         for row in resources[kind]:
             if row["project"] != project or not row["key"] or row["name"] != project + "_" + row["key"]:
@@ -386,10 +387,11 @@ def _config(pid, gathered, previous, dry_run=False, snapshot=None):
             # A dynamically published source port has no number to replace. Its console
             # declaration still supplies the browser's original URL.
             for label, url in service.get("labels", {}).items():
-                if label.startswith("io.gravitee.console.") and label.endswith(".url"):
-                    address = urlsplit(url)
-                    if address.hostname in ("localhost", "127.0.0.1") and address.port:
-                        ports.setdefault(str(address.port), int(service["ports"][0]["published"]))
+                if not (label.startswith("io.gravitee.console.") and label.endswith(".url")):
+                    continue
+                address = urlsplit(url)
+                if address.hostname in ("localhost", "127.0.0.1") and address.port:
+                    ports.setdefault(str(address.port), int(service["ports"][0]["published"]))
         mounts = []
         for index, mount in enumerate(service.get("volumes", [])):
             mount = copy.deepcopy(mount)
@@ -449,20 +451,22 @@ def _config(pid, gathered, previous, dry_run=False, snapshot=None):
             service["image"] = built[service["image"]]
     for kind in ("networks", "volumes"):
         for spec in config.get(kind, {}).values():
-            if isinstance(spec, dict):
-                if spec.get("driver_opts") or spec.get("driver") not in (None, "local", "bridge"):
-                    raise ValueError("Sandboxes require local Docker storage and bridge networks")
-                spec.pop("name", None)
-                spec.pop("external", None)
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("driver_opts") or spec.get("driver") not in (None, "local", "bridge"):
+                raise ValueError("Sandboxes require local Docker storage and bridge networks")
+            spec.pop("name", None)
+            spec.pop("external", None)
     for kind in ("secrets", "configs"):
         for key, spec in config.get(kind, {}).items():
             if spec.get("external"):
                 raise ValueError("Sandboxes cannot use external secrets or configs")
-            if spec.get("file"):
-                target = folder(pid) / "inputs" / kind / key
-                if not dry_run:
-                    _mount(Path(spec["file"]), target, refresh=True)
-                spec["file"] = str(target)
+            if not spec.get("file"):
+                continue
+            target = folder(pid) / "inputs" / kind / key
+            if not dry_run:
+                _mount(Path(spec["file"]), target, refresh=True)
+            spec["file"] = str(target)
     if not dry_run:
         for file in (folder(pid) / "inputs").rglob("*"):
             if not file.is_file() or file.stat().st_size > 16 * 1024 * 1024:
@@ -491,10 +495,11 @@ def _config(pid, gathered, previous, dry_run=False, snapshot=None):
             aliases.update((spec or {}).get("aliases", []))
     seed = gathered["unit"].get("seed")
     for key, value in (config["services"].get(seed, {}).get("environment") or {}).items():
-        if key in products.SEED_MANAGEMENT_URLS and value:
-            url = urlsplit(value)
-            if url.hostname not in aliases:
-                raise ValueError(f"{key} must address a service in the sandbox")
+        if not (key in products.SEED_MANAGEMENT_URLS and value):
+            continue
+        url = urlsplit(value)
+        if url.hostname not in aliases:
+            raise ValueError(f"{key} must address a service in the sandbox")
     return config, ports, binds
 
 
@@ -520,12 +525,13 @@ def _record(pid, gathered, config, ports, binds, previous=None):
     versions, judged = {}, {}
     for variable in tested.variables(gathered["unit"]):
         saved = layers.saved_setting(gathered["found"], variable)
-        if saved:
-            versions[variable] = saved[0]
-            if not variable.endswith("_REGISTRY"):
-                service_name = layers.service_of(gathered["found"], variable)[0]
-                if service_name in value["services"]:
-                    judged[variable] = service_name
+        if not saved:
+            continue
+        versions[variable] = saved[0]
+        if not variable.endswith("_REGISTRY"):
+            service_name = layers.service_of(gathered["found"], variable)[0]
+            if service_name in value["services"]:
+                judged[variable] = service_name
     value["tested"] = {"versions": versions, "services": judged}
     value["location"] = _location(value)
     for key in ("clone_pending", "cloned_from", "previous_directory"):

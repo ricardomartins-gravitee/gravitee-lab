@@ -163,11 +163,12 @@ def select(unit: Loaded) -> Selection:
         for tie in completed(services[name]) if isinstance(services.get(name), dict) else ():
             waiters.setdefault(tie, []).append(name)
     for name in sorted(set(kept) & set(waiters)):
-        if not any(name in ties for other, ties in kept.items() if other != name):
-            kept.pop(name)
-            shown = sorted(waiters[name])
-            left[name] = ("it runs once for " + ", ".join(report.printable(each) for each in shown[:5]) +
-                          (", which is left out" if len(shown) == 1 else ", which are left out"))
+        if any(name in ties for other, ties in kept.items() if other != name):
+            continue
+        kept.pop(name)
+        shown = sorted(waiters[name])
+        left[name] = ("it runs once for " + ", ".join(report.printable(each) for each in shown[:5]) +
+                      (", which is left out" if len(shown) == 1 else ", which are left out"))
     waves: List[List[str]] = []
     degree = {name: len(ties) for name, ties in kept.items()}
     ready = [name for name in kept if degree[name] == 0]
@@ -176,10 +177,11 @@ def select(unit: Loaded) -> Selection:
         following: List[str] = []
         for name in ready:
             for other in needed_by.get(name, ()):
-                if other in degree:
-                    degree[other] -= 1
-                    if degree[other] == 0:
-                        following.append(other)
+                if other not in degree:
+                    continue
+                degree[other] -= 1
+                if degree[other] == 0:
+                    following.append(other)
         ready = following
     placed = {name for wave in waves for name in wave}
     for name in kept:

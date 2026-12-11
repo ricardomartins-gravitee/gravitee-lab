@@ -17,6 +17,8 @@ from ..catalogs.registry import CatalogError
 from ..paths import NOUNS
 from .project import brought
 
+COMPOSE_FILE = "compose.yml"
+
 OWN = re.compile(r"local/[a-z0-9-]+")   # the id of what belongs to this machine: nothing else is moved or removed
 IMAGE = re.compile(rf"((?:[a-z0-9.-]+(?::\d+)?/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*)(?::({images.TAG.pattern}))?")
 PORT = re.compile(r"(\d+)(?::(\d+))?")
@@ -201,7 +203,7 @@ def _write(project, kind, uid, texts):
     try:
         for name, text in texts.items():
             paths.write_atomic(folder / name, text)
-        files.accepted(project, path, texts["compose.yml"])
+        files.accepted(project, path, texts[COMPOSE_FILE])
     except Exception:
         shutil.rmtree(folder)
         raise
@@ -236,7 +238,7 @@ def create_addon(project, name, description, category, image, port=None, catalog
     service = _service(slug, name, description, found.group(1), variable, found.group(2) or "latest",
                        _port(project, port))
     text = _metadata("addon", name, category, description) + "\n" + service
-    return _write(project, "addon", uid, {"compose.yml": text, "README.md": f"# {name}\n\n{description}\n"})
+    return _write(project, "addon", uid, {COMPOSE_FILE: text, "README.md": f"# {name}\n\n{description}\n"})
 
 
 def save_setup(project, name, description, addons, sid=None, category=None, catalog=None, check_only=False):
@@ -293,7 +295,7 @@ def create_playground(project, name, description, category=None, setups=None, ad
         + (_include(paths.unit_file("playground", uid), included) + "\n" if included else "") + "services: {}\n"
     guide = f"# {name}\n\n{description}\n\n## 1. First step\n"
     return _write(project, "playground", uid,
-                  {"compose.yml": text, "guide.md": guide, "README.md": f"# {name}\n\n{description}\n"})
+                  {COMPOSE_FILE: text, "guide.md": guide, "README.md": f"# {name}\n\n{description}\n"})
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -109,7 +109,7 @@ def _scopes(body, project, instances):
             body["services"].update(entries)
             scope.update(prepared=True, initialized=bool(value.get("initialized")), running=runtime["running"],
                          active=runtime["on"], services=list(entries), groups=_groups(project, pid, value, entries),
-                         problem="This clone is incomplete; delete it and create a new sandbox" if value.get("clone_pending") else None)
+                         problem=independent.INCOMPLETE_SANDBOX if value.get("clone_pending") else None)
             existing = {link["service"] for link in body.get("links", [])}
             for link in project.get("links", []):
                 if link["service"] not in value["services"]:
@@ -157,7 +157,7 @@ def _overlay(body, project):
                   and key in value["oneshots"] and state["key"] == "absent")]
         state = model.fold(folded, active, verb)
         blocked = project["playgrounds"][pid].get("blocked")
-        reason = body.get("wait") or ("This clone is incomplete; delete it and create a new sandbox" if value and value.get("clone_pending")
+        reason = body.get("wait") or (independent.INCOMPLETE_SANDBOX if value and value.get("clone_pending")
                                      else "The playground is blocked" if blocked else None)
         item.update(on=active, up=state["key"] == "running", state=state,
                     note="Sandbox", note_title="Its own platform, storage and ports", note_tone="",
@@ -267,7 +267,7 @@ def action(project, pid, operation, body=None):
     published_seeder = project.get("published_seeder")
     if operation in ("start", "apply", "update"):
         if (independent.read(pid) or {}).get("clone_pending"):
-            raise ValueError("This clone is incomplete; delete it and create a new sandbox")
+            raise ValueError(independent.INCOMPLETE_SANDBOX)
         result = check(project, pid, operation=operation)
         if result["blocked"] is not None:
             raise ValueError(result["blocked"])
@@ -404,7 +404,7 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
                "containers": resources["containers"], "volumes": resources["volumes"],
                "local_bytes": value["local"]["bytes"] if value["local"] else None,
                "folder": independent.folder(pid).relative_to(paths.ROOT).as_posix() if record else None,
-               "problem": value["error"] or ("This clone is incomplete; delete it and create a new sandbox" if (record or {}).get("clone_pending") else None),
+               "problem": value["error"] or (independent.INCOMPLETE_SANDBOX if (record or {}).get("clone_pending") else None),
                "versions": ((record or {}).get("tested") or {}).get("versions", {}),
                "images": [{"service": key, "id": image,
                            "reference": ((record["snapshot"].get("references") or {}).get(key) or "")}
@@ -456,10 +456,11 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
         row["memory_bytes"] = sum(s["memory_bytes"] for s in each) if measure and all(s is not None for s in each) else None
         row["volumes"] = [{"name": v["name"], "bytes": usage["volumes"].get(v["name"])} for v in row["volumes"]]
         row["containers"] = [{key: c[key] for key in ("name", "service", "state", "ports")} for c in row["containers"]]
-        if not available:
-            row.update(volume_bytes=None, cpu_percent=None, memory_bytes=None)
-            for entry in row["services"]:
-                entry["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
+        if available:
+            continue
+        row.update(volume_bytes=None, cpu_percent=None, memory_bytes=None)
+        for entry in row["services"]:
+            entry["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
     return {"default": "shared", "available": available, "runtimes": rows, "shared_storage": usage["shared"] if playground is None else [], "problems": problems}
 
 

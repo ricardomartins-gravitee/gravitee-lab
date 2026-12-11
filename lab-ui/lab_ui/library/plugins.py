@@ -21,6 +21,8 @@ from ..docker.jobs import JOBS, JobFailed, awaited
 from . import layers
 from ..paths import NotFound, ROOT
 
+PLUGIN_ARCHIVE_PATTERN = "*.zip"
+
 DOWNLOADS = "https://download.gravitee.io"
 SITE = "download.gravitee.io"   # the download site, as its errors name it
 ZIP = re.compile(r"^(?P<name>.+?)-(?P<version>\d+\.\d+[^/]*)\.zip$")
@@ -220,7 +222,7 @@ def _bundled(project, target):
 def _installed(project, target):
     folder = ROOT / target["folder"]
     bundled, bundled_error, pull = _bundled(project, target)
-    ext = _zips((f.name, int(f.stat().st_mtime)) for f in sorted(folder.glob("*.zip")))
+    ext = _zips((f.name, int(f.stat().st_mtime)) for f in sorted(folder.glob(PLUGIN_ARCHIVE_PATTERN)))
     manifests = {name: (info["id"], info["feature"]) for name, by in bundled.items() for info in by.values()}
     for name, info in ext.items():
         manifests[name] = _zip_manifest(folder / info["file"])
@@ -360,7 +362,7 @@ def _transient(error):
 def _place(job, folder, plugin, version, part):
     """Puts a plugin _download() fetched in the shared folder, in place of another version of it. The new file is
     there before the old one goes: a plugin found twice is loaded from its most recent file."""
-    old = _zips((f.name, int(f.stat().st_mtime)) for f in folder.glob("*.zip")).get(plugin["name"])
+    old = _zips((f.name, int(f.stat().st_mtime)) for f in folder.glob(PLUGIN_ARCHIVE_PATTERN)).get(plugin["name"])
     part.replace(folder / version["file"])
     if old and old["file"] != version["file"]:
         (folder / old["file"]).unlink(missing_ok=True)
@@ -462,7 +464,7 @@ def apply(project, product, install, remove):
     every download is there, right before the stop (_change): a download that fails changes nothing."""
     target = _target(project, product)
     folder = ROOT / target["folder"]
-    if not set(remove) <= {f.name for f in folder.glob("*.zip")}:
+    if not set(remove) <= {f.name for f in folder.glob(PLUGIN_ARCHIVE_PATTERN)}:
         raise ValueError("Unknown plugin file")
     picked = [_pick(project, product, item) for item in install]
     if not picked and not remove:

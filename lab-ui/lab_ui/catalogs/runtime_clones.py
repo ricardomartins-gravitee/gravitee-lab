@@ -120,14 +120,15 @@ def _inherit_flushes(config, inspected):
                    if candidate.get("labels", {}).get(label) and not labels.get(label)}
         relocate = core.get("x-gravitee", {}).get("snapshot", {}).get(key, {}).get("relocate")
         captured = config.get("x-gravitee", {}).get("snapshot", {}).get(key, {}).get("relocate")
-        if missing or relocate is not None and captured is None:
-            rc, image, _ = compose.run(["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT, candidate["image"]], timeout=15)
-            if rc or not image.strip() or not (image.strip() == container["Image"] or container.get("Id")
-                    and compose.same_image(container["Id"], image.strip(), container["Image"])):
-                raise ValueError("Apply the source’s settings before cloning: its snapshot metadata and current settings use different images")
-            labels.update(missing)
-            if relocate is not None and captured is None:
-                config.setdefault("x-gravitee", {}).setdefault("snapshot", {}).setdefault(key, {})["relocate"] = relocate
+        if not (missing or relocate is not None and captured is None):
+            continue
+        rc, image, _ = compose.run(["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT, candidate["image"]], timeout=15)
+        if rc or not image.strip() or not (image.strip() == container["Image"] or container.get("Id")
+                and compose.same_image(container["Id"], image.strip(), container["Image"])):
+            raise ValueError("Apply the source’s settings before cloning: its snapshot metadata and current settings use different images")
+        labels.update(missing)
+        if relocate is not None and captured is None:
+            config.setdefault("x-gravitee", {}).setdefault("snapshot", {}).setdefault(key, {})["relocate"] = relocate
 
 
 def _paused(ids, action, flush=None):
@@ -318,11 +319,12 @@ def _snapshot(job, project, source, target, config):
             for port in service.get("ports", []):
                 port["published"] = str(translate[str(port["published"])])
             for mount in service.get("volumes", []):
-                if mount["type"] == "bind":
-                    path = Path(mount["source"])
-                    if not path.is_relative_to(root):
-                        raise ValueError("A source sandbox mount escapes its private directory")
-                    mount["source"] = str(new / path.relative_to(root))
+                if not (mount["type"] == "bind"):
+                    continue
+                path = Path(mount["source"])
+                if not path.is_relative_to(root):
+                    raise ValueError("A source sandbox mount escapes its private directory")
+                mount["source"] = str(new / path.relative_to(root))
         for kind in ("secrets", "configs"):
             for spec in config.get(kind, {}).values():
                 if spec.get("file"):
@@ -396,14 +398,15 @@ def _snapshot(job, project, source, target, config):
     _paused([row["id"] for row in rows["containers"] if row["state"] == "running"], transfer, flushes)
     # Captured browser URLs in configuration files follow the clone's ports too.
     for file in (new / "inputs").rglob("*"):
-        if file.is_file() and file.stat().st_size <= 16 * 1024 * 1024:
-            try:
-                text = file.read_text(encoding="utf-8")
-            except UnicodeError:
-                continue
-            changed = independent.rewrite(text, translate)
-            if changed != text:
-                file.write_text(changed, encoding="utf-8")
+        if not (file.is_file() and file.stat().st_size <= 16 * 1024 * 1024):
+            continue
+        try:
+            text = file.read_text(encoding="utf-8")
+        except UnicodeError:
+            continue
+        changed = independent.rewrite(text, translate)
+        if changed != text:
+            file.write_text(changed, encoding="utf-8")
     _check_canceled(job)
     job.step("Update local URLs in the clone's copied data")
     runtime_urls.relocate(config, target, runtime_urls.ports(source_config, config, inspected, {**ports, **translate}), _execute)

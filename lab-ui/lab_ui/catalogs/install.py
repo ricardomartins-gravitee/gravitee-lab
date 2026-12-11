@@ -1786,12 +1786,13 @@ def recover() -> None:
         _step("recover:begin")
         problem = registry.config_problem()
         for ns in sorted(registry.read_lock()["catalogs"]):
-            if registry.entry(ns) is not None and registry.lock_of(ns).get("pending"):
-                try:
-                    _finish(ns)
-                except TROUBLE as error:   # this catalog is damaged, the others are not
-                    if not _transient(error):   # without git it is not damaged, it waits
-                        _damaged(ns, error)
+            if not (registry.entry(ns) is not None and registry.lock_of(ns).get("pending")):
+                continue
+            try:
+                _finish(ns)
+            except TROUBLE as error:   # this catalog is damaged, the others are not
+                if not _transient(error):   # without git it is not damaged, it waits
+                    _damaged(ns, error)
         for entry in registry.entries():
             record = _read_record(entry["id"])
             try:
