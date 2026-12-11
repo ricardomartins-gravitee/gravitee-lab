@@ -408,7 +408,7 @@ class Installed(Case):
     def test_a_download_says_how_far_it_is(self):
         content, file, plugin = b"0123456789" * 4, self.FILE, self.PLUGIN
         answers = {self.URL: content, self.URL + ".sha1": f"{hashlib.sha1(content).hexdigest()}  {file}\n".encode()}
-        self.patch(plugins.urllib.request, "urlopen", lambda asked, timeout: io.BytesIO(answers[asked]))
+        self.patch(plugins, "_open_download", lambda asked, timeout: io.BytesIO(answers[asked]))
         self.patch(plugins, "CHUNK", 10)
         job, folder, reported = Job("Plugins", []), self.root / "plugins/apim", []
         job.unit = lambda name, fraction: reported.append((name, fraction))
@@ -436,7 +436,7 @@ class Installed(Case):
         # Why, in plain words: not urllib's
         for answers, said in (({url: b"zip", url + ".sha1": b"0000  x\n"}, f"{file}: checksum mismatch, download discarded"),
                               ({url: Broken}, f"{file}: download.gravitee.io does not answer in time")):
-            self.patch(plugins.urllib.request, "urlopen", lambda asked, timeout, answers=answers:
+            self.patch(plugins, "_open_download", lambda asked, timeout, answers=answers:
                        answers[asked]() if callable(answers[asked]) else io.BytesIO(answers[asked]))
             with self.assertRaises(JobFailed) as failed:
                 plugins._download(Job("Plugins", []), folder, self.PLUGIN, {"file": file, "size": 3})
@@ -456,7 +456,7 @@ class Installed(Case):
             if isinstance(answer, int):
                 raise plugins.urllib.error.HTTPError(url, answer, "Error", {}, None)
             return io.BytesIO(answer)
-        self.patch(plugins.urllib.request, "urlopen", urlopen)
+        self.patch(plugins, "_open_download", urlopen)
         self.patch(plugins.time, "sleep")
         return asked
 
@@ -504,7 +504,7 @@ class Installed(Case):
             def read(self, size=-1):
                 read.append(size)
                 return super().read(size)
-        self.patch(plugins.urllib.request, "urlopen", lambda url, timeout: Stream(content))
+        self.patch(plugins, "_open_download", lambda url, timeout: Stream(content))
         job = Job("Plugins", [])
         job.unit = lambda name, fraction: job.cancel() if len(read) == 2 else None
         with self.assertRaisesRegex(JobFailed, "^Canceled$"):
@@ -516,7 +516,7 @@ class Installed(Case):
         def failing(url, timeout):
             tries.append(url)
             raise plugins.urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
-        self.patch(plugins.urllib.request, "urlopen", failing)
+        self.patch(plugins, "_open_download", failing)
         job = Job("Plugins", [])
         self.patch(plugins.time, "sleep", lambda seconds: job.cancel())
         with self.assertRaisesRegex(JobFailed, "^Canceled$"):
@@ -527,7 +527,7 @@ class Installed(Case):
         content = b"0123456789" * 4
         sha1 = f"{hashlib.sha1(content).hexdigest()}  {self.FILE}\n".encode()
         served = iter([content[:12] + b"x" * 28, content])   # the first transfer is not the file published
-        self.patch(plugins.urllib.request, "urlopen",
+        self.patch(plugins, "_open_download",
                    lambda asked, timeout: io.BytesIO(sha1 if asked.endswith(".sha1") else next(served)))
         self.patch(plugins.time, "sleep")
         job, folder = Job("Plugins", []), self.root / "plugins/apim"
@@ -543,7 +543,7 @@ class Installed(Case):
         def missing(url, timeout):
             asked.append(url)
             raise plugins.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        self.patch(plugins.urllib.request, "urlopen", missing)
+        self.patch(plugins, "_open_download", missing)
         with self.assertRaisesRegex(JobFailed, f"^{self.FILE}: Not found on download.gravitee.io$"):
             plugins._download(Job("Plugins", []), self.root / "plugins/apim", self.PLUGIN, {"file": self.FILE, "size": 3})
         self.assertEqual(len(asked), 1)
@@ -576,10 +576,23 @@ class Installed(Case):
             plugins._download(Job("Plugins", []), locked / "am", self.PLUGIN, {"file": self.FILE, "size": 10})
         self.assertEqual(str(failed.exception), f"{self.FILE}: Cannot be saved in locked/am: permission denied")
 
+    def test_plugin_transfers_allow_only_the_vendor_https_origin(self):
+        vendor = plugins.DOWNLOADS + "/plugins/"
+        handler = plugins._DownloadRedirect()
+        current = plugins.urllib.request.Request(vendor)
+        self.assertEqual(handler.redirect_request(current, None, 302, "Found", {}, vendor + "one.zip").full_url,
+                         vendor + "one.zip")
+        for target in (vendor.replace("https:", "http:"), "https://example.test/plugin.zip",
+                       vendor.replace("download.", "someone@download.")):
+            with self.subTest(target=target), self.assertRaises(plugins.urllib.error.URLError):
+                handler.redirect_request(current, None, 302, "Found", {}, target)
+            with self.assertRaises(plugins.urllib.error.URLError):
+                plugins._open_download(target, timeout=1)
+
     def test_the_download_site_out_of_reach_is_said_in_plain_words(self):
         def offline(request, timeout):
             raise plugins.urllib.error.URLError(OSError(8, "nodename nor servname provided, or not known"))
-        self.patch(plugins.urllib.request, "urlopen", offline)
+        self.patch(plugins, "_open_download", offline)
         self.patch(plugins.time, "sleep")
         # The Plugins page's catalog
         with self.assertRaisesRegex(RuntimeError, "^Cannot reach download.gravitee.io$"):

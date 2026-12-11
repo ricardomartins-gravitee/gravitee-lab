@@ -65,13 +65,31 @@ def _sources(product):
 # The catalog: download.gravitee.io, an S3 bucket listed folder by folder
 # ---------------------------------------------------------------------------------------------------------------------
 
+def _download_address(url):
+    target = urllib.parse.urlsplit(url)
+    if (target.scheme, target.hostname) != ("https", SITE) or target.port not in (None, 443) \
+            or target.username is not None or target.password is not None:
+        raise urllib.error.URLError(f"Plugin downloads must stay on {DOWNLOADS}")
+
+
+class _DownloadRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, target):
+        _download_address(target)
+        return super().redirect_request(request, fp, code, message, headers, target)
+
+
+def _open_download(request, timeout):
+    _download_address(request.full_url if isinstance(request, urllib.request.Request) else request)
+    return urllib.request.build_opener(_DownloadRedirect()).open(request, timeout=timeout)
+
+
 def _fetch(url):
     """One page of a listing. The bucket answers 502 when hit too fast: asked again, slower. What fails says why in
     plain words (web_error)."""
     request = urllib.request.Request(url, headers={"Accept": "text/xml"})
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with _open_download(request, timeout=30) as response:
                 return response.read().decode()
         except urllib.error.HTTPError as error:
             if error.code < 500 or attempt == 3:
@@ -266,7 +284,7 @@ def _published_sha1(url):
     the try: a server error is tried again (_transient), and a download is never placed unchecked for want of an
     answer."""
     try:
-        with urllib.request.urlopen(url + ".sha1", timeout=READ_TIMEOUT) as response:
+        with _open_download(url + ".sha1", timeout=READ_TIMEOUT) as response:
             return response.read().decode().split()[0].strip().lower()
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -325,8 +343,8 @@ def _unsaved(error, folder):
 def _fetch_part(job, url, part, unit, size):
     """One try of _download(): the file in `part`, of the size the listing gives (when it gives one), checked against
     the SHA-1 the site publishes, which it answers."""
-    digest = hashlib.sha1()
-    with urllib.request.urlopen(url, timeout=READ_TIMEOUT) as response, open(part, "wb") as f:
+    digest = hashlib.sha1(usedforsecurity=False)  # vendor checksum for transfer errors, with authenticity from HTTPS
+    with _open_download(url, timeout=READ_TIMEOUT) as response, open(part, "wb") as f:
         read = 0
         while True:
             _canceled(job)   # before the next piece, which may take READ_TIMEOUT to come

@@ -40,7 +40,6 @@ RULES = table([
      "{path} is an SVG with active content ({what}). Fix: export it as a plain image, or remove the element."),
 ])
 
-_FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)\Z")
 _BLOCK = re.compile(r" {0,3}<(?:[A-Za-z][A-Za-z0-9-]{0,30}(?=[\s/>]|\Z)|/[A-Za-z]|!--|\?|![A-Z])")
 # The HTML blocks that CommonMark ends at a closing line, not at a blank line (types 1 to 5): `<pre>`, `<script>`, `<style>`
 # and `<textarea>` up to a line that holds one of their closing tags, a comment up to `-->`, `<?` up to `?>`, a declaration up to
@@ -99,8 +98,8 @@ def mask(text: str) -> str:
     for line in text.split("\n"):
         if fence is not None:
             out.append(" " * len(line))
-            found = _FENCE.match(line)
-            if found and found.group(2)[0] == fence[0] and len(found.group(2)) >= fence[1] and not found.group(3).strip():
+            found = _fence(line)
+            if found and found[0] == fence[0] and found[1] >= fence[1] and not found[2].strip():
                 fence = None
             continue
         if until is not None:
@@ -113,9 +112,9 @@ def mask(text: str) -> str:
             out.append(line)
             continue
         if not in_html:
-            found = _FENCE.match(line)
-            if found and not (found.group(2)[0] == "`" and "`" in found.group(3)):
-                fence = (found.group(2)[0], len(found.group(2)))
+            found = _fence(line)
+            if found and (found[0] != "`" or "`" not in found[2]):
+                fence = found[:2]
                 out.append(" " * len(line))
                 continue
             started, until = _raw_end(line)
@@ -125,6 +124,16 @@ def mask(text: str) -> str:
             in_html = bool(_BLOCK.match(line))
         out.append(_blank_spans(line) if "`" in line and not in_html else line)
     return "\n".join(out)
+
+
+def _fence(line: str) -> Optional[Tuple[str, int, str]]:
+    """A fence can begin after at most three spaces."""
+    content = line.lstrip(" ")
+    if len(line) - len(content) > 3 or not content.startswith(("```", "~~~")):
+        return None
+    marker = content[0]
+    tail = content.lstrip(marker)
+    return marker, len(content) - len(tail), tail
 
 
 def _blank_spans(line: str) -> str:

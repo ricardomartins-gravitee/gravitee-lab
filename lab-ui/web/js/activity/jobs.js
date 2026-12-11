@@ -12,11 +12,11 @@ const SEEN = 600;     // a button stays on its working face at least this long: 
 // Compose progress ("Container gio-redis Started") becomes one row per image or container, at its latest state;
 // every other line stays in the output
 const JobView = (() => {
-  const LINE = /^\s*(Image|Container|Network|Volume)\s+(\S+)\s+(.+?)\s*$/;
+  const LINE = /^(Image|Container|Network|Volume)\s+(\S+)\s+(.+)$/;
   // BuildKit output ("#12 [bakery-agent 3/4] RUN pip install ."): one row per service built. BuildKit's own steps
   // ("#1 [internal] load local bake definitions") name no service.
   const BUILD = /^#\d+ \[([a-z0-9._-]+) [^\]]+\]/;
-  const BUILT = /^#\d+ naming to (?:docker\.io\/)?(\S+?)(?::[^\s/]+)? done/;
+  const BUILT = /^#\d+ naming to (\S+) done/;
   const DONE = /^(Pulled|Built|Created|Recreated|Started|Healthy|Running|Stopped|Removed|Exited|Skipped)/i;
   const BAD = /(error|failed|unhealthy)/i;
   // A registry refusing a pull for want of a login: Compose then runs the image it has, or builds one, so the job
@@ -27,7 +27,12 @@ const JobView = (() => {
     return rest.length && /[.:]/.test(first) && first !== "docker.io" ? first : "Docker Hub";
   };
   // An image is named after its service, behind the project's name ("gravitee-bakery-agent")
-  const untagged = (image) => (image || "").replace(/^docker\.io\//, "").replace(/:[^\s/]+$/, "");
+  function untagged(image) {
+    const value = image || "";
+    const name = value.startsWith("docker.io/") ? value.slice("docker.io/".length) : value;
+    const colon = name.lastIndexOf(":");
+    return colon > name.lastIndexOf("/") && colon < name.length - 1 ? name.slice(0, colon) : name;
+  }
   const names = (image, service) => image === service || image.endsWith(`-${service}`) || image.endsWith(`/${service}`);
   let steps = new Map(), lines = [], pulls = null;   // pulls: how far the images are downloaded, as the server says
   let over = false;   // the job ended: what was still at work in it (an image interrupted, a container waited for) is not
@@ -57,7 +62,7 @@ const JobView = (() => {
 
   function add(newLines) {
     for (const line of newLines) {
-      const m = line.match(LINE), b = line.match(BUILD), built = line.match(BUILT);
+      const m = line.trim().match(LINE), b = line.match(BUILD), built = line.match(BUILT);
       if (m) {
         const refused = m[1] === "Image" && REFUSED.test(m[3]);
         steps.set(`${m[1]}:${m[2]}`, { kind: m[1], name: label(m[1], m[2]), image: m[2], warn: refused,
@@ -67,10 +72,11 @@ const JobView = (() => {
       if (built) {
         // The services whose image it is: several can share one (every playground's seed builds the seeder), and the image
         // then says nothing of the service's name
+        const image = untagged(built[1]);
         const builds = [...steps.keys()].filter((k) => k.startsWith("Build:"));
-        const shared = builds.filter((k) => untagged(store.state?.services?.[k.slice(6)]?.image) === built[1]);
+        const shared = builds.filter((k) => untagged(store.state?.services?.[k.slice(6)]?.image) === image);
         // Otherwise the longest service it ends with is its own: "bakery-agent" rather than "agent"
-        const [named] = builds.filter((k) => names(built[1].split("/").pop(), k.slice(6))).sort((a, z) => z.length - a.length);
+        const [named] = builds.filter((k) => names(image.split("/").at(-1), k.slice(6))).sort((a, z) => z.length - a.length);
         for (const key of shared.length ? shared : named ? [named] : []) steps.get(key).status = "Built";
       }
       // Build lines stay out of the output, except errors

@@ -71,7 +71,7 @@ _URL = re.compile(r"://([^/\s:@]*):((?!\$[A-Za-z_{])(?:(?!\$\{)[^/\s@]){3,})@")
 _ALLOW = re.compile(r"(?i)gitleaks:allow|pragma:\s{0,3}allowlist\s{1,3}(?:nextline\s{1,3})?secret|trufflehog:ignore|"
                     r"secretlint-disable")
 _REFERENCE = re.compile(r"\$(?:\{|[A-Za-z_])")
-_ENV_LINE = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]\s*(.*)\Z")
+_ENV_ASSIGNMENT = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")   # a setting's name
 # Each pattern with the literals one of which every match holds
 _TOKENS = (
@@ -179,10 +179,12 @@ def env_literal(line: str) -> Optional[str]:
     text = line.strip()
     if text.startswith("- "):
         text = text[2:].strip().strip("\"'")
-    found = _ENV_LINE.match(text) if len(text) < 4096 else None
+    found = _ENV_ASSIGNMENT.match(text) if len(text) < 4096 else None
     if not found:
         return None
-    name, value = found.group(1), found.group(2)
+    name, value = found.group(1), text[found.end():].lstrip()
+    if "\n" in value:
+        return None
     if value.startswith(("\"", "'")):
         value = value[:1] + value[1:].split(value[0], 1)[0] + value[0]
     elif " #" in value:
