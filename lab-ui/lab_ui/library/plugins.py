@@ -75,7 +75,7 @@ def _fetch(url):
             if error.code < 500 or attempt == 3:
                 raise RuntimeError(web_error(error, SITE)) from error
             time.sleep(0.5 * 2 ** attempt)
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException) as error:
             raise RuntimeError(web_error(error, SITE)) from error
 
 

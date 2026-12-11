@@ -109,7 +109,7 @@ function rowHtml(row) {
     <span class="list-actions">${actions(row)}</span>`;
 }
 
-const detailId = (row) => `detail-catalog-${String(keyOf(row)).replace(/\W/g, "-")}`;
+const detailId = (row) => `detail-catalog-${String(keyOf(row)).replaceAll(/\W/g, "-")}`;
 
 // --- The detail ------------------------------------------------------------------------------------------------------------
 

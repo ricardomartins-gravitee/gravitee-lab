@@ -355,7 +355,7 @@ async function loadChecks() {
 // step, its address its number ("4"); another one is named after its title ("if-something-does-not-work"). A line
 // of a code block never starts a page.
 const INTRO = "introduction";
-const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slug = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "");
 function guidePages(markdown) {
   const pages = [{ slug: INTRO, title: "Introduction", step: null, lines: [] }];
   let fenced = false;
@@ -548,8 +548,8 @@ function fixButton(fix) {
 // What to do about a line, as written in the playground's file: its `commands` as code, "the Images page" leading to
 // it, at the row of the version the line is about when it names its variable. Escaped first: nothing of the file
 // becomes markup but those two.
-const helpHtml = (text, variable) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>")
-  .replace(/the Images page/g, `<a class="text-link" href="#/images${variable ? `/${esc(variable)}` : ""}">the Images page</a>`);
+const helpHtml = (text, variable) => esc(text).replaceAll(/`([^`]+)`/g, "<code>$1</code>")
+  .replaceAll(/the Images page/g, `<a class="text-link" href="#/images${variable ? `/${esc(variable)}` : ""}">the Images page</a>`);
 
 // A line's name leads to the item it names, unless that is the playground on screen
 const elsewhere = (target) => target && !(target.kind === "playground" && target.id === shown);

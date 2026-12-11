@@ -327,7 +327,7 @@ def _holdable(name, value):
     try:
         os.fsencode(name)
         os.fsencode(value)
-    except (UnicodeError, ValueError):
+    except ValueError:
         return False
     return True
 

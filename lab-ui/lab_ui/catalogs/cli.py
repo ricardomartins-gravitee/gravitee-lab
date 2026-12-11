@@ -180,21 +180,23 @@ def link(args):
         raise Usage(problem)
     with registry.flock():
         entry, host = registry.entry(ns), args.allow_machine
-        if entry is not None and entry["kind"] == "git":
-            held = registry.lock_of(ns)
-            if held.get("pin") or held.get("pending"):
-                install.shadow(ns, folder)
-                if host:
-                    _linked(ns, folder, host)   # the allowance asked for, set as linking again sets it
-                say(f"Linked {ns}. Edit it in place; stop with catalog.py unlink {ns}")
-                return 0
-            # Declared and never downloaded (the first download failed, the repository is private and cannot be reached, or
-            # nothing started it): there is no install to stand in for, and the author's loop starts from exactly here
-            install.remove(ns)
-            host = host or entry.get("host") is True
-        _linked(ns, folder, host)
-    project.forget()
-    say(ns)
+        git_entry = entry is not None and entry["kind"] == "git"
+        held = registry.lock_of(ns) if git_entry else {}
+        shadowed = bool(held.get("pin") or held.get("pending"))
+        if shadowed:
+            install.shadow(ns, folder)
+            if host:
+                _linked(ns, folder, host)
+            say(f"Linked {ns}. Edit it in place; stop with catalog.py unlink {ns}")
+        else:
+            if git_entry:
+                # The catalog has never been installed, so there is no install to stand in for.
+                install.remove(ns)
+                host = host or entry.get("host") is True
+            _linked(ns, folder, host)
+    if not shadowed:
+        project.forget()
+        say(ns)
     return 0
 
 
@@ -309,11 +311,11 @@ def add(args):
     preview = service.check_address(args.address, args.branch)
     for line in _preview_lines(preview):
         say(line)
-    if not args.yes:
+    if args.yes:
+        answer = service.add(preview["ticket"])
+        say(f"Added {(answer.get('catalog') or {}).get('name') or preview['catalog']['name']}.")
+    else:
         say("Run it again with --yes to add it.")
-        return 0
-    answer = service.add(preview["ticket"])
-    say(f"Added {(answer.get('catalog') or {}).get('name') or preview['catalog']['name']}.")
     return 0
 
 

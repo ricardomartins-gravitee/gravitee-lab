@@ -6,7 +6,7 @@ export const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 export function esc(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c]);
+  return String(text ?? "").replaceAll(/[&<>"']/g, (c) => ENTITIES[c]);
 }
 
 // A drawing, never a word: a screen reader skips it, the label of its button or the text beside it is what it hears

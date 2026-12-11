@@ -176,7 +176,7 @@ class _Client:
             with error:   # closes the connection it holds
                 refused = self._refused(error)
             raise refused from None
-        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
+        except (OSError, http.client.HTTPException, ValueError) as error:
             # A ValueError: a host name that is none, as in "a..b"
             raise CloudError(_unreachable(error, self.host)) from None
 

@@ -292,7 +292,7 @@ function render() {
 // kept as text): either way the variable gets base64. Pasted text is taken as base64 when it is, else encoded.
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 function encode(bytes) {
-  const text = new TextDecoder().decode(bytes).replace(/\s+/g, "");
+  const text = new TextDecoder().decode(bytes).replaceAll(/\s+/g, "");
   return text.length % 4 === 0 && BASE64.test(text) ? text : base64(bytes);
 }
 

@@ -125,7 +125,7 @@ class Client:
                 return answer.status, parsed(answer.read())
         except urllib.error.HTTPError as e:
             return e.code, parsed(e.read())
-        except (urllib.error.URLError, OSError) as e:
+        except OSError as e:
             return 0, str(e)
 
 

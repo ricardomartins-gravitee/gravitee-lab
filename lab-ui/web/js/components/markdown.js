@@ -120,7 +120,7 @@ function withCopies(page) {
       if (!el.matches(SHOWN)) el.replaceWith(...el.childNodes);
       else for (const { name } of [...el.attributes]) el.removeAttribute(name);
     }
-    const text = link.textContent.replace(/\s+/g, " ").trim();
+    const text = link.textContent.replaceAll(/\s+/g, " ").trim();
     if (!text) {
       link.replaceWith(...link.childNodes);
       continue;
@@ -141,7 +141,7 @@ function withWholeWords(text) {
     if (node.nodeType === 1) withWholeWords(node);
     if (node.nodeType !== 3 || !node.data.match(HYPHENATED)) continue;
     const words = document.createElement("span");
-    words.innerHTML = esc(node.data).replace(HYPHENATED, (word) => `<span class="guide-word">${word}</span>`);
+    words.innerHTML = esc(node.data).replaceAll(HYPHENATED, (word) => `<span class="guide-word">${word}</span>`);
     for (const part of [...words.childNodes]) text.insertBefore(part, node);
     node.remove();
   }

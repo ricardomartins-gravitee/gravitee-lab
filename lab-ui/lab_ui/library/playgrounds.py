@@ -386,7 +386,7 @@ def _host_check(spec):
         with opener.open(spec["check"], timeout=3) as response:
             body = response.read(200_000).decode(errors="replace")
     # ValueError: a character that a request line cannot hold, such as a non-ASCII one
-    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
+    except (OSError, http.client.HTTPException, ValueError) as error:
         return False, f"Not reachable ({getattr(error, 'reason', error)})"
     if spec.get("expect") and spec["expect"] not in body:
         return False, f"Reachable, but {spec['expect']} is missing"

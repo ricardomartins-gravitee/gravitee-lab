@@ -494,7 +494,7 @@ def repository_tags(host, repository):
             if host is None:
                 return _hub_tags(repository)
             return _azure_tags(host, repository) if AZURE.fullmatch(host) else _oci_tags(host, repository)
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException) as error:
             raise RuntimeError(web_error(error, host or "Docker Hub")) from error
         except (ValueError, LookupError, TypeError, AttributeError) as error:   # an answer that is not a registry's
             raise RuntimeError(f"{host or 'Docker Hub'} answered what is not a list of tags") from error
@@ -530,7 +530,7 @@ def _status(url, token=None):
             return response.status, ""
     except urllib.error.HTTPError as error:
         return error.code, error.headers.get("WWW-Authenticate") or ""
-    except (urllib.error.URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return None, ""
 
 
@@ -555,7 +555,7 @@ def _anonymous(host, repository, reference="latest"):
         granted = _json(realm)
     except urllib.error.HTTPError:
         return False
-    except (urllib.error.URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return None
     code, _ = _status(url, granted.get("token") or granted.get("access_token"))
     return True if code in (200, 404) else False if code in (401, 403) else None

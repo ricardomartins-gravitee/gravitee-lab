@@ -178,7 +178,7 @@ def read_report(folder: str) -> List[Problem]:
         return []
     try:
         return findings(json.loads(data.decode("utf-8")))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         raise Unavailable("the report of the scan is not JSON") from None
 
 

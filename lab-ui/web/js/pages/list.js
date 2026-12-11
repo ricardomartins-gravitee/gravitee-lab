@@ -234,7 +234,7 @@ function drawRows(ul, items, html) {
     li.classList.toggle("open", open);
     setHTML(row, content.row);
     $(".s-toggle", row)?.setAttribute("aria-expanded", String(open));
-    detail.id = `detail-${li.dataset.key.replace(/\W/g, "-")}`;
+    detail.id = `detail-${li.dataset.key.replaceAll(/\W/g, "-")}`;
     detail.hidden = !open;
     setHTML(detail, content.detail);
   });
@@ -300,7 +300,7 @@ function list(kind, title, noun) {
   // the item and says whether its detail is open (drawRows).
   function row(x) {
     const from = sourceName(sourceOf(x)), stuck = startWarning(x);
-    return `<button type="button" class="s-toggle" data-toggle aria-label="${esc(x.name)}" aria-controls="detail-${esc(x.id.replace(/\W/g, "-"))}" aria-keyshortcuts="S">${icon("chevron")}</button>
+    return `<button type="button" class="s-toggle" data-toggle aria-label="${esc(x.name)}" aria-controls="detail-${esc(x.id.replaceAll(/\W/g, "-"))}" aria-keyshortcuts="S">${icon("chevron")}</button>
       <span class="list-main">
         <strong class="list-name" data-tip="${esc(x.name)}" data-tip-cut>${esc(x.name)}</strong>
         <span class="list-marks">${starButton(x, true)}${x.personal ? `<span class="pill list-personal">Personal</span>` : ""}${deploys(x) ? cloudMark(x) : ""}</span>

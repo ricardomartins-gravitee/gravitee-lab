@@ -125,7 +125,7 @@ function matcher() {
   wrong(false);
   if (!q) return null;
   try {
-    return new RegExp($("#log-regex").checked ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $("#log-case").checked ? "g" : "gi");
+    return new RegExp($("#log-regex").checked ? q : q.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&"), $("#log-case").checked ? "g" : "gi");
   } catch {
     wrong(true);
     return null;
@@ -427,7 +427,7 @@ function init(section) {
   $("#log-download").addEventListener("click", () => {
     const { keep } = shownBy();
     const text = buffer.filter((e) => !e.mark && keep(e)).map((e) => `${e.ts} ${e.svc} ${e.msg}`).join("\n");
-    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.log`, new Blob([text], { type: "text/plain" }));
+    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replaceAll(/:/g, "")}.log`, new Blob([text], { type: "text/plain" }));
   });
 }
 

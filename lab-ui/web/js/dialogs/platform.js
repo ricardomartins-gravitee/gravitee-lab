@@ -40,7 +40,7 @@ async function environmentsOf(platform, given) {
 // What a gateway made for an environment is called: its own, so that two of them are told apart in Gravitee Cloud. The Cloud takes
 // letters, digits, spaces, dashes, dots and underscores.
 function gatewayName(environment) {
-  const part = (environment?.name || "").replace(/[^A-Za-z0-9\s\-_.]/g, "").trim();
+  const part = (environment?.name || "").replaceAll(/[^A-Za-z0-9\s\-_.]/g, "").trim();
   return part ? `Gravitee Lab - ${part}`.slice(0, 128) : "Gravitee Lab";
 }
 

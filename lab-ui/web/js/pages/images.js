@@ -36,7 +36,7 @@ const saved = (key) => images.components
 const valueOf = (key) => (key in draft ? draft[key] : saved(key));
 function resolve(value, depth = 0) {
   if (!value || depth > 5) return value || "";
-  return value.replace(/\$\{(\w+)\}/g, (_, key) => resolve(valueOf(key), depth + 1));
+  return value.replaceAll(/\$\{(\w+)\}/g, (_, key) => resolve(valueOf(key), depth + 1));
 }
 const verOf = (c) => resolve(valueOf(c.version_key));
 const regOf = (c) => (c.registry_key ? resolve(valueOf(c.registry_key)) : null);

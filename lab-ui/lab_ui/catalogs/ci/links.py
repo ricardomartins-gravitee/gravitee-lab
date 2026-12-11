@@ -147,11 +147,11 @@ class Fetcher:
             if parts.scheme not in ("http", "https") or not host:
                 return 0, None, Answer(0, "not an address of the web", False)
             name = host.encode("idna").decode("ascii")
-        except (ValueError, UnicodeError):
+        except ValueError:
             return 0, None, Answer(0, "not an address of the web", False)
         try:
             found = self.resolver(name, port)
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, ValueError):
             return 0, None, Answer(0, "no answer: the name does not resolve")
         if not found or not all(is_public(each) for each in found):
             return 0, None, Answer(0, "the address is not on the public network", False)
@@ -172,7 +172,7 @@ class Fetcher:
             return 0, None, Answer(0, "no answer: the certificate is not accepted")
         except socket.timeout:
             return 0, None, Answer(0, "no answer: timed out")
-        except (http.client.InvalidURL, ValueError, UnicodeError):
+        except (http.client.InvalidURL, ValueError):
             return 0, None, Answer(0, "not an address of the web", False)
         except ConnectionRefusedError:
             return 0, None, Answer(0, "no answer: the connection was refused")

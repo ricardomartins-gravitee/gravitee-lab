@@ -31,7 +31,7 @@ let license = "";    // the license saved, as the state last said it: what the r
 function typeWords(plugins) {
   const singular = (word) => word.replace(/ies$/, "y").replace(/s$/, "");
   const types = [...new Set(plugins.map((p) => p.category))];
-  return types.flatMap((c) => [...c.split("-"), c.replace(/-/g, "")]).map(singular);
+  return types.flatMap((c) => [...c.split("-"), c.replaceAll(/-/g, "")]).map(singular);
 }
 
 // "gravitee-policy-rate-limit" shows as "rate-limit", over the full artifact name

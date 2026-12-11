@@ -175,7 +175,7 @@ def read_report(folder: str) -> object:
         raise Unavailable(f"the report of the scan cannot be read: {report.printable(str(error))[:100]}") from None
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         raise Unavailable("the report of the scan is not JSON") from None
 
 
