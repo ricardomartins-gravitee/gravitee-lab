@@ -1,4 +1,4 @@
-# Managed by the Lab catalog standard 21: change it with catalog.py upgrade, in a pull request a maintainer reads.
+# Managed by the Lab catalog standard 22: change it with catalog.py upgrade, in a pull request a maintainer reads.
 name: SonarQube
 
 on:
@@ -62,12 +62,16 @@ jobs:
           if [ -s "$reports/catalog.lcov" ]; then
             set -- "$@" -Dsonar.javascript.lcov.reportPaths=/coverage/catalog.lcov
           fi
+          # The scanner resolves globs inside the source tree. Reports live in a separate read-only mount.
+          python_reports=
           for report in "$reports"/python-*.xml; do
             if [ -f "$report" ]; then
-              set -- "$@" '-Dsonar.python.coverage.reportPaths=/coverage/python-*.xml'
-              break
+              python_reports="$python_reports${python_reports:+,}/coverage/${report##*/}"
             fi
           done
+          if [ -n "$python_reports" ]; then
+            set -- "$@" "-Dsonar.python.coverage.reportPaths=$python_reports"
+          fi
           # The image gives its working directory to UID 1000. Give the runner a private, writable mount there.
           docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
             --env SONAR_HOST_URL --env SONAR_TOKEN --env SONAR_USER_HOME=/tmp/.sonar \
