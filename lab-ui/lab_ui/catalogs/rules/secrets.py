@@ -217,21 +217,26 @@ def flow_pairs(text: str) -> List[Tuple[str, str]]:
         chars -= len(body)
         for item in flow_items(body):
             budget -= 1
-            item = item.strip()
-            if not item:
-                continue
-            if mapping:
-                name, value = flow_key(item)
-                if name:
-                    pairs.append((name, value))
-                    work.append(value)
-            elif item[:1] in ("[", "{"):
-                work.append(item)
-            else:
-                name, equals, value = scalar(item).partition("=")
-                if equals and _NAME.fullmatch(name):
-                    pairs.append((name, value))
+            _flow_pair(item, mapping, pairs, work)
     return pairs
+
+
+def _flow_pair(item, mapping, pairs, work):
+    item = item.strip()
+    if not item:
+        return
+    if mapping:
+        name, value = flow_key(item)
+        if name:
+            pairs.append((name, value))
+            work.append(value)
+        return
+    if item[:1] in ("[", "{"):
+        work.append(item)
+        return
+    name, equals, value = scalar(item).partition("=")
+    if equals and _NAME.fullmatch(name):
+        pairs.append((name, value))
 
 
 def compose_literals(text: str) -> List[Tuple[int, str]]:
@@ -256,28 +261,37 @@ def compose_literals(text: str) -> List[Tuple[int, str]]:
     for node, path in walk(parsed.root):
         if node.key == "<<":
             continue
-        value, children = node.value, node.children
-        if node.key is not None and not value and len(children) == 1 and children[0].key is None and not children[0].item \
-                and not children[0].children:
-            value, children = children[0].value, []   # `NAME:` and the value on the next line
+        value = _literal_node_value(node)
         flow = value[:1] in ("[", "{")
         # The accounts of x-gravitee hold secrets; `accounts: [{...}]` holds them in the key that names the list
         account = _account(path[:-1]) if node.key is not None else _account(path)
         account = account or (flow and node.key is not None and _account(path))
         if path[:1] == ("x-gravitee",) and not account:
             continue
-        if children or not value:
+        if not value:
             continue
-        if flow:
-            for name, item in flow_pairs(value):
-                judge(node.line, name, item, account)
-        elif node.key is not None:
-            judge(node.line, node.key, value, account)
-        else:
-            name, equals, item = scalar(value).partition("=")
-            if equals and _NAME.fullmatch(name) and names_a_secret(name) and is_literal(item):
-                found.append((node.line, name))
+        _collect_literals(node, value, flow, account, judge, found)
     return found
+
+
+def _literal_node_value(node):
+    value, children = node.value, node.children
+    if node.key is not None and not value and len(children) == 1 and children[0].key is None and not children[0].item \
+            and not children[0].children:
+        value, children = children[0].value, []   # `NAME:` and the value on the next line
+    return "" if children else value
+
+
+def _collect_literals(node, value, flow, account, judge, found):
+    if flow:
+        for name, item in flow_pairs(value):
+            judge(node.line, name, item, account)
+    elif node.key is not None:
+        judge(node.line, node.key, value, account)
+    else:
+        name, equals, item = scalar(value).partition("=")
+        if equals and _NAME.fullmatch(name) and names_a_secret(name) and is_literal(item):
+            found.append((node.line, name))
 
 
 def _commit_message(message: str, sha: str) -> str:
@@ -364,14 +378,7 @@ def scan_added(added: Iterable, tree) -> List[Problem]:
 
     for line in added:
         text = line.text[:read_limit(line.path)].replace("\0", "")
-        hits: List[Tuple[str, str, str]] = [(hit.code, KINDS.get(hit.kind, ""), "") for hit in token_hits(text)]
-        if password_urls(text):
-            hits.append(("SE05", "", ""))
-        if allow_markers(text):
-            hits.append(("SE07", "", ""))
-        name = env_literal(text)
-        if name and (_wants_env(line.path) or (line.path.lower().endswith((".yml", ".yaml")) and now(line.path)[1])):
-            hits.append(("SE04", "", name))
+        hits = _historical_hits(line.path, text, now)
         if not hits or still_there(line.path, text):
             continue
         for code, kind, name in hits:
@@ -384,6 +391,18 @@ def scan_added(added: Iterable, tree) -> List[Problem]:
             made = problem(RULES, code, line.path, line.line, severity, kind=kind, name=name)
             found.append(made._replace(message=_commit_message(made.message, line.sha)))
     return found
+
+
+def _historical_hits(path, text, now):
+    hits: List[Tuple[str, str, str]] = [(hit.code, KINDS.get(hit.kind, ""), "") for hit in token_hits(text)]
+    if password_urls(text):
+        hits.append(("SE05", "", ""))
+    if allow_markers(text):
+        hits.append(("SE07", "", ""))
+    name = env_literal(text)
+    if name and (_wants_env(path) or (path.lower().endswith((".yml", ".yaml")) and now(path)[1])):
+        hits.append(("SE04", "", name))
+    return hits
 
 
 def se03(path: str, line: int, rule: str) -> Problem:

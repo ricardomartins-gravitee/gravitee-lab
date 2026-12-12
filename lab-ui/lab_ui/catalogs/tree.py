@@ -235,17 +235,21 @@ class FolderTree(Tree):
                     continue
                 path = prefix + os.fsdecode(item.name)
                 if stat.S_ISDIR(info.st_mode):
-                    if is_repository(item.path):
-                        found.append(Entry("160000", path, 0))
-                    elif depth >= MAX_DEPTH:
-                        raise TreeError("This catalog nests folders deeper than the check reads.")
-                    else:
-                        pending.append((item.path, path + "/", depth + 1))
+                    _walk_directory(item, path, depth, found, pending)
                     continue
                 found.append(Entry(_mode_of(info), path, info.st_size))
                 if len(found) > MAX_ENTRIES:
                     raise TreeError(FILE_LIMIT_MESSAGE)
         return found
+
+
+def _walk_directory(item, path, depth, found, pending):
+    if is_repository(item.path):
+        found.append(Entry("160000", path, 0))
+    elif depth >= MAX_DEPTH:
+        raise TreeError("This catalog nests folders deeper than the check reads.")
+    else:
+        pending.append((item.path, path + "/", depth + 1))
 
 
 def _folder_items(folder):

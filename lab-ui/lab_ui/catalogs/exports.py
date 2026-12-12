@@ -155,14 +155,18 @@ def _registries(found, carried, units):
         if not wanted:
             continue
         components = components if components is not None else images.components(found)
-        for component in components:
-            version, key = wanted.get(component["version_key"]), component["registry_key"]
-            host = (tested.get(key) or component["registry_default"]) if key else None
-            if version is None or not key or not host or "$" in str(host):
-                continue
-            pulled.append(f"{host}/{component['repository']}:{version}")
+        pulled.extend(_required_component_images(components, wanted, tested))
     return [{"registry": host, "images": sorted(set(found_images))}
             for host, found_images in sorted(images.private_images(pulled).items())]
+
+
+def _required_component_images(components, wanted, tested):
+    for component in components:
+        version, key = wanted.get(component["version_key"]), component["registry_key"]
+        host = (tested.get(key) or component["registry_default"]) if key else None
+        if version is None or not key or not host or "$" in str(host):
+            continue
+        yield f"{host}/{component['repository']}:{version}"
 
 
 def copies_of(nodes):
@@ -201,15 +205,21 @@ def _origins(carried, units):
         mine = contribute._origin_of(ns)   # a private catalog of Git, or a working copy of one linked in its place
         if mine:
             said(mine[0], mine[1], kind, uid)
-        entry = registry.entry(ns) if ns != paths.LOCAL else None
-        if not entry or entry.get("kind") != "git":
-            continue
-        held = registry.lock_of(ns)
-        title = (rows.get(ns) or {}).get("name") or held.get("name") or ns
-        name = units[kind][uid]["name"]
-        origins.append({"kind": kind, "item": _slug(uid), "name": name, "catalog": ns, "catalog_name": title,
-                        "version": held.get("version")})
+        source = _catalog_origin(ns, rows, kind, uid, units)
+        if source:
+            origins.append(source)
     return origins, list(private.values())
+
+
+def _catalog_origin(ns, rows, kind, uid, units):
+    entry = registry.entry(ns) if ns != paths.LOCAL else None
+    if not entry or entry.get("kind") != "git":
+        return None
+    held = registry.lock_of(ns)
+    title = (rows.get(ns) or {}).get("name") or held.get("name") or ns
+    name = units[kind][uid]["name"]
+    return {"kind": kind, "item": _slug(uid), "name": name, "catalog": ns, "catalog_name": title,
+                    "version": held.get("version")}
 
 
 def _shared(carried, units, ns):
@@ -420,18 +430,13 @@ def _members(archive):
         name = info.filename
         if name.endswith("/"):
             continue
-        kind = (info.external_attr >> 16) & 0o170000
-        parts = name.split("/")
-        if "\\" in name or name.startswith("/") or any(part in ("", ".", "..") for part in parts) or len(parts) < 2 \
-                or (kind and kind != stat.S_IFREG) or info.flag_bits & 0x61 \
-                or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):   # encrypted, patched, or packed as no export is
-            raise CatalogError("import_invalid", NOT_A_PLAYGROUND)
+        parts, mode = _archive_file(info, name)
         if top is None:
             top = parts[0]
         elif parts[0] != top:
             raise CatalogError("import_invalid", NOT_A_PLAYGROUND)
         total += info.file_size
-        found.append(("/".join(parts[1:]), 0o755 if (info.external_attr >> 16) & 0o111 else 0o644, info))
+        found.append(("/".join(parts[1:]), mode, info))
         if len(found) > MAX_FILES or total > MAX_BYTES:
             raise CatalogError("import_too_large", "This playground holds more than a catalog may: 10,000 files, 100 MB.", 413)
     if top is None or not NS.fullmatch(top) or not any(rel == CATALOG_MANIFEST for rel, _, _ in found):
@@ -442,6 +447,16 @@ def _members(archive):
         entry, code = refused[0]
         raise CatalogError("import_invalid", f"{NOT_A_PLAYGROUND} It holds {entry.path}, which a catalog cannot ({code}).")
     return top, found
+
+
+def _archive_file(info, name):
+    kind = (info.external_attr >> 16) & 0o170000
+    parts = name.split("/")
+    if "\\" in name or name.startswith("/") or any(part in ("", ".", "..") for part in parts) or len(parts) < 2 \
+            or (kind and kind != stat.S_IFREG) or info.flag_bits & 0x61 \
+            or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):   # encrypted, patched, or packed as no export is
+        raise CatalogError("import_invalid", NOT_A_PLAYGROUND)
+    return parts, 0o755 if (info.external_attr >> 16) & 0o111 else 0o644
 
 
 def _name_of(archive, top):
@@ -572,6 +587,17 @@ def _reuse(folder: Path, top):
         reused.append({"name": str(one.get("name") or item), "catalog": str(held.get("name") or ns)})
     if not table:
         return []
+    _repoint_reused(folder, top, gone, table)
+    _remove_reused(folder, gone)
+    manifest_file = folder / CATALOG_MANIFEST
+    manifest_file.write_text(_requires(manifest_file.read_text(encoding="utf-8"), list(needed.values())), encoding="utf-8")
+    if not any(folder.glob(PLAYGROUND_COMPOSE_FILES)):
+        root = next((one for one, rel in zip(reused, gone) if rel.startswith("playgrounds/")), reused[0])
+        raise CatalogError("already_here", f"{root['name']} is already in this Lab, from {root['catalog']}.", 409)
+    return reused
+
+
+def _repoint_reused(folder, top, gone, table):
     files = [*folder.glob(PLAYGROUND_COMPOSE_FILES), *folder.glob("addons/*/compose.yml"), *folder.glob("setups/*.yml")]
     for file in files:
         rel = file.relative_to(folder).as_posix()
@@ -582,18 +608,15 @@ def _reuse(folder: Path, top):
         written = moves.repoint(text, place, place, table)
         if written != text:
             file.write_text(written, encoding="utf-8")
+
+
+def _remove_reused(folder, gone):
     for rel in gone:
         target = folder / rel
         if target.is_dir():
             shutil.rmtree(target)
         else:
             target.unlink()
-    manifest_file = folder / CATALOG_MANIFEST
-    manifest_file.write_text(_requires(manifest_file.read_text(encoding="utf-8"), list(needed.values())), encoding="utf-8")
-    if not any(folder.glob(PLAYGROUND_COMPOSE_FILES)):
-        root = next((one for one, rel in zip(reused, gone) if rel.startswith("playgrounds/")), reused[0])
-        raise CatalogError("already_here", f"{root['name']} is already in this Lab, from {root['catalog']}.", 409)
-    return reused
 
 
 def _units(folder: Path):
@@ -668,16 +691,7 @@ def to_personal(ticket, allow=False):
     with no lock, then swapped in under the lock of the catalogs. Answers {items: [{kind, id}], playground, kept,
     warning}."""
     data = service._held(ticket, "add")
-    folder = Path(getattr(data.get("address"), "path", "") or "")
-    base = (paths.ROOT / paths.IMPORTS_DIR).resolve()
-    if not folder.is_dir() or folder.resolve().parent != base or not data.get("imported"):
-        raise CatalogError("not_an_import", "This is not a playground being imported. Choose its file again.", 409)
-    blocked = data.get("blocked") or []
-    if blocked:
-        raise CatalogError("blocked_personal", f"{', '.join(blocked)} cannot run: import to Imported, where it stays blocked.", 409)
-    uses = data.get("uses") or []
-    if uses and allow is not True:
-        raise CatalogError("allow_machine", f"{', '.join(uses)} uses this machine: allow it to import it to Personal.")
+    folder = _usable_import(data, allow)
     top, snapshot = folder.name, _snapshot(folder)   # what is staged is what is digested: the preview's, or a refusal
     items = _for_personal(folder, top, snapshot)
     going = [one for one in items if not _same_in_personal(one[4])]   # the same item is used as Personal has it
@@ -710,6 +724,20 @@ def to_personal(ticket, allow=False):
     playground = next((f"{paths.LOCAL}/{slug}" for kind, slug, _, _, _ in items if kind == "playground"), None)
     return {"items": [{"kind": kind, "id": f"{paths.LOCAL}/{slug}"} for kind, slug, _, _, _ in items], "playground": playground,
             **({"kept": stayed} if stayed else {}), **({"warning": said} if said else {})}
+
+
+def _usable_import(data, allow):
+    folder = Path(getattr(data.get("address"), "path", "") or "")
+    base = (paths.ROOT / paths.IMPORTS_DIR).resolve()
+    if not folder.is_dir() or folder.resolve().parent != base or not data.get("imported"):
+        raise CatalogError("not_an_import", "This is not a playground being imported. Choose its file again.", 409)
+    blocked = data.get("blocked") or []
+    if blocked:
+        raise CatalogError("blocked_personal", f"{', '.join(blocked)} cannot run: import to Imported, where it stays blocked.", 409)
+    uses = data.get("uses") or []
+    if uses and allow is not True:
+        raise CatalogError("allow_machine", f"{', '.join(uses)} uses this machine: allow it to import it to Personal.")
+    return folder
 
 
 def _kept_to_personal(top, content, items):

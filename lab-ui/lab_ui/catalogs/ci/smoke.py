@@ -282,13 +282,7 @@ def project_session(folder: str):
             if unit.key not in configs:
                 value = compose.config_json(["-p", project_name(unit), *compose.all_files([
                     paths.CATALOG_FILES[unit.kind].format(ns=ns, name=unit.name)])], environ=compose.build_environment())
-                selected = {name for wave in select(unit).waves for name in wave}
-                value["services"] = {name: service for name, service in value["services"].items() if name in selected}
-                for service in value["services"].values():
-                    service.pop("container_name", None)
-                    for index, mount in enumerate(service.get("volumes", [])):
-                        if mount.get("type") == "bind" and not mount.get("read_only"):
-                            service["volumes"][index] = {"type": "tmpfs", "target": mount["target"]}
+                _isolate_smoke_services(value, select(unit))
                 target = Path(linked.root) / ("smoke-" + unit.kind + "-" + unit.name + ".json")
                 paths.write_atomic(target, json.dumps(value))
                 configs[unit.key] = value, target
@@ -306,6 +300,16 @@ def project_session(folder: str):
 # ---------------------------------------------------------------------------------------------------------------------
 # Starting, looking, tearing down
 # ---------------------------------------------------------------------------------------------------------------------
+
+def _isolate_smoke_services(value, selection):
+    selected = {name for wave in selection.waves for name in wave}
+    value["services"] = {name: service for name, service in value["services"].items() if name in selected}
+    for service in value["services"].values():
+        service.pop("container_name", None)
+        for index, mount in enumerate(service.get("volumes", [])):
+            if mount.get("type") == "bind" and not mount.get("read_only"):
+                service["volumes"][index] = {"type": "tmpfs", "target": mount["target"]}
+
 
 class Outcome(NamedTuple):
     """How a unit went: `state` is started, failed, not_tried or nothing (no service of it can start without the platform)."""
@@ -424,36 +428,47 @@ def start_unit(unit: Loaded, selection: Selection, docker: Docker, sleep: Callab
     logs: Dict[str, List[str]] = {}
     started: List[str] = []
     for wave in selection.waves:
-        for name in nameless(unit, wave):
-            docker.tag(unit, name)
-        code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
-        text = said + "\n" + out
-        if code == 127 or compose.missing(text):
-            raise Unavailable(COMPOSE_GONE)
-        if compose.unreachable(text):
-            raise Unavailable(DOCKER_DOWN_FIX)
-        if code == 0:
-            sleep(SETTLE)   # (a service with no health check is "running" the moment it starts: it may still die)
-        states = state_of(docker.ps(unit), wave)
-        bad = [name for name in wave if not healthy(states[name], name in selection.done)]
-        if code != 0:
-            if NO_IMAGE.search(text) and all(states[name][0] == "missing" for name in bad):
-                raise Unavailable("an image of " + report.printable(unit.key) + " is not here and cannot be pulled (" +
-                                  " ".join(report.printable(line) for line in tail(text, 1)) + "): build it first "
-                                  "(catalog.py ci build)")
-            bad = bad or list(wave)   # (up said no and everything looks fine: the wave is not shown to have worked)
+        states, bad = _start_wave(unit, wave, selection.done, docker, sleep)
         if not bad:
             started += wave
             continue
-        for name in bad:
-            state, _, exit_code = states[name]
-            if state in ("exited", "dead"):
-                problems.append(problem("SM02", unit.file, service=report.printable(name), code=exit_code))
-            else:
-                problems.append(problem("SM01", unit.file, service=report.printable(name)))
-            logs[name] = docker.logs(unit, name)
+        problems, logs = _wave_failures(unit, docker, states, bad)
         return Found(problems, logs, started + [name for name in wave if name not in bad])
     return Found(problems, logs, started)
+
+
+def _start_wave(unit, wave, done, docker, sleep):
+    for name in nameless(unit, wave):
+        docker.tag(unit, name)
+    code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
+    text = said + "\n" + out
+    if code == 127 or compose.missing(text):
+        raise Unavailable(COMPOSE_GONE)
+    if compose.unreachable(text):
+        raise Unavailable(DOCKER_DOWN_FIX)
+    if code == 0:
+        sleep(SETTLE)   # (a service with no health check is "running" the moment it starts: it may still die)
+    states = state_of(docker.ps(unit), wave)
+    bad = [name for name in wave if not healthy(states[name], name in done)]
+    if code != 0:
+        if NO_IMAGE.search(text) and all(states[name][0] == "missing" for name in bad):
+            raise Unavailable("an image of " + report.printable(unit.key) + " is not here and cannot be pulled (" +
+                              " ".join(report.printable(line) for line in tail(text, 1)) + "): build it first "
+                              "(catalog.py ci build)")
+        bad = bad or list(wave)   # (up said no and everything looks fine: the wave is not shown to have worked)
+    return states, bad
+
+
+def _wave_failures(unit, docker, states, bad):
+    problems, logs = [], {}
+    for name in bad:
+        state, _, exit_code = states[name]
+        if state in ("exited", "dead"):
+            problems.append(problem("SM02", unit.file, service=report.printable(name), code=exit_code))
+        else:
+            problems.append(problem("SM01", unit.file, service=report.printable(name)))
+        logs[name] = docker.logs(unit, name)
+    return problems, logs
 
 
 def lines_of(outcomes: Sequence[Outcome]) -> List[str]:
@@ -522,21 +537,7 @@ def main(argv, out, err, **seams) -> int:
         if not ready:
             docker_ready(runner)
             ready = True
-        started_at = time.monotonic()
-        project = project_name(unit)
-        try:
-            with session(root) as opened:
-                docker = Docker(project, opened, runner)
-                try:
-                    result = start_unit(unit, selection, docker, sleep)
-                finally:
-                    stuck = docker.down(unit)   # whatever happened, nothing is left running
-                    if stuck:
-                        raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
-                    docker.untag()
-        except check.ComposeGone:
-            raise Unavailable(COMPOSE_GONE) from None
-        spent = time.monotonic() - started_at
+        result, spent = _run_smoke(root, unit, selection, runner, sleep, session)
         problems += result.problems
         logs.update({f"{unit.key} {name}": lines for name, lines in result.logs.items()})
         if result.problems:
@@ -554,3 +555,23 @@ def main(argv, out, err, **seams) -> int:
         for label, lines in logs.items():
             extra += f"\nThe last {len(lines)} lines of the log of `{label.replace('`', '')}`:\n\n" + fence(lines)
     return conclude(problems, args, out, "make ci", title="Start what does not need the platform", extra=extra)
+
+
+
+def _run_smoke(root, unit, selection, runner, sleep, session):
+    started_at = time.monotonic()
+    project = project_name(unit)
+    try:
+        with session(root) as opened:
+            docker = Docker(project, opened, runner)
+            try:
+                result = start_unit(unit, selection, docker, sleep)
+            finally:
+                stuck = docker.down(unit)   # whatever happened, nothing is left running
+                if stuck:
+                    raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
+                docker.untag()
+    except check.ComposeGone:
+        raise Unavailable(COMPOSE_GONE) from None
+    spent = time.monotonic() - started_at
+    return result, spent

@@ -313,17 +313,15 @@ def _walk(base, rel, problems, machine):
         if info is None:
             continue
         name = posixpath.basename(here)
-        if stat.S_ISLNK(info.st_mode):
-            problems.append(f"{here} is a link. Fix: copy the file itself; a catalog installs no link.")
-        elif stat.S_ISDIR(info.st_mode):
-            names = _share_children(full, here, name, machine)
-            seen += len(names)
-            if seen > LOOK:
-                problems.append("It holds more files than a catalog item may. Fix: split it.")
-                return found
-            todo.extend(f"{here}/{one}" if here else one for one in names)
-        elif _share_file(info, here, name):
-            found.append((here, "100755" if info.st_mode & 0o111 else "100644", info.st_size))
+        if not stat.S_ISDIR(info.st_mode):
+            _share_leaf(info, here, name, problems, found)
+            continue
+        names = _share_children(full, here, name, machine)
+        seen += len(names)
+        if seen > LOOK:
+            problems.append("It holds more files than a catalog item may. Fix: split it.")
+            return found
+        todo.extend(f"{here}/{one}" if here else one for one in names)
     return found
 
 
@@ -334,8 +332,12 @@ def _share_lstat(path):
         return None
 
 
-def _share_file(info, here, name):
-    return stat.S_ISREG(info.st_mode) and here and not _scratch(name)
+def _share_leaf(info, here, name, problems, found):
+    if stat.S_ISLNK(info.st_mode):
+        problems.append(f"{here} is a link. Fix: copy the file itself; a catalog installs no link.")
+    elif stat.S_ISREG(info.st_mode) and here and not _scratch(name):
+        mode = "100755" if info.st_mode & 0o111 else "100644"
+        found.append((here, mode, info.st_size))
 
 
 def _parent_link(base, rel):
@@ -1481,6 +1483,17 @@ def _raise_lab(ns, needed) -> Optional[str]:
     return None
 
 
+class ShareDestination(NamedTuple):
+    """The catalog and the privacy checks used to prepare a contribution."""
+
+    namespace: str
+    row: dict
+    rows: dict
+    address: object
+    audience: Optional[str]
+    checked: Optional[tuple]
+
+
 def share(project: dict, kind: str, uid: str, to: str, check_only: bool = False) -> dict:
     """Shares the personal item `uid` to catalog `to`. With `check_only`, what it would do and what keeps it: ShareCheck
     {audience, problems, changes, identity, carries, reuses, renames}, nothing written. Else the share: a repository gets a branch,
@@ -1501,8 +1514,8 @@ def share(project: dict, kind: str, uid: str, to: str, check_only: bool = False)
     allowed = {one for _, one, _, _ in members} | {one for _, one, _ in reused}
     units = resolve.units(project)
     audience, probed = _share_audience(to, row, entry, address, kind, uid, members)
-    copy, along, renames, problems = _prepare_share(project, kind, uid, file, slug, name, to, row, rows, address, audience,
-                                                  probed, units, members, moved, allowed)
+    destination = ShareDestination(to, row, rows, address, audience, probed)
+    copy, along, renames, problems = _prepare_share(project, kind, uid, file, slug, name, destination, units, members, moved, allowed)
     answer = {"audience": row["audience"], "problems": problems,
               "changes": [_shown(paths.in_catalog(kind, slug), kind, slug)] if copy.text != copy.kept else [],
               "identity": who["email"] if who and row["audience"] == "public" else None,
@@ -1554,7 +1567,8 @@ def _share_audience(to, row, entry, address, kind, uid, members):
     return audience, probed
 
 
-def _prepare_share(project, kind, uid, file, slug, name, to, row, rows, address, audience, probed, units, members, moved, allowed):
+def _prepare_share(project, kind, uid, file, slug, name, destination, units, members, moved, allowed):
+    to, row, rows, address, audience, probed = destination
     with registry.flock():
         copy = collect(kind, slug, to, moved=moved)
         along = [(k, one, s, collect(k, s, to, source, moved=moved)) for k, one, s, source in members]
@@ -1676,28 +1690,26 @@ def _unshared(folder, text, skip) -> List[str]:
     covered = {*TOP, *TREES, *_named(text)}
     if "" in covered:
         return []
-    found, ways = [], covered | skip
+    return list(_walk_unshared(folder, "", skip, covered, covered | skip))
 
-    def look(rel):
-        try:
-            names = sorted(os.listdir(os.path.join(folder, rel) if rel else folder))
-        except OSError:
-            return
-        for name in names:
-            path = f"{rel}/{name}" if rel else name
-            if _covered_for_share(path, name, skip, covered):
-                continue
-            info = _share_lstat(os.path.join(folder, path))
-            if info is None:
-                continue
-            is_dir = stat.S_ISDIR(info.st_mode)
-            if is_dir and any(one.startswith(path + "/") for one in ways):
-                look(path)   # on the way to a path the compose file names, or to a setting
-            else:
-                found.append(path)
-    look("")
-    return found
 
+def _walk_unshared(folder, rel, skip, covered, ways):
+    try:
+        names = sorted(os.listdir(os.path.join(folder, rel) if rel else folder))
+    except OSError:
+        return
+    for name in names:
+        path = f"{rel}/{name}" if rel else name
+        if _covered_for_share(path, name, skip, covered):
+            continue
+        info = _share_lstat(os.path.join(folder, path))
+        if info is None:
+            continue
+        is_dir = stat.S_ISDIR(info.st_mode)
+        if is_dir and any(one.startswith(path + "/") for one in ways):
+            yield from _walk_unshared(folder, path, skip, covered, ways)   # on the way to a path the compose file names, or to a setting
+        else:
+            yield path
 
 def _covered_for_share(path, name, skip, covered):
     if path in skip or any(path == one or path.startswith(one + "/") for one in covered):

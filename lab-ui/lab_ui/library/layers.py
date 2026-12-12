@@ -190,6 +190,26 @@ def current(project):
     lines = [line for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
     # The Lab UI writes `include:` and one line per entry: any other line is the user's
     own = bool(lines) and (lines[0].split("#")[0].strip() != "include:" or len(lines) != len(entries) + 1)
+    playgrounds, setups, explicit, broken, problems, unread, own = _on_entries(project, entries, own)
+    playground, locked = (playgrounds[0] if playgrounds else None), None
+    if own or len(playgrounds) > 1:
+        locked = LOCKED
+        problems.append({"file": paths.ON_FILE, "message": f"has your own changes: {OFF}"})
+    elif broken:
+        locked = f"{broken[0]} does not load"
+        problems += [{"file": paths.ON_FILE, "message": f"{path} does not load: {OFF}"} for path in broken]
+    problems += _copy_problems(project)
+    unset = _unset(project)
+    # Where an item runs when it is not this machine: {"<kind>:<id>": the kind of platform}
+    where = {f"{unit[0]}:{unit[1]}": kind for path, kind in compose.targets(paths.ON_FILE).items()
+             if (unit := paths.unit_of(path))}
+    return {"playground": playground, "explicit": sorted(explicit), "setups": sorted(setups),
+            "effective": sorted(_effective(project, playground, explicit)), "targets": where,
+            "missing": list(unset), "unset": unset, "problems": problems, "locked": locked, "unread": next(iter(unread), None),
+            "stamp": compose.digest(text)}
+
+
+def _on_entries(project, entries, own):
     playgrounds, setups, explicit, broken, problems, unread = [], [], set(), [], [], []
     for path in entries:
         kind, uid = paths.unit_of(path) or (None, None)
@@ -208,22 +228,7 @@ def current(project):
             unread.append(f"{path} does not load")
         else:
             own = True
-    playground, locked = (playgrounds[0] if playgrounds else None), None
-    if own or len(playgrounds) > 1:
-        locked = LOCKED
-        problems.append({"file": paths.ON_FILE, "message": f"has your own changes: {OFF}"})
-    elif broken:
-        locked = f"{broken[0]} does not load"
-        problems += [{"file": paths.ON_FILE, "message": f"{path} does not load: {OFF}"} for path in broken]
-    problems += _copy_problems(project)
-    unset = _unset(project)
-    # Where an item runs when it is not this machine: {"<kind>:<id>": the kind of platform}
-    where = {f"{unit[0]}:{unit[1]}": kind for path, kind in compose.targets(paths.ON_FILE).items()
-             if (unit := paths.unit_of(path))}
-    return {"playground": playground, "explicit": sorted(explicit), "setups": sorted(setups),
-            "effective": sorted(_effective(project, playground, explicit)), "targets": where,
-            "missing": list(unset), "unset": unset, "problems": problems, "locked": locked, "unread": next(iter(unread), None),
-            "stamp": compose.digest(text)}
+    return playgrounds, setups, explicit, broken, problems, unread, own
 
 
 def _named(project, file):
@@ -445,17 +450,23 @@ def switch_rows(project, to):
         found = saved_setting(project, version) or saved_setting(project, registry)
         if image in rows or not found:
             continue
-        words = found[1]
-        if version in to:
-            have = saved_setting(project, version)[0]
-            words += f" {have} → {to[version]}"
-            if _goes_back(have, to[version]):
-                back.add(image)
-        if registry in to:
-            words += f" from {images.registry_label(to[registry])}"
-        rows[image] = {**_row("version", image, words), "component": found[1], "to": to.get(version) or to.get(registry),
-                       "have": (saved_setting(project, version) if version in to else saved_setting(project, registry) or (None,))[0]}
+        rows[image], backward = _switch_row(project, to, image, version, registry, found)
+        if backward:
+            back.add(image)
     return [row for key, row in rows.items() if key not in back], [row for key, row in rows.items() if key in back]
+
+
+def _switch_row(project, to, image, version, registry, found):
+    words, backward = found[1], False
+    if version in to:
+        have = saved_setting(project, version)[0]
+        words += f" {have} → {to[version]}"
+        backward = _goes_back(have, to[version])
+    if registry in to:
+        words += f" from {images.registry_label(to[registry])}"
+    result = {**_row("version", image, words), "component": found[1], "to": to.get(version) or to.get(registry),
+                   "have": (saved_setting(project, version) if version in to else saved_setting(project, registry) or (None,))[0]}
+    return result, backward
 
 
 def _tested(have, tested):
@@ -545,14 +556,18 @@ def untested(project, unit, recorded=(), image_id=None):
         found = [{"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": version,
                   "goes_back": not variable.endswith("_REGISTRY") and _goes_back(saved[variable][0], version)}
                  for variable, version in latest.items() if saved[variable] and not _tested(saved[variable][0], version)]
-    for variable in asked:
-        if saved[variable] and variable not in (latest or {}) and not conform(saved[variable][0]) \
-                and not _listed(unit, variable, saved[variable][0]):
-            found.append({"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": None,
-                          "goes_back": False})
+    found.extend(_untested_minimums(asked, saved, latest, unit))
     if not found:
         return None
     return {"images": found, "to": {one["variable"]: one["tested"] for one in found if one["tested"]}}
+
+
+def _untested_minimums(asked, saved, latest, unit):
+    for variable in asked:
+        if saved[variable] and variable not in (latest or {}) and not conform(saved[variable][0]) \
+                and not _listed(unit, variable, saved[variable][0]):
+            yield {"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": None,
+                          "goes_back": False}
 
 
 def or_later(wanted):
@@ -1336,12 +1351,7 @@ def write(playground, explicit, targets=None, names=None, blocked=None, since=No
         raise RuntimeError(CHANGED)
     files = [paths.unit_file("playground", playground)] if playground else []
     files += [paths.unit_file("addon", aid) for aid in sorted(set(explicit))]
-    if blocked:
-        there = set(compose.includes(paths.ON_FILE))
-        for file in files:
-            if file in blocked and file not in there:
-                # No project here: the unit is named by its id
-                raise RuntimeError(f"{_named({}, file)} is blocked: {blocked[file]}")
+    _refuse_blocked_additions(files, blocked)
     target = paths.ROOT / paths.ON_FILE
     target.parent.mkdir(exist_ok=True)
     kept = compose.targets(paths.ON_FILE)
@@ -1356,6 +1366,15 @@ def write(playground, explicit, targets=None, names=None, blocked=None, since=No
         copy = compose.write_target(file, kind, (names or {}).get(kind) or old)
         lines.append(f'  - {{path: "{copy}", project_directory: "{os.path.dirname(file)}"}}\n')
     paths.write_atomic(target, "include:\n" + "".join(lines) if lines else "")
+
+
+def _refuse_blocked_additions(files, blocked):
+    if blocked:
+        there = set(compose.includes(paths.ON_FILE))
+        for file in files:
+            if file in blocked and file not in there:
+                # No project here: the unit is named by its id
+                raise RuntimeError(f"{_named({}, file)} is blocked: {blocked[file]}")
 
 
 def prepare():
@@ -1442,22 +1461,35 @@ def make_binds(project, plan):
     except (compose.ComposeError, ValueError):
         return []
     roots = _folders([os.path.normpath(paths.ROOT / paths.unit_folder(*node)) for node in nodes])
-    made = []
+    volumes = _planned_bind_volumes(config)
+    ranked = sorted(roots, key=len, reverse=True)
+    return [path for volume in volumes for path in _make_bind_source(volume, ranked)]
+
+
+def _planned_bind_volumes(config):
     for service in (config.get("services") or {}).values():
         for volume in (service or {}).get("volumes") or ():
-            if not isinstance(volume, dict) or volume.get("type") != "bind" or not isinstance(volume.get("source"), str):
-                continue
-            if ((volume.get("bind") or {}).get("create_host_path")) is False:
-                continue
-            source = os.path.normpath(volume["source"])
-            for root in sorted(roots, key=len, reverse=True):
-                parts = os.path.relpath(source, root).split(os.sep) if source.startswith(root + os.sep) else None
-                if parts and not os.path.splitext(parts[-1])[1]:
-                    made += _make(root, parts)
-                    break
-                if parts:
-                    break
-    return made
+            if _can_make_bind(volume):
+                yield volume
+
+
+def _can_make_bind(volume):
+    if not isinstance(volume, dict) or volume.get("type") != "bind" or not isinstance(volume.get("source"), str):
+        return False
+    if ((volume.get("bind") or {}).get("create_host_path")) is False:
+        return False
+    return True
+
+
+def _make_bind_source(volume, roots):
+    source = os.path.normpath(volume["source"])
+    for root in roots:
+        parts = os.path.relpath(source, root).split(os.sep) if source.startswith(root + os.sep) else None
+        if parts and not os.path.splitext(parts[-1])[1]:
+            return _make(root, parts)
+        if parts:
+            return []
+    return []
 
 
 def _removal(names):

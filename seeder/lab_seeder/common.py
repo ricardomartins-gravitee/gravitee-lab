@@ -546,9 +546,7 @@ class Api:
             try:
                 r = self.send(method, path, timeout=timeout, **kwargs)
             except requests.RequestException as e:
-                problem = trouble(e, timeout)
-                if attempt == tries or not (repeatable or unsent(e)):
-                    raise SeedError(f"{said}: {problem}{tried}") from None
+                problem = _send_retry(e, said, tried, timeout, attempt == tries, repeatable)
             else:
                 if r.status_code in expect:
                     return r
@@ -577,6 +575,13 @@ class Api:
     def delete(self, path, **kw):
         """What is already gone counts as deleted; any other refusal is an error."""
         return self.call("DELETE", path, expect=(200, 202, 204, 404), **kw)
+
+
+def _send_retry(error, said, tried, timeout, last_attempt, repeatable):
+    problem = trouble(error, timeout)
+    if last_attempt or not (repeatable or unsent(error)):
+        raise SeedError(f"{said}: {problem}{tried}") from None
+    return problem
 
 
 def apim_sign_in(api):

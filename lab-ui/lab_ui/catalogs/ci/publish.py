@@ -399,30 +399,34 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
 
 
 def _publishing_gates(root, meta, prefix, ref, sha, repository, call):
-    problems = []
-    previous: Optional[str] = None
-    why = ""
     if ref.kind == "tag":
-        problems += tag_gates(root, meta, ref, sha)
-        if prefix:
-            problems += prefix_gate(meta, repository)
-        if problems:
-            return PlanResult([], problems, []), None, ""
-    else:
-        if not prefix:
-            return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"]), None, ""
+        problems = _tag_problems(root, meta, prefix, ref, sha, repository)
+        return (PlanResult([], problems, []) if problems else None), None, ""
+    return _main_publishing_gates(root, meta, prefix, sha, repository, call)
+
+
+def _tag_problems(root, meta, prefix, ref, sha, repository):
+    problems = tag_gates(root, meta, ref, sha)
+    if prefix:
         problems += prefix_gate(meta, repository)
-        commit = head_commit(root, sha)
-        if commit is not None and carries_tool_credit(commit):
-            problems.append(problem("PB08", sha7=sha[:7]))
-        if problems:
-            return PlanResult([], problems, []), None, ""
-        previous, why = last_successful_run(repository, call)
-        if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
-            # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
-            # commit, and publishing it again would move `latest` back to an old build
-            return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
-                                       "again"]), None, ""
+    return problems
+
+
+def _main_publishing_gates(root, meta, prefix, sha, repository, call):
+    if not prefix:
+        return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"]), None, ""
+    problems = prefix_gate(meta, repository)
+    commit = head_commit(root, sha)
+    if commit is not None and carries_tool_credit(commit):
+        problems.append(problem("PB08", sha7=sha[:7]))
+    if problems:
+        return PlanResult([], problems, []), None, ""
+    previous, why = last_successful_run(repository, call)
+    if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
+        # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
+        # commit, and publishing it again would move `latest` back to an old build
+        return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
+                                   "again"]), None, ""
     return None, previous, why
 
 
@@ -651,11 +655,15 @@ def main(argv, out, err, **seams) -> int:
         docker_ready(runner)
         outcome = publish_all(chosen, ref, sha, url, license_, platforms, runner, seams.get("sleep") or time.sleep, out)
         records = outcome.records
+    _write_publish_records(args, records)
+    return finish(outcome.problems, records, args, out, logs=outcome.logs)
+
+
+def _write_publish_records(args, records):
     paths.write_atomic(Path(os.path.abspath(args.records)), records_text(records))
     if args.github_output:
         write_outputs({"records": json_line([{"digest": each.digest, "name": each.name} for each in
                                              sorted(records, key=lambda one: one.name)])})
-    return finish(outcome.problems, records, args, out, logs=outcome.logs)
 
 
 def _chosen_images(root, prefix, wanted, lab):

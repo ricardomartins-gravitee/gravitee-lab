@@ -160,11 +160,14 @@ def _flow_scan(text: str) -> Tuple[int, int]:
             if depth <= 0:
                 return at, deepest
         else:
-            end = (_end_single if char == "'" else _end_double)(window, at + 1)
-            if end < 0:
+            at = _flow_quote_end(char, window, at + 1)
+            if at < 0:
                 return -1, deepest
-            at = end
         pos = at + 1
+
+
+def _flow_quote_end(char, window, start):
+    return (_end_single if char == "'" else _end_double)(window, start)
 
 
 # ---------------------------------------------------------------- the outline
@@ -345,27 +348,39 @@ class _Reader(object):
             return i + 1
         frame, child = slot
         if dash:
-            if child:
-                frame = self._open(frame, "seq", number, col)
-            item = _Node("null", number, col)
-            frame.node.items.append(item)
-            frame.pending = item
-            rest = text[1:]
-            inner = rest.lstrip(" \t")
-            if not inner or inner[0] == "#":
-                return i + 1
-            return self._line(i, col + 1 + len(rest) - len(inner), inner)
+            return self._sequence_line(i, col, text, frame, child)
         key = _split_key(text)
         if key is None:
-            if not child:
-                self.flag(number, "a line that is neither an entry nor an item")
-                return i + 1
-            here = len(self.content)          # the line comes before the lines its value goes on to take
-            self.content.append((number, ""))
-            node, following, keep = self._value(i, text, col, frame.col)
-            self._give(frame, node)
-            self.content[here] = (number, text[:keep])
-            return following
+            return self._scalar_line(i, col, text, frame, child)
+        return self._mapping_line(i, col, text, frame, child, key)
+
+    def _sequence_line(self, i, col, text, frame, child):
+        number = i + 1
+        if child:
+            frame = self._open(frame, "seq", number, col)
+        item = _Node("null", number, col)
+        frame.node.items.append(item)
+        frame.pending = item
+        rest = text[1:]
+        inner = rest.lstrip(" \t")
+        if not inner or inner[0] == "#":
+            return i + 1
+        return self._line(i, col + 1 + len(rest) - len(inner), inner)
+
+    def _scalar_line(self, i, col, text, frame, child):
+        number = i + 1
+        if not child:
+            self.flag(number, "a line that is neither an entry nor an item")
+            return i + 1
+        here = len(self.content)          # the line comes before the lines its value goes on to take
+        self.content.append((number, ""))
+        node, following, keep = self._value(i, text, col, frame.col)
+        self._give(frame, node)
+        self.content[here] = (number, text[:keep])
+        return following
+
+    def _mapping_line(self, i, col, text, frame, child, key):
+        number = i + 1
         name, start, quoted = key
         if child:
             frame = self._open(frame, "map", number, col)
@@ -891,11 +906,8 @@ def downloads_into_a_shell(text: str) -> bool:
     for piece in _PIECES.split(_QUOTED.sub(lambda found: _PIECES.sub(" ", found.group()), text)):
         found = _DOWNLOAD.search(piece)
         if found is None:
-            # `{ curl x; } | sh` and `(curl x; echo) | sh`: the pipe is after the `;` that ends the download
-            before_pipe, pipe, _ = piece.partition("|")
-            if downloaded and pipe and ("}" in before_pipe or ")" in before_pipe):
-                if any(_runs_a_shell(stage) for stage in _PIPE.split(piece)[1:]):
-                    return True
+            if downloaded and _group_download_pipe(piece):
+                return True
             continue
         downloaded = True
         substitution = _SUBSTITUTION.search(piece)
@@ -905,6 +917,13 @@ def downloads_into_a_shell(text: str) -> bool:
         if len(stages) > MAX_PIPES or any(_runs_a_shell(stage) for stage in stages[1:]):
             return True
     return False
+
+
+def _group_download_pipe(piece):
+    """A pipe that follows the end of a shell group."""
+    before, pipe, _ = piece.partition("|")
+    return bool(pipe and ("}" in before or ")" in before)
+                and any(_runs_a_shell(stage) for stage in _PIPE.split(piece)[1:]))
 
 
 @_rule("WF12")
@@ -1164,18 +1183,24 @@ def check(tree, ctx=None) -> List[Problem]:
         path = entry.path
         if not (_WORKFLOW_FILE.match(path) or _ACTION_FILE.match(path)):
             continue
-        text = None
         count += 1
-        size = entry.size if isinstance(entry.size, int) else 0
-        if entry.mode in REGULAR and size <= TEXT_LIMIT and count <= MAX_FILES:
-            data = tree.read(path)
-            if data is not None:
-                try:
-                    text = data.decode("utf-8")
-                except UnicodeDecodeError:
-                    text = None
+        text = _read_workflow(tree, entry, count)
         if text is None:
             found.append(Problem("WF21", ERROR, path, 1, _say("WF21", path, 1, {})))
             continue
         found.extend(_problems(path, text, GENERIC, _ACTION_FILE.match(path) is not None))    # the place decides, as above
     return found
+
+
+
+def _read_workflow(tree, entry, count):
+    size = entry.size if isinstance(entry.size, int) else 0
+    if entry.mode not in REGULAR or size > TEXT_LIMIT or count > MAX_FILES:
+        return None
+    data = tree.read(entry.path)
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None

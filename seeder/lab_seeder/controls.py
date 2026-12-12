@@ -86,6 +86,9 @@ class Control:
                 what = "a policy" if self.kind == "policy" else "an approval rule"
                 raise SeedError(f"{where}: {what} has no flow and no steps")
             return
+        self._set_flow(where, spec)
+
+    def _set_flow(self, where, spec):
         if "flow" in spec and self.kind not in STEPPED:
             raise SeedError(f"{where}: the router of a workspace is not in a flow")
         if self.kind in STEPPED and not (isinstance(spec.get("flow"), str) and spec["flow"]):
