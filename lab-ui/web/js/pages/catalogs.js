@@ -303,7 +303,7 @@ function addressEntries(row) {
   const items = [];
   const web = /^https:\/\//i.test(row.web_url || "") ? row.web_url : "";
   if (web) items.push({ label: "Open repository", href: web });
-  items.push({ label: "Copy address", onSelect: () => copyAddress(row.url || row.address) });
+  items.push({ label: "Copy address", onSelect: (button) => copyAddress(row.url || row.address, button) });
   return items;
 }
 
