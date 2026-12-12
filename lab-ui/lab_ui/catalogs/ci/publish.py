@@ -438,6 +438,18 @@ def booleans(text: str) -> bool:
     return text == "true"
 
 
+def _show_plan(result, ref, sha, ci, out):
+    out.write(f"Publish plan for {report.printable(ref.ref)} at {sha[:7]}\n")
+    out.write("".join(f"{report.printable(note)}\n" for note in result.notes))
+    out.write(f"Images: {len(result.images)}\n" + "".join(f"  {report.printable(name)}\n" for name in result.images))
+    if result.problems:
+        out.write(report.render(result.problems, "github" if ci else "text"))
+    if ci:
+        write_summary("### What to publish\n\n" + "\n".join(f"- {note}" for note in result.notes) + "\n\n"
+                      + ("".join(f"- `{name.replace('`', '')}`\n" for name in result.images) or "No image to publish.\n")
+                      + ("\n" + report.summary(result.problems, "catalog.py check") if result.problems else ""))
+
+
 @entry
 def plan_main(argv, out, err, **seams) -> int:
     """`ci publish-plan`. Exit 1 when a gate says no, 2 when the plan cannot be made."""
@@ -458,15 +470,7 @@ def plan_main(argv, out, err, **seams) -> int:
     except (gitx.CatalogError, gitx.OutputLimit) as error:
         raise Unavailable("git could not be run: " + report.printable(getattr(error, "message", None) or str(error))) from None
     failed = [each for each in result.problems if each.severity == ERROR]
-    out.write(f"Publish plan for {report.printable(ref.ref)} at {sha[:7]}\n")
-    out.write("".join(f"{report.printable(note)}\n" for note in result.notes))
-    out.write(f"Images: {len(result.images)}\n" + "".join(f"  {report.printable(name)}\n" for name in result.images))
-    if result.problems:
-        out.write(report.render(result.problems, "github" if args.ci else "text"))
-    if args.ci:
-        write_summary("### What to publish\n\n" + "\n".join(f"- {note}" for note in result.notes) + "\n\n"
-                      + ("".join(f"- `{name.replace('`', '')}`\n" for name in result.images) or "No image to publish.\n")
-                      + ("\n" + report.summary(result.problems, "catalog.py check") if result.problems else ""))
+    _show_plan(result, ref, sha, args.ci, out)
     if failed:
         return 1
     if args.github_output:

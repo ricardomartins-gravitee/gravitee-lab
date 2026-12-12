@@ -161,7 +161,10 @@ const imported = (x) => x?.origin?.id === "imported";
 const moveEntry = (x) => ({ label: "Move to Personal", ...held(""), onSelect: () => moveToPersonal(x) });
 
 const moveToPersonal = (x) => planned(x, "move", `/api/${x.kind}s/${x.id}/move`, async (plan) => {
-  if (plan.used_by) return void toast(`Used by ${plan.used_by}: move that one to Personal instead`, true);
+  if (plan.used_by) {
+    toast(`Used by ${plan.used_by}: move that one to Personal instead`, true);
+    return;
+  }
   // What takes more of this machine, which nothing judges once it is Personal's, moves only once the person allows it: the button says so
   const rows = (p) => [{ label: "Moves", items: p.moves }, { label: "Replaces", items: p.replaces, tone: "danger" },
     { label: "Uses this machine", items: p.uses_machine || [], note: true },
@@ -290,9 +293,9 @@ function seedButton(item) {
   const place = chosenPlace(item), why = barred(item);
   if (!place) return reseedButton(item, why);
   const deploy = !holds(item, place);
+  const explained = `Create ${deploy ? "" : "again "}what the playground needs in ${place.name}`;
   return actionButton({ key: keyOf(item), verb: ["deploy", "reseed"], label: deploy ? "Deploy" : "Re-seed", icon: "restart",
-    attrs: `data-act="${deploy ? "deploy" : "reseed"}" data-busy ${lock({ enabled: !why, reason: why },
-      `Create ${deploy ? "" : "again "}what the playground needs in ${place.name}`)}` });
+    attrs: `data-act="${deploy ? "deploy" : "reseed"}" data-busy ${lock({ enabled: !why, reason: why }, explained)}` });
 }
 
 // Where it deploys, in the head of every playground once a platform is registered: This machine, then the environments of the
@@ -410,9 +413,12 @@ const TEXT_SIZE = "text:guide";
 const textSize = () => (TEXT_SIZES.includes(Number(recall(TEXT_SIZE))) ? Number(recall(TEXT_SIZE)) : 100);
 
 // A smaller and a larger A, which `paintSize` says the state of
-const sizeButtons = () => `<span class="guide-size" role="group" aria-label="Text size">${
-  [[-1, "Smaller text", "\u2212"], [1, "Larger text", "+"]].map(([by, label, sign]) =>
-    `<button type="button" class="icon-btn" data-text-size="${by}" aria-label="${label}">A${sign}</button>`).join("")}</span>`;
+function sizeButtons() {
+  const sizes = [[-1, "Smaller text", "\u2212"], [1, "Larger text", "+"]];
+  const controls = sizes.map(([by, label, sign]) =>
+    `<button type="button" class="icon-btn" data-text-size="${by}" aria-label="${label}">A${sign}</button>`).join("");
+  return `<span class="guide-size" role="group" aria-label="Text size">${controls}</span>`;
+}
 
 // The guide (`el`) at the size kept, and its buttons: at an end, the one that goes no further says so and keeps the focus, for the
 // key that goes back
@@ -675,13 +681,15 @@ function prep(item) {
   }
   const group = (title, items, cls) => (items.length
     ? `<section class="pg-prep-group"><h4>${title}</h4><ul class="pg-prep-list">${items.map((x) => prepItem(x, cls)).join("")}</ul></section>` : "");
+  const place = chosenPlace(item);
+  const note = !place && item.note && !(checks && attention.length) ? `<p class="pg-start-note">${noteHtml(item)}</p>` : "";
   return `<h2>Before you start</h2>
     <div>${checks ? group(ATTENTION, attention, "warn") + group("Done for you at start", auto, "auto")
       + group("Already in place", ready, "ok") : loading("Checking")}</div>
     ${startButton(item, false, "primary pg-start-btn")}
     ${attention.some((x) => x.file && !x.target) ? '<p class="pg-start-note muted">Starts without what needs the license</p>' : ""}
-    ${!chosenPlace(item) && item.first_start && !item.created.length ? `<p class="pg-start-note">First start: about ${esc(item.first_start)}</p>` : ""}
-    ${!chosenPlace(item) && item.note && !(checks && attention.length) ? `<p class="pg-start-note">${noteHtml(item)}</p>` : ""}`;
+    ${!place && item.first_start && !item.created.length ? `<p class="pg-start-note">First start: about ${esc(item.first_start)}</p>` : ""}
+    ${note}`;
 }
 
 // The guide, to read before a first start that takes long: as it shows once the playground runs, with its accounts
@@ -788,9 +796,10 @@ function progress(item, job) {
   }).join("");
   const buttonStyle = item.login ? "" : "primary";
   const start = ended && item.action.do === "start" ? startButton(item, item.on || item.up, buttonStyle) : "";
+  const login = ended && item.login ? loginButton(item) : "";
   const again = ended ? `<div class="pg-progress-foot">
       <button class="btn" data-act="output">${icon("logs")}Show output</button>
-      ${item.login ? loginButton(item) : ""}
+      ${login}
       ${start}</div>` : "";
   return `<div class="card pg-progress ${failed ? "failed" : ""}">
     <div class="card-head"><h2>${esc(jobTitle(job))}</h2>${seconds(job.started, job.ended)}

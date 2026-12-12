@@ -64,9 +64,9 @@ ACTION_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")   # as split.js reads it
 # An account link of a guide, [text](account:username), with the title that chooses among accounts of one username
 ACCOUNT = re.compile(r'\]\(account:([^)"]*?)' + TITLE)
 # A copy field of a guide, [the text to copy](copy:): its text (a bracket pair in it too), and what follows `copy:`, which is nothing
-COPY = re.compile(r'(?<!!)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(copy:([^)"]*?)' + TITLE)
+COPY = re.compile(r'(?<!!)\[(?P<copy_text>(?:[^\[\]]|\[[^\[\]]*\])*)\]\(copy:(?P<copy_target>[^)"]*?)' + TITLE)
 # A fenced block or a code span: it shows a syntax, it is no link
-CODE = re.compile(r"(?:^(```|~~~).*?^\1)|(?:`[^`\n]*`)", re.M | re.S)
+CODE = re.compile(r"(?P<fence>^(?P<marker>```|~~~).*?^(?P=marker))|`[^`\n]*`", re.M | re.S)
 SEEDER_IMAGE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::\d{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)   # host/path, no tag
 LOCK_FILE = understood.LOCK_FILE   # what the engine promises units, with the level each item appeared at
 KEYWORD = re.compile(r"""(?<![\w.$-])["']?(include|extends|env_file|label_file)["']?[ \t]*:""")   # the words the text screen reads
@@ -381,7 +381,7 @@ def _guide(folder, accounts=()):
             yield f"guide.md: action:{found} is no action, an id is lowercase letters, digits and hyphens"
     yield from dict.fromkeys(_account_links(CODE.sub("", text), accounts))
     # A code span in the text to copy is text too; one that holds a whole copy field shows its syntax
-    yield from dict.fromkeys(_copy_fields(CODE.sub(lambda m: "" if m[1] else "code", text)))
+    yield from dict.fromkeys(_copy_fields(CODE.sub(lambda m: "" if m["fence"] else "code", text)))
 
 
 def _account_links(text, accounts):
@@ -1282,7 +1282,7 @@ def _root_is(new):
     old = paths.ROOT
 
     def holders(folder):
-        return [module for name, module in list(sys.modules.items())
+        return [module for name, module in sys.modules.copy().items()
                 if (name == "lab_ui" or name.startswith("lab_ui.")) and getattr(module, "ROOT", None) == folder]
     try:
         for module in holders(old):

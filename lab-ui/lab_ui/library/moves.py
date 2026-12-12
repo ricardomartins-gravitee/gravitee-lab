@@ -253,10 +253,10 @@ def _copy_readable(source, target):
             os.mkdir(copy, _COPY_MODE)   # its own mode comes last, once what is inside is in
             folders.append((copy, info))
             try:
-                names = sorted(os.listdir(origin))
+                names = sorted(os.listdir(origin), reverse=True)
             except OSError:
                 continue
-            work.extend((os.path.join(origin, name), os.path.join(copy, name)) for name in reversed(names))
+            work.extend((os.path.join(origin, name), os.path.join(copy, name)) for name in names)
         elif stat.S_ISREG(info.st_mode):
             _copy_file(origin, copy, info)
     for copy, info in reversed(folders[1:]):   # the top one waits until it is renamed: a read-only folder cannot be
@@ -503,10 +503,11 @@ def _stars(pairs):
 def _union(old, new):
     """The tested sets of two ids as one list, oldest first: the same versions and images once (the latest), the last
     TESTED_KEPT."""
-    both = sorted([*(new if isinstance(new, list) else []), *old],
-                  key=lambda one: str(one.get("at", "")) if isinstance(one, dict) else "")   # stable: new stays first
+    both = [*(new if isinstance(new, list) else []), *old]
+    # Walk newest first, choosing the last entry in the combined list when timestamps tie.
+    newest = sorted(reversed(both), key=lambda one: str(one.get("at", "")) if isinstance(one, dict) else "", reverse=True)
     seen, kept = set(), []
-    for one in reversed(both):
+    for one in newest:
         mark = json.dumps([one.get("versions"), one.get("images")], sort_keys=True) if isinstance(one, dict) else None
         if mark is None or mark not in seen:
             kept.append(one)

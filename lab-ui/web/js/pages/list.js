@@ -115,8 +115,9 @@ export function itemButton(x) {
   // An item set to run on a place that is not ready cannot start, and says why
   const lacking = a.enabled && a.do === "start" ? barred(x) : "";
   const off = !a.enabled || !!lacking, tip = TURNS[a.label] ? ` data-tip="${TURNS[a.label]}"` : "";
+  const label = `${a.label} ${x.name}`;
   return actionButton({ key: `${x.kind}:${x.id}`, label: a.label, icon: glyph, cls: "act",
-    attrs: `data-act data-busy${a.do === "start" ? "" : '="name"'} aria-label="${esc(`${a.label} ${x.name}`)}"${tip} ${off ? 'aria-disabled="true" data-why="' + esc(lacking || a.reason) + '"' : ""}` });
+    attrs: `data-act data-busy${a.do === "start" ? "" : '="name"'} aria-label="${esc(label)}"${tip} ${off ? 'aria-disabled="true" data-why="' + esc(lacking || a.reason) + '"' : ""}` });
 }
 
 // What a click on an item's Start or Stop does: a playground is stopped as it is on its page
@@ -148,7 +149,10 @@ function users(x) {
 }
 
 // A panel is headings and rows: a heading names what follows, one title per column
-const heading = (...titles) => `<div class="panel-head">${titles.map((t) => `<span>${t}</span>`).join("")}</div>`;
+function heading(...titles) {
+  const cells = titles.map((title) => `<span>${title}</span>`).join("");
+  return `<div class="panel-head">${cells}</div>`;
+}
 const panel = (body, cls = "") => (body ? `<section class="panel ${cls}">${body}</section>` : "");
 // A label and its value, when it has one
 const fact = (label, value) => (value ? `<div class="panel-row panel-fact"><span>${label}</span><span>${value}</span></div>` : "");
@@ -171,7 +175,8 @@ const USES = 120;
 const uses = (x) => {
   const whole = reasonsOf(x), letters = Array.from(whole);
   const said = letters.length > USES ? `${letters.slice(0, USES - 1).join("").trimEnd()}\u2026` : whole;
-  return fact("Uses this machine", said ? `<span class="muted" ${whole === said ? "" : 'data-tip="' + esc(whole) + '" '}data-tip-cut>${esc(said)}</span>` : "");
+  const tip = whole === said ? "" : `data-tip="${esc(whole)}" `;
+  return fact("Uses this machine", said ? `<span class="muted" ${tip}data-tip-cut>${esc(said)}</span>` : "");
 };
 
 const about = (x) => panel(heading("About") + (x.description ? `<p class="panel-row">${esc(x.description)}</p>` : "") + ABOUT[x.kind](x)
@@ -181,9 +186,13 @@ const about = (x) => panel(heading("About") + (x.description ? `<p class="panel-
 // is said, and what the server notes of it; the chevron of a line that opens first, a button named for the line (`opens`:
 // whether it is open, null for a line that does not open). A line too long gives way: what ends it first, then the name
 // (components.css).
-const named = (state, name, label, what = "", opens = null, note = "") => `<span class="panel-name">
-  ${opens === null ? "" : `<button type="button" class="s-toggle" data-sub-toggle aria-expanded="${opens}" aria-label="${esc(label)}">${icon("chevron")}</button>`}${stateDot(state)}
-  <span data-tip="${esc(label)}">${name}</span>${what ? `<span class="muted" data-tip="${esc(what)}" data-tip-cut>${esc(what)}</span>` : ""}${note}</span>`;
+function named(state, name, label, what = "", opens = null, note = "") {
+  const toggle = opens === null ? "" : `<button type="button" class="s-toggle" data-sub-toggle aria-expanded="${opens}" aria-label="${esc(label)}">${icon("chevron")}</button>`;
+  const description = what ? `<span class="muted" data-tip="${esc(what)}" data-tip-cut>${esc(what)}</span>` : "";
+  return `<span class="panel-name">
+  ${toggle}${stateDot(state)}
+  <span data-tip="${esc(label)}">${name}</span>${description}${note}</span>`;
+}
 
 // A service as on the Stack: its state, its name and the word of its state, what is noted of it ("Apply needed"),
 // its version, the ports it publishes, its console to open. `aligned`: above lines that have file buttons too.
@@ -198,10 +207,13 @@ function serviceRow(name, aligned) {
 // A setup, an add-on or a playground that comes with the item or uses it: its state, its name that leads to it, what
 // it opens, its files. `open`: true or false for a line that opens on what it brings, as the setup of a playground;
 // `inner`: such a line.
-const unitRow = (unit, open = null, inner = false) => `<div class="panel-row ${inner ? "panel-inner" : ""}" ${open === null ? ""
-  : `data-sub="${esc(unit.id)}"`}>${named(unit.state, itemLink(unit), unit.name, unit.description, open)}
+function unitRow(unit, open = null, inner = false) {
+  const key = `${unit.kind}:${unit.id}`;
+  const nested = open === null ? "" : `data-sub="${esc(unit.id)}"`;
+  return `<div class="panel-row ${inner ? "panel-inner" : ""}" ${nested}>${named(unit.state, itemLink(unit), unit.name, unit.description, open)}
   <span class="muted">${dockerDown() ? "" : esc(unit.state.label)}</span>
-  <span class="panel-actions">${openButton(unit.links, `${unit.kind}:${unit.id}`)}${fileButtons(unit)}</span></div>`;
+  <span class="panel-actions">${openButton(unit.links, key)}${fileButtons(unit)}</span></div>`;
+}
 
 // What an item runs itself (an add-on's services, a playground's apps and seed), then what comes with it: the setups
 // a playground includes, each opening on its add-ons, and the add-ons an add-on needs, a setup groups or a playground
@@ -268,6 +280,28 @@ function sourceOrder(entries) {
 }
 
 // `noun` names what a row is, as the header of its first column
+// Why the item of the catalog cannot run on this machine, in the words the server refuses with (contribute.use_catalog_version): what its
+// verdict says, the catalogs it lacks, a level this Lab does not read. "" when it can. The personal copy is the one that works until then.
+function cannotRun(other) {
+  const why = [...(other?.blocked?.reasons || [])], lacks = (other?.needs_catalogs || []).map((need) => need.name || need.id);
+  if (lacks.length) why.push(`Needs ${lacks.join(", ")}`);
+  if (other?.compat === "new") why.push("Needs a newer Gravitee Lab");
+  else if (other?.compat === "old") why.push("Written for an older Gravitee Lab");
+  return why.join("; ");
+}
+
+// Where an add-on or a setup runs: This machine or a place of a platform it can go to, each a choice of its own; one it cannot
+// go to says why. The one it runs on now says so.
+function runOn(x) {
+  if (x.kind === "playground" || !deploys(x)) return [];
+  const here = chosenPlace(x)?.id || MACHINE;
+  const entry = (id, name, why = "") => ({ label: `Run on ${name}`, hint: here === id ? "Current" : "", disabled: !!why,
+    reason: why, onSelect: () => { keepItemPlace(x, id); store.notify(); } });
+  return [{ separator: true }, entry(MACHINE, THIS_MACHINE.name),
+    ...placesOf().map((place) => entry(place.id, place.name, whyNot(x, place) || (goes(x, place) ? "" : "Cannot run there"))),
+    { separator: true }];
+}
+
 function list(kind, title, noun) {
   // Starred or not is chosen once for each list: it is the same at the next visit
   const STARRED = `list-starred:${kind}`;
@@ -291,14 +325,21 @@ function list(kind, title, noun) {
   // `stuck`: the row's start warning (startWarning)
   function actions(x, stuck) {
     // A playground's row opens its page, in every state. An add-on or a setup with a running container opens its consoles
-    const open = kind === "playground" ? `<a class="btn" href="#/playgrounds/${esc(x.id)}" aria-label="Open ${esc(x.name)}">Open</a>`
-      : x.up ? openButton(x.links, `${kind}:${x.id}`, { text: true }) : "";
+    let open = "";
+    if (kind === "playground") {
+      open = `<a class="btn" href="#/playgrounds/${esc(x.id)}" aria-label="Open ${esc(x.name)}">Open</a>`;
+    } else if (x.up) {
+      open = openButton(x.links, `${kind}:${x.id}`, { text: true });
+    }
     // The warning has its slot just before the Start, kept when it is empty, so that every row's buttons stand in the same places.
     // Add-ons and playgrounds have settings, setups none: a row without keeps the slot of the key, as it keeps the
     // menu's when that has nothing to offer
+    const label = `More for ${x.name}`;
+    const menu = more(x).length
+      ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(label)}" aria-haspopup="true">${icon("more")}</button>` : GAP;
     return `${open}<span class="warn-slot">${stuck ? stuck.html : ""}</span>${itemButton(x)}
       <span class="row-icons">${fileButtons(x, kind !== "setup")}
-        ${more(x).length ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(`More for ${x.name}`)}" aria-haspopup="true">${icon("more")}</button>` : GAP}</span>`;
+        ${menu}</span>`;
   }
 
   // Six cells, in the order of the header. After the name its star (a hollow one shows on hover, in its place: nothing moves),
@@ -433,22 +474,13 @@ function list(kind, title, noun) {
 
   // --- Actions ---------------------------------------------------------------------
 
-  // Why the item of the catalog cannot run on this machine, in the words the server refuses with (contribute.use_catalog_version): what its
-  // verdict says, the catalogs it lacks, a level this Lab does not read. "" when it can. The personal copy is the one that works until then.
-  function cannotRun(other) {
-    const why = [...(other?.blocked?.reasons || [])], lacks = (other?.needs_catalogs || []).map((need) => need.name || need.id);
-    if (lacks.length) why.push(`Needs ${lacks.join(", ")}`);
-    if (other?.compat === "new") why.push("Needs a newer Gravitee Lab");
-    else if (other?.compat === "old") why.push("Written for an older Gravitee Lab");
-    return why.join("; ");
-  }
-
   // The item of this machine that a catalog now holds too (the same name and services): its copy goes and the catalog's is used, with the
   // settings and what it created. Held while either runs, as the server holds it, and refused while the catalog's cannot run here (it
   // is blocked, needs a catalog, or needs another level of the Lab): the server says that first, so does this.
   function twin(x) {
     const other = store.item(kind, x.twin.id), wait = store.offline ? store.wait() : "";
-    const why = wait || cannotRun(other) || (x.on || x.up ? `Turn off ${x.name} first` : other?.on || other?.up ? `Turn off ${other.name} first` : "");
+    const running = [x, other].find((item) => item?.on || item?.up);
+    const why = wait || cannotRun(other) || (running ? `Turn off ${running.name} first` : "");
     return { label: x.twin.copy ? "Back to the catalog version" : "Use the catalog version", disabled: !!why, reason: why, onSelect: () => useCatalogVersion(x) };
   }
 
@@ -464,18 +496,6 @@ function list(kind, title, noun) {
       toast(err.message, true);
     }
     store.refresh();
-  }
-
-  // Where an add-on or a setup runs: This machine or a place of a platform it can go to, each a choice of its own; one it cannot
-  // go to says why. The one it runs on now says so.
-  function runOn(x) {
-    if (x.kind === "playground" || !deploys(x)) return [];
-    const here = chosenPlace(x)?.id || MACHINE;
-    const entry = (id, name, why = "") => ({ label: `Run on ${name}`, hint: here === id ? "Current" : "", disabled: !!why,
-      reason: why, onSelect: () => { keepItemPlace(x, id); store.notify(); } });
-    return [{ separator: true }, entry(MACHINE, THIS_MACHINE.name),
-      ...placesOf().map((place) => entry(place.id, place.name, whyNot(x, place) || (goes(x, place) ? "" : "Cannot run there"))),
-      { separator: true }];
   }
 
   function more(x) {

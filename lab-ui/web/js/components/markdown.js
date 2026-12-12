@@ -10,7 +10,7 @@ import { actionOf, inTab, isLook } from "../workspace/split.js";
 // The user name of an account link, `account:<username>`, as a playground's `accounts` write it; null for any other address
 const USERNAME = /^[A-Za-z0-9][\w.@+-]{0,127}$/;
 function accountOf(href) {
-  const found = typeof href === "string" ? href.match(/^account:(.*)$/s) : null;
+  const found = typeof href === "string" ? /^account:(.*)$/s.exec(href) : null;
   return found && USERNAME.test(found[1]) ? found[1] : null;
 }
 
@@ -87,7 +87,7 @@ function withActions(page) {
 function accountNamed(accounts, name, title) {
   const same = name ? accounts.filter((a) => a.username === name) : [];
   const named = same.filter((a) => a.for === title);
-  if (!(same.length > 1)) return same[0] || null;
+  if (same.length <= 1) return same[0] || null;
   if (named.length === 1) return named[0];
   return null;
 }
@@ -102,9 +102,11 @@ function withAccounts(page, accounts) {
     const name = accountOf(href);
     const account = accountNamed(accounts, name, link.getAttribute("title") || "");
     const card = Object.assign(document.createElement("span"), { className: "guide-account" });
-    card.innerHTML = `${icon("login")}<span class="guide-account-name"></span>` + (account
+    const fallback = name ? `<span class="pg-cred"><code>${esc(name)}</code></span>` : "";
+    const credentials = account
       ? credHtml(account.username, "User") + credHtml(account.password, "Password") + credHtml(account.key, "Key")
-      : name ? `<span class="pg-cred"><code>${esc(name)}</code></span>` : "");
+      : fallback;
+    card.innerHTML = `${icon("login")}<span class="guide-account-name"></span>${credentials}`;
     card.querySelector(".guide-account-name").append(...link.childNodes);
     link.replaceWith(card);
   }

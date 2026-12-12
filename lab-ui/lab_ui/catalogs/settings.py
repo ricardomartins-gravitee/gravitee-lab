@@ -20,7 +20,6 @@ that is shown is cut and stripped of control characters. Python 3.9, standard li
 
 import argparse
 import base64
-import binascii
 import copy
 import json
 import os
@@ -595,7 +594,7 @@ class _Audit:
             return Standard(None, None, refusal(reply) if reply.code != 200 else "it cannot be read")
         try:
             return parse_standard(json.loads(base64.b64decode(body["content"]).decode("utf-8")))
-        except (ValueError, binascii.Error, RecursionError):      # a contributor's file: brackets nested deeper than Python reads
+        except (ValueError, RecursionError):      # a contributor's file: brackets nested deeper than Python reads
             return Standard(None, None, "it is not JSON")
 
     def ruleset_fix(self, key: str):
@@ -1295,7 +1294,7 @@ class _Audit:
         reply = self.detail(item["id"])
         if reply.code != 200:
             return self.unreadable(id, reply)
-        live = [rule for rule in map(as_dict, as_list(as_dict(reply.body).get("rules")))]
+        live = list(map(as_dict, as_list(as_dict(reply.body).get("rules"))))
         unmet = []
         for rule in map(as_dict, template["rules"]):
             instances = [as_dict(r.get("parameters")) for r in live if r.get("type") == rule.get("type")]
@@ -1517,6 +1516,11 @@ def fix_lines(fix) -> List[str]:
     return [f"{req['method']} {req['path']}" for req in fix] if isinstance(fix, list) else []
 
 
+def _render_fix(fix):
+    for number, line in enumerate(fix_lines(fix)):
+        yield ("           fix: " if number == 0 else "                ") + line
+
+
 def render(findings) -> str:
     """The audit as a table."""
     repo, about, level = getattr(findings, "repo", ""), getattr(findings, "about", ""), getattr(findings, "level", None)
@@ -1526,10 +1530,8 @@ def render(findings) -> str:
         lines.append(f"  {finding.status:<6} {finding.id:<{width}} {finding.title}")
         if finding.now and finding.status != OK:
             lines.append(f"           {'why' if finding.status == NA else 'now'}: {finding.now}")
-        if finding.status not in (FAIL, WARN, MANUAL):
-            continue
-        for number, line in enumerate(fix_lines(finding.fix)):
-            lines.append(("           fix: " if number == 0 else "                ") + line)
+        if finding.status in (FAIL, WARN, MANUAL):
+            lines.extend(_render_fix(finding.fix))
     lines.append("Summary: " + ", ".join(f"{number} {status}" for status, number in summary(findings).items()))
     return "\n".join(lines)
 

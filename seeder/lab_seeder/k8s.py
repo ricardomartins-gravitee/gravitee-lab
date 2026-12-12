@@ -122,7 +122,7 @@ def identity(doc):
 
 
 def label(doc):
-    api_version, kind, namespace, name = identity(doc)
+    _, kind, namespace, name = identity(doc)
     return f"{kind} {namespace + '/' if namespace else ''}{name}"
 
 

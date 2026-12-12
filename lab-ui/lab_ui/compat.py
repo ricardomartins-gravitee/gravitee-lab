@@ -254,6 +254,9 @@ def merged(sets, passed, keys=None):
 
 
 TESTED = re.compile(r"^ {2}tested:[^\n]*\n(?:(?: {4}[^\n]*|[ \t]*)\n)*", re.M)
+TESTED_HEADER = re.compile(r" {2}tested:[ \t]*(?:#.*)?")
+TESTED_ENTRY = re.compile(r" {4}[- ] [A-Z][A-Z0-9_]*: .*")
+TESTED_COMMENT = re.compile(r" {4}#.*")
 KEY = re.compile(r"^ {2}[A-Za-z_][A-Za-z0-9_-]*:", re.M)
 
 
@@ -285,6 +288,13 @@ def _block(sets, order=()):
     return "\n".join(lines) + "\n"
 
 
+def _tested_block(block):
+    """Validate each line of the indentation-sensitive tested block captured by TESTED."""
+    header, *lines = block.split("\n")
+    return TESTED_HEADER.fullmatch(header) is not None and all(
+        not line.strip(" \t") or TESTED_ENTRY.fullmatch(line) or TESTED_COMMENT.fullmatch(line) for line in lines)
+
+
 def write(text, sets):
     """The compose file of a playground (`text`) with `tested` saying `sets`: the block replaced where it is, or put after
     `requires`, at the end of `x-gravitee`. ValueError for a file this does not write the way a person would read it: line ends
@@ -306,7 +316,7 @@ def write(text, sets):
     found = TESTED.search(body)
     if found:
         block = found.group(0)
-        if re.match(r"[ \t]*-", body[found.end():]) or not re.fullmatch(r" {2}tested:[ \t]*(?:#[^\n]*)?\n(?: {4}[- ] [A-Z][A-Z0-9_]*: [^\n]*\n|[ \t]*\n| {4}#[^\n]*\n)*", block):
+        if re.match(r"[ \t]*-", body[found.end():]) or not _tested_block(block):
             raise ValueError("its tested is not a list of sets indented under its key")
         order = list(dict.fromkeys(re.findall(r"^ {4}[ -] ([A-Z][A-Z0-9_]*):", block, re.M)))
         trailing = block[len(block.rstrip("\n")) + 1:] if block.endswith("\n\n") else ""

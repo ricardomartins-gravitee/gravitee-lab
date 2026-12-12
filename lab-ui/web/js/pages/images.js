@@ -8,7 +8,8 @@ import { runJob, runPlatform, busy, confirmApply, savedOnly } from "../activity/
 import { Combo } from "../components/combo.js";
 
 // What can be typed as a registry: a host or a namespace, then a path, as the server checks it when it saves
-const REGISTRY = /^[a-z0-9]+([._-][a-z0-9]+)*(:\d+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)*$/;
+const REGISTRY_SEGMENT = /[a-z0-9]+(?:[._-][a-z0-9]+)*/;
+const REGISTRY = new RegExp(String.raw`^${REGISTRY_SEGMENT.source}(?::\d+)?(?:/${REGISTRY_SEGMENT.source})*$`);
 const TAG = /^[A-Za-z0-9._-]+$/;   // what can be typed as a tag
 const PER_GROUP = 80;   // the tags of a group listed until a search finds the others
 
@@ -204,7 +205,7 @@ function status(c) {
 function registryCell(c) {
   if (!c.registry_key) return `<span class="field-text source-label">${esc(c.source)}</span>`;
   const follow = followOf(c), registry = regOf(c), shared = sharesRegistry(c, follow) ? follow : null;
-  return `<button class="combo-btn ${valueOf(c.registry_key) !== c.registry ? "changed" : ""}" data-registry data-tip="${fieldTip(registry, shared)}">
+  return `<button class="combo-btn ${valueOf(c.registry_key) === c.registry ? "" : "changed"}" data-registry data-tip="${fieldTip(registry, shared)}">
     <span class="source-label">${esc(registryName(registry))}</span>${shared ? sameAs(shared) : ""}${icon("chevron")}</button>`;
 }
 
@@ -220,7 +221,7 @@ function row(c) {
         ${sub ? `<div class="list-sub"><span data-tip="${esc(sub)}" data-tip-cut>${esc(sub)}</span></div>` : ""}</td>
       <td>${registryCell(c)}</td>
       <td>${status(c)}</td>
-      <td><button class="combo-btn ${valueOf(c.version_key) !== c.version ? "changed" : ""}" data-version data-tip="${fieldTip(verOf(c), follow)}">${version}${follow ? sameAs(follow) : ""}${icon("chevron")}</button>
+      <td><button class="combo-btn ${valueOf(c.version_key) === c.version ? "" : "changed"}" data-version data-tip="${fieldTip(verOf(c), follow)}">${version}${follow ? sameAs(follow) : ""}${icon("chevron")}</button>
         <div class="registry-under">${registryCell(c)}</div></td>
     </tr>`;
 }
@@ -416,8 +417,9 @@ function refocusField(c, field) {
 // A component that is on takes its images from Azure, the draft's registry included: a login is needed to pull them.
 // The server names the registry for any Azure one in the files, a default or what is off too. What is saved is the
 // server's to say (`azure_in_use`); a draft is only known here.
-const azureInUse = () => (!dirty() ? images.azure_in_use
-  : images.components.some((c) => c.enabled && (regOf(c) || "").split("/")[0].endsWith(".azurecr.io")));
+const azureInUse = () => (dirty()
+  ? images.components.some((c) => c.enabled && (regOf(c) || "").split("/")[0].endsWith(".azurecr.io"))
+  : images.azure_in_use);
 
 const VARIANT_LABELS = new Map([["all", "All"], ["default", "Plain"]]);
 

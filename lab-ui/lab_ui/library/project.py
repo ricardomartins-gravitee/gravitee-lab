@@ -39,7 +39,7 @@ LICENSE_LABEL = "io.gravitee.license"   # `required` on a service that exits wit
 CONSOLE_LABEL = re.compile(r"io\.gravitee\.console\.([a-z0-9-]+)\.(name|url|legacy|username|password)")
 # A step of a guide, "## 1. Semantic caching", and the line that opens or closes a fenced block, as the page reads them
 # (guidePages in js/pages/playground.js): a heading inside a block is code
-STEP = re.compile(r"## +([0-9]+)\.")
+STEP = re.compile(r"## +((?a:\d+))\.")
 FENCE = re.compile(r"\s*(?:```|~~~)")
 URL_PORT = re.compile(r"\w+://[^/:]+:(\d+)")
 BROUGHT = {"addon": "needs", "setup": "members", "playground": "addons"}   # where a unit lists what it brings
@@ -2191,7 +2191,7 @@ def staged_unknown(ns):
     if held is None:
         return []
     units = staged_units(ns)
-    screen, _, screened, unreadable = _screen_units(units)
+    _, _, screened, unreadable = _screen_units(units)
     live = loaded()[1]
     own_bad, bad, clean = _staged_world(units, screened, unreadable, live)
 

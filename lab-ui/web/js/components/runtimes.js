@@ -10,6 +10,40 @@ const CLEANUP = {
   delete: { label: "Delete sandbox and data", hint: "Permanently deletes this sandbox and all its data" },
 };
 
+async function cleanup(row, operation) {
+  try {
+    const path = `/api/runtimes/${row.id}/cleanup`;
+    const plan = await api(path, { operation, check: true });
+    const { label: title, hint } = CLEANUP[operation];
+    const rows = Object.entries(plan.removes).filter(([, values]) => values.length).map(([kind, values]) => ({ label: `Deletes ${kind === "runtime" ? "sandbox" : kind}`, items: values }));
+    rows.push({ label: "Keeps", items: plan.keeps, note: true });
+    if (!(await effectsDialog({ title: `${title}: ${row.name}`, options: [{ value: true, rows, sub: hint }], action: () => title, danger: () => operation !== "containers" }))) return;
+    if (operation !== "containers" && !(await confirmDialog({ title: `${title}: ${row.name}`,
+      text: `${hint}. The source playground, shared platform and other sandboxes stay.`,
+      action: title, word: "delete", danger: true }))) return;
+    runJob(async () => {
+      const job = await api(path, { operation, fingerprint: plan.fingerprint });
+      toast(`Cleanup started for ${row.name}`);
+      return job;
+    }, { key: `playground:${row.id}`, verb: "delete", quiet: true });
+    store.notify();
+  } catch (error) { toast(error.message, true); }
+}
+
+function details(row) {
+  const rows = [{ label: "Containers", items: row.containers.map((c) => `${c.name}: ${c.state}`) },
+    { label: "CPU", items: row.cpu_percent == null ? [] : [`${row.cpu_percent}%`] },
+    { label: "Memory", items: row.memory_bytes == null ? [] : [size(row.memory_bytes)] },
+    { label: "Ports", items: row.ports || [] },
+    { label: "Volumes", items: row.volumes.map((v) => `${v.name}: ${size(v.bytes)}`) },
+    { label: "Sandbox files", items: row.folder ? [`${row.folder}: ${size(row.local_bytes)}`] : [] },
+    { label: "Captured versions", items: Object.entries(row.versions || {}).map(([key, value]) => `${key}: ${value}`) },
+    { label: "Captured images", items: (row.images || []).map((image) => `${image.service}: ${image.reference} (${image.id})`) },
+    { label: "Prepared", items: row.prepared_at ? [new Date(row.prepared_at).toLocaleString()] : [] },
+    { label: "Problem", items: row.problem ? [row.problem] : [] }];
+  effectsDialog({ title: row.name, options: [{ value: true, rows: rows.map((row) => ({ ...row, note: true })) }], action: () => "Close" });
+}
+
 export function runtimePanel(root, playground = null, { heading = true, current = null } = {}) {
   let model = null, visible = false, reading = false, pending = false, serial = 0, signature = "", failure = "";
   let measured = null, measuring = false, storageFailure = "";
@@ -184,43 +218,9 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     runJob(() => api(`/api/runtimes/${row.id}/${operation}`, {}), { key: `playground:${row.id}`, verb: operation });
   }
 
-  async function cleanup(row, operation) {
-    try {
-      const path = `/api/runtimes/${row.id}/cleanup`;
-      const plan = await api(path, { operation, check: true });
-      const { label: title, hint } = CLEANUP[operation];
-      const rows = Object.entries(plan.removes).filter(([, values]) => values.length).map(([kind, values]) => ({ label: `Deletes ${kind === "runtime" ? "sandbox" : kind}`, items: values }));
-      rows.push({ label: "Keeps", items: plan.keeps, note: true });
-      if (!(await effectsDialog({ title: `${title}: ${row.name}`, options: [{ value: true, rows, sub: hint }], action: () => title, danger: () => operation !== "containers" }))) return;
-      if (operation !== "containers" && !(await confirmDialog({ title: `${title}: ${row.name}`,
-        text: `${hint}. The source playground, shared platform and other sandboxes stay.`,
-        action: title, word: "delete", danger: true }))) return;
-      runJob(async () => {
-        const job = await api(path, { operation, fingerprint: plan.fingerprint });
-        toast(`Cleanup started for ${row.name}`);
-        return job;
-      }, { key: `playground:${row.id}`, verb: "delete", quiet: true });
-      store.notify();
-    } catch (error) { toast(error.message, true); }
-  }
-
   function navigate(id) {
     root.closest("dialog[open]")?.close();
     router.go(`#/playgrounds/${id}`);
-  }
-
-  function details(row) {
-    const rows = [{ label: "Containers", items: row.containers.map((c) => `${c.name}: ${c.state}`) },
-      { label: "CPU", items: row.cpu_percent == null ? [] : [`${row.cpu_percent}%`] },
-      { label: "Memory", items: row.memory_bytes == null ? [] : [size(row.memory_bytes)] },
-      { label: "Ports", items: row.ports || [] },
-      { label: "Volumes", items: row.volumes.map((v) => `${v.name}: ${size(v.bytes)}`) },
-      { label: "Sandbox files", items: row.folder ? [`${row.folder}: ${size(row.local_bytes)}`] : [] },
-      { label: "Captured versions", items: Object.entries(row.versions || {}).map(([key, value]) => `${key}: ${value}`) },
-      { label: "Captured images", items: (row.images || []).map((image) => `${image.service}: ${image.reference} (${image.id})`) },
-      { label: "Prepared", items: row.prepared_at ? [new Date(row.prepared_at).toLocaleString()] : [] },
-      { label: "Problem", items: row.problem ? [row.problem] : [] }];
-    effectsDialog({ title: row.name, options: [{ value: true, rows: rows.map((row) => ({ ...row, note: true })) }], action: () => "Close" });
   }
 
   root.addEventListener("click", (event) => {

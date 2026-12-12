@@ -536,21 +536,21 @@ def _environment_findings(folder, variables, found=None):
     replaced, ENV_ID and ENV_NAME given): the problems the files have with one another. They are added to `found` as they
     come, so that a caller that stops on a file of a shape nobody expected keeps those that came before it."""
     found = [] if found is None else found
-    id = folder.name
+    folder_id = folder.name
     rendered, says, specs = _reader(folder, variables, found)
 
     path = folder / "environment.yaml"
     if not _present(path):
         found.append(("environment.yaml", "missing"))
         return found
-    identity = rendered(path, {"ENV_ID": id})
-    if identity.get("id") != id:
-        says(path, f"id is {_brief(identity.get('id'), quoted=True)}, the folder is {id!r}")
+    identity = rendered(path, {"ENV_ID": folder_id})
+    if identity.get("id") != folder_id:
+        says(path, f"id is {_brief(identity.get('id'), quoted=True)}, the folder is {folder_id!r}")
     if not identity.get("name"):
         says(path, "name is missing")
-    if not re.fullmatch(r"[a-z0-9-]+", id) or id in ("default", "local"):
+    if not re.fullmatch(r"[a-z0-9-]+", folder_id) or folder_id in ("default", "local"):
         says(path, "an environment is named with lowercase letters, digits and dashes, and is not `local` or the platform's own")
-    given = {"ENV_ID": id, "ENV_NAME": identity.get("name") or ""}
+    given = {"ENV_ID": folder_id, "ENV_NAME": identity.get("name") or ""}
     hrids = _people(folder, given, rendered, says, specs)
     apis, cross_ids, definitions = {}, set(), []
     for path in specs("apis", suffixes=(JSON_SUFFIX,)):

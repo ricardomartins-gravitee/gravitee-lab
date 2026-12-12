@@ -248,7 +248,8 @@ def remove(uid, project=None):
         if ran:
             addon = gateway_addon(project, record["kind"])
             envfiles.write(addon["env_file"], {addon["gateway"]["token"]: None})
-    _refused.difference_update([item for item in list(_refused) if item[0] == uid])
+    # Requests can add a refused credential while an environment is being cleared.
+    _refused.difference_update(item for item in _refused.copy() if item[0] == uid)
     _forget_records(uid)
     return {}
 

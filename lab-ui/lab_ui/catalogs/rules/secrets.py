@@ -70,7 +70,7 @@ _RUN = re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]{38,}")
 _URL = re.compile(r"://([^/\s:@]*):((?!\$[A-Za-z_{])(?:(?!\$\{)[^/\s@]){3,})@")
 _ALLOW = re.compile(r"(?i)gitleaks:allow|pragma:\s{0,3}allowlist\s{1,3}(?:nextline\s{1,3})?secret|trufflehog:ignore|"
                     r"secretlint-disable")
-_REFERENCE = re.compile(r"\$(?:\{|[A-Za-z_])")
+_REFERENCE = re.compile(r"\$[{A-Za-z_]")
 _ENV_ASSIGNMENT = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")   # a setting's name
 # Each pattern with the literals one of which every match holds

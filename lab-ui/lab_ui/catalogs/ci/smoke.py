@@ -68,7 +68,7 @@ SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # `error while interpolating services.web.environment.TOKEN: required variable TOKEN is missing a value: set TOKEN`) after its own
 # `Cannot be read: `. Anchored at the start and with the variable a plain name, so that a name in a stranger's file that happens to
 # spell the words inside another error cannot make a unit that does not load look like one that only lacks a setting
-NEEDS_SETTING = re.compile(r"Cannot be read: error while interpolating \S{1,300}: required variable [A-Za-z_][A-Za-z0-9_]* is missing a value")
+NEEDS_SETTING = re.compile(r"Cannot be read: error while interpolating \S{1,300}: required variable [A-Za-z_](?a:\w*) is missing a value")
 # What `up` says when an image is neither here nor to be had: the machine's registry access, not the unit's health
 NO_IMAGE = re.compile(r"pull access denied|manifest unknown|no matching manifest|toomanyrequests|failed to resolve reference|"
                       r"repository does not exist|image .{1,200} not found|No such image|failed to pull|error pulling image", re.I)

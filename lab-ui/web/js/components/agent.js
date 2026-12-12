@@ -18,9 +18,12 @@ export const forAgent = (prompt) => (store.state?.agent?.note ? `${prompt} ${sto
 export function agentLinks(prompt, folder) {
   const text = encodeURIComponent(prompt), dir = folder ? encodeURIComponent(folder) : "";
   const cursor = encodeURIComponent(folder ? `${prompt} Work in ${folder}.` : prompt);
+  const directory = (field) => dir ? `&${field}=${dir}` : "";
+  const claude = link(`claude://code/new?q=${text}${directory("folder")}`, "claude", "Open in Claude app");
+  const cli = prompt.length <= CLI_LIMIT
+    ? link(`claude-cli://open?q=${text}${directory("cwd")}`, "terminal", "Open in Claude Code", "Claude Code, in a terminal") : "";
   return `<button type="button" class="btn" data-copy="${esc(prompt)}">Copy prompt</button>`
-    + link(`claude://code/new?q=${text}${dir ? `&folder=${dir}` : ""}`, "claude", "Open in Claude app")
-    + (prompt.length <= CLI_LIMIT ? link(`claude-cli://open?q=${text}${dir ? `&cwd=${dir}` : ""}`, "terminal", "Open in Claude Code", "Claude Code, in a terminal") : "")
-    + link(`codex://new?prompt=${text}${dir ? `&path=${dir}` : ""}`, "openai", "Open in Codex")
+    + claude + cli
+    + link(`codex://new?prompt=${text}${directory("path")}`, "openai", "Open in Codex")
     + link(`cursor://anysphere.cursor-deeplink/prompt?text=${cursor}`, "cursor", "Open in Cursor");
 }

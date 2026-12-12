@@ -258,8 +258,8 @@ function body(p) {
   if (!check) return `<div class="plat-table" aria-busy="true">${bare()}</div>`;
   if (check.state !== "ok") return check.stale ? problem(p, check, true) + table(p, check) + gateways(p, check) : problem(p, check);
   if (!check.environments.length) {
-    return `<div class="plat-notice">${noticeHtml({ tone: "calm", title: "No environment in this account",
-      action: `<button class="btn" data-recheck="${esc(p.id)}">Check again</button>` })}</div>`;
+    const action = `<button class="btn" data-recheck="${esc(p.id)}">Check again</button>`;
+    return `<div class="plat-notice">${noticeHtml({ tone: "calm", title: "No environment in this account", action })}</div>`;
   }
   return table(p, check) + gateways(p, check);
 }
@@ -366,7 +366,9 @@ function poll() {
   const was = working;
   working = (platforms || []).some(gatewayJob);
   for (const p of platforms || []) {
-    const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0, every = n <= FAST ? 1 : n < SLOW ? 2 : 6;
+    const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0;
+    let every = 1;
+    if (n > FAST) every = n < SLOW ? 2 : 6;
     if (n) waits.set(p.id, n);
     else waits.delete(p.id);
     if (n === SLOW) draw();   // it has waited long enough to be said

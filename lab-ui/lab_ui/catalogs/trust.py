@@ -495,7 +495,7 @@ class _Lex:
             elif char in "]}":
                 self.depth, i = max(self.depth - 1, 0), i + 1
                 self.cut()
-            elif char == ",":
+            elif char == "," or (char in "-?" and (i + 1 >= n or line[i + 1] in " \t")):
                 i += 1
                 self.cut()
             elif char == ":" and (i + 1 >= n or line[i + 1] in " \t,[]{}" or json):
@@ -504,9 +504,6 @@ class _Lex:
                 else:
                     self.odd = True
                 self.last, i = None, i + 1
-            elif char in "-?" and (i + 1 >= n or line[i + 1] in " \t"):
-                i += 1
-                self.cut()
             elif char in "\"'":
                 self.quote, self.pieces, i = char, [], i + 1
             elif char in "|>":
@@ -959,7 +956,10 @@ def overlays(raw, core_names, included=()):
 # What a text writes as the empty value of an environment variable, a line at a time: `NAME: ""`, `NAME: ''` and `- NAME=`,
 # with or without quotes round the name. Compose gives the container that empty string and reads nothing from the shell;
 # `- NAME` and `NAME:` have no value, so the shell and the .env files give it one.
-_EMPTY = re.compile(r"""[ \t]*(?:-[ \t]+)?(["']?)([A-Za-z_][\w.-]*)(?:\1[ \t]*:[ \t]*(?:""|'')|=\1)[ \t]*(?:(?<=[ \t])#.*)?""")
+_ENV_NAME = r"""[ \t]*(?:-[ \t]+)?(["']?)([A-Za-z_][\w.-]*)"""
+_ENV_COMMENT = r"[ \t]*(?:(?<=[ \t])#.*)?"
+_EMPTY_MAPPING = re.compile(_ENV_NAME + r"""\1[ \t]*:[ \t]*(?:""|'')""" + _ENV_COMMENT)
+_EMPTY_LIST = re.compile(_ENV_NAME + r"=\1" + _ENV_COMMENT)
 _WORD = re.compile(r"[\w.-]+")
 
 
@@ -973,7 +973,7 @@ def _written_empty(texts):
         for line in unescaped(text).split("\n"):
             if line.lstrip(" \t").startswith("#"):
                 continue
-            found = _EMPTY.fullmatch(line)
+            found = _EMPTY_MAPPING.fullmatch(line) or _EMPTY_LIST.fullmatch(line)
             if found:
                 empty.add(found.group(2))
             else:

@@ -67,7 +67,8 @@ function renderHealth() {
   const state = store.state, sandboxes = $("#sandbox-health");
   const running = store.offline || store.error || state?.docker.error ? 0
     : Object.values(state?.runtime_scopes || {}).filter((scope) => scope.running).length;
-  const summary = running ? `${running} ${running === 1 ? "sandbox" : "sandboxes"} running` : "";
+  const noun = running === 1 ? "sandbox" : "sandboxes";
+  const summary = running ? `${running} ${noun} running` : "";
   sandboxes.hidden = !summary;
   $("#sandbox-health-text").textContent = summary;
   sandboxes.dataset.tip = summary;
@@ -93,13 +94,13 @@ let applying = [];   // what the Apply notice named last: it names it alone whil
 
 // The pages whose head has the platform's Start: the Containers' and the Dashboard's, which draw one head; the banner leaves its Start
 // notice out there. Its Apply notice is left out on Containers alone (lab())
-const PLATFORM_HEAD = ["stack", "dashboard"];
+const PLATFORM_HEAD = new Set(["stack", "dashboard"]);
 
 // The pages with a Start of their own that runs the platform: those, a playground's page, whose Start brings the
 // platform with the playground, and Logs while nothing runs
 function ownStart() {
   const id = router.current?.page.id;
-  return PLATFORM_HEAD.includes(id) || id === "runtimes" || id === "playground" || (id === "logs" && offersStart());
+  return PLATFORM_HEAD.has(id) || id === "runtimes" || id === "playground" || (id === "logs" && offersStart());
 }
 
 // What the notices about Docker offer: the machine's checks, each with its fix
@@ -179,7 +180,9 @@ export function renderShell() {
   const job = store.offline ? null : state.job, busy = !!job && !job.done, canceled = job?.error === "Canceled";
   const activity = $("#activity");
   activity.hidden = !job || (job.done && job.ok);
-  activity.className = "activity meter" + (job ? (busy ? " running" : job.ok || canceled ? "" : " failed") : "");
+  activity.className = "activity meter";
+  activity.classList.toggle("running", busy);
+  activity.classList.toggle("failed", Boolean(job && job.done && !job.ok && !canceled));
   $("#activity-text").textContent = activity.hidden ? "" : jobTitle(job);
   if (activity.hidden) {
     delete activity.dataset.tip;

@@ -263,7 +263,7 @@ function renderEnv() {
   const env = envs.get(current), licenseVar = store.state?.platform.license_var;
   const row = (v, secret, what) => {
     const value = env.values[v.key], id = `env-${esc(v.key)}`;
-    return `<div class="env-row ${value !== env.saved[v.key] ? "changed" : ""}" data-key="${esc(v.key)}">
+    return `<div class="env-row ${value === env.saved[v.key] ? "" : "changed"}" data-key="${esc(v.key)}">
       <label for="${id}">${what ? `<span class="env-what">${esc(what)}</span>` : ""}<code class="env-key" data-tip="${esc(v.key)}" data-tip-cut>${esc(v.key)}</code></label>
       <div class="search ${secret ? "masked" : ""}">
         <input id="${id}" value="${esc(value)}" placeholder="${esc(v.default || "Not set")}" ${v.required ? "required" : ""} spellcheck="false" autocomplete="off" data-1p-ignore>
@@ -394,7 +394,7 @@ function renderState() {
   const checking = !env && (validating > 0 || text(doc) !== doc.checked);
   const invalid = env ? !$("#env-form").checkValidity() : checking || doc.problems.some((p) => p.severity === "error");
   // Applying closes the popup: the edits of another file would be left behind, neither saved nor applied
-  const [other] = unsavedPaths().filter((path) => path !== current);
+  const other = unsavedPaths().find((path) => path !== current);
   $("#editor-dirty").hidden = !changed;
   $("#editor-readonly").hidden = !locked;
   setOff(discard, !changed || !!locked, locked ? locked.reason : "No changes", "Back to the saved file");
@@ -455,8 +455,11 @@ function renderProblems() {
     status.innerHTML = `${icon("check")}Valid${warnings}`;
   }
   panel.hidden = !doc.problems.length;
-  panel.innerHTML = doc.problems.map((p, i) => `<button class="problem ${esc(p.severity)}" data-i="${i}">${icon("alert")}
-    <span class="where">${p.line ? `Ln ${p.line}` : ""}</span><span>${esc(p.message)}</span></button>`).join("");
+  panel.innerHTML = doc.problems.map((p, i) => {
+    const location = p.line ? `Ln ${p.line}` : "";
+    return `<button class="problem ${esc(p.severity)}" data-i="${i}">${icon("alert")}
+    <span class="where">${location}</span><span>${esc(p.message)}</span></button>`;
+  }).join("");
 }
 
 // The check starts once typing pauses; what is typed is said to be checked from the first key

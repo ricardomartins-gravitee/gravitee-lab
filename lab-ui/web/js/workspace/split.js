@@ -122,7 +122,7 @@ export function located(tab, origin, data) {
 // The id an action link of the guide names, `action:<id>` with an id of 1 to 64 lowercase letters, digits and hyphens; null for
 // any other link or for an id that is none
 export function actionOf(href) {
-  const found = typeof href === "string" ? href.match(/^action:(.*)$/s) : null;
+  const found = typeof href === "string" ? /^action:(.*)$/s.exec(href) : null;
   return found && ACTION_ID.test(found[1]) ? found[1] : null;
 }
 

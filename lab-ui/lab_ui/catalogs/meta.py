@@ -262,6 +262,20 @@ def value(text, key):
     return None
 
 
+def _line_value_end(text, at, end):
+    """Locate an inline YAML value while keeping its comment and the rest of the block."""
+    line_end = text.find("\n", at, end)
+    line_end = end if line_end < 0 else line_end
+    comment = re.search(r"[ \t]#", text[at:line_end])
+    value_end = at + comment.start() if comment else line_end
+    if text[value_end - 1:value_end] == "\r":
+        value_end -= 1
+    under = (line.strip() for line in text[line_end:end].split("\n"))
+    if not text[at:value_end].strip() or any(line and not line.startswith("#") for line in under):
+        return None
+    return value_end
+
+
 def replaced(text, key, literal, name="x-gravitee"):
     """The text with the value of `key` in the block `name` written as `literal` (a scalar as YAML reads it: a number, say), what
     follows it on its line (a comment, the end of the line) kept; None when the block has no such key, or says it in a way this
@@ -272,18 +286,9 @@ def replaced(text, key, literal, name="x-gravitee"):
         return None
     start, end = found[0]
     at = _key(text, start, end)[1]
-    if style == "flow":
-        value_end = end
-    else:
-        line_end = text.find("\n", at, end)
-        line_end = end if line_end < 0 else line_end
-        comment = re.search(r"[ \t]#", text[at:line_end])
-        value_end = at + comment.start() if comment else line_end
-        if text[value_end - 1:value_end] == "\r":
-            value_end -= 1
-        under = [line.strip() for line in text[line_end:end].split("\n")]
-        if text[at:value_end].strip() == "" or any(line and not line.startswith("#") for line in under):   # a value on lines of its own
-            return None   # (a comment or a blank line under it is no part of it)
+    value_end = end if style == "flow" else _line_value_end(text, at, end)
+    if value_end is None:
+        return None
     space = text[at:value_end][:len(text[at:value_end]) - len(text[at:value_end].lstrip(" \t"))] or " "
     trail = text[at:value_end][len(text[at:value_end].rstrip(" \t")):]
     return text[:at] + space + literal + trail + text[value_end:]

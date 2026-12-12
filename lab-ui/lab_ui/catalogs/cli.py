@@ -846,8 +846,8 @@ def run_check(args):
             items = _items(target, folder, check.folder_summary(folder), args, notes)
         has_seeder = pulled.has_seeder if pulled else os.path.lexists(Path(target.path) / "seeder")
         base, history = _base_asked(args)
-        how = dict(base=base, error=error, online=args.online, history=history, ci=args.ci, units=items.units,
-                   seeder_paths=("../../../seeder",) if has_seeder else ("../../../seeder", "seeder"))
+        how = {"base": base, "error": error, "online": args.online, "history": history, "ci": args.ci,
+               "units": items.units, "seeder_paths": ("../../../seeder",) if has_seeder else ("../../../seeder", "seeder")}
         how.update(pulled.options if pulled else {})
         options = audit.Options(**how)
         result = audit.run(Path(target.path), options)
@@ -1032,16 +1032,19 @@ def _at_the_engine():
             os.environ["PWD"] = before
 
 
+def _dispatch_arguments(argv):
+    if argv and argv[0] in DELEGATED:   # delegated commands parse their own arguments
+        return argparse.Namespace(function=delegate, command=argv[0], rest=argv[1:])
+    return parser().parse_args(argv)
+
+
 def main(argv=None):
     """Runs a command and answers its exit code (0 it worked, 1 a problem or a refusal, 2 usage or environment)."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in DELEGATED:   # their arguments are the module's, not argparse's
-        args = argparse.Namespace(function=delegate, command=argv[0], rest=argv[1:])
-    else:
-        try:
-            args = parser().parse_args(argv)
-        except ArgumentExit as stop:
-            return stop.code
+    try:
+        args = _dispatch_arguments(argv)
+    except ArgumentExit as stop:
+        return stop.code
     try:
         with _at_the_engine():
             return args.function(args) or 0

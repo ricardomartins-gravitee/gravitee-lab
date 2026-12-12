@@ -807,10 +807,7 @@ class ApiManagement:
         if not live:
             api_id = self.create(imported, name, digest)
             self.said(name, found)
-        elif mine.get("digest") != digest:
-            api_id = self.update(live, imported, name, digest)
-            self.said(name, found)
-        elif self.in_place(live["id"], name, found, deploy=live.get("state") == "STARTED"):
+        elif mine.get("digest") == digest and self.in_place(live["id"], name, found, deploy=live.get("state") == "STARTED"):
             self.restrict(live["id"], groups, name, known=live.get("groups"))
             if live.get("state") == "STARTED" and live.get("lifecycleState") == "PUBLISHED":
                 log(SECTION, f"✓ API up to date: {name}")
@@ -819,7 +816,7 @@ class ApiManagement:
             transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
             return
         else:
-            api_id = self.update(live, imported, name, digest)   # someone edited it beyond what a control puts back
+            api_id = self.update(live, imported, name, digest)   # the export changed or the live definition needs another import
             self.said(name, found)
         self.restrict(api_id, groups, name)
         self.start(api_id)

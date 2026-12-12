@@ -22,7 +22,8 @@ VARIABLE_REFERENCE = "${%s}"
 DOCKER_HUB_LABEL = "Docker Hub"
 
 TAG = re.compile(r"\w[A-Za-z0-9._-]{0,127}", flags=re.ASCII)
-REGISTRY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*")
+REGISTRY_SEGMENT = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
+REGISTRY = re.compile(rf"{REGISTRY_SEGMENT}(?::\d+)?(?:/{REGISTRY_SEGMENT})*")
 DOCKER_HUB = ("docker.io", "index.docker.io")
 ITEM = re.compile(rf"(?:{'|'.join(paths.KINDS)}):{paths.ID}")   # the key of an item's row: "playground:<id>"
 AZ = shutil.which("az") or "az"   # the Azure CLI, found once

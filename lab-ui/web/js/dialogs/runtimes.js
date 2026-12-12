@@ -14,7 +14,7 @@ const openCreate = formDialog("runtime-create", field("runtime-create-name", "Na
   () => {
     const source = $("#runtime-create-source").value;
     return api(`/api/playgrounds/${creating.id}/runtimes`, { name: $("#runtime-create-name").value.trim(),
-      mode: source === FRESH ? "fresh" : "clone", ...(source !== FRESH ? { source } : {}) });
+      ...(source === FRESH ? { mode: "fresh" } : { mode: "clone", source }) });
   },
   async (created) => {
     if (created.job) await runJob(() => Promise.resolve(created.job), { key: `playground:${created.id}`, verb: "create" });
@@ -24,9 +24,12 @@ const openCreate = formDialog("runtime-create", field("runtime-create-name", "Na
 function showCopyNote() {
   const source = choices.find((row) => row.id === $("#runtime-create-source").value), note = $("#runtime-create-note");
   note.hidden = !source;
-  if (!source) note.textContent = "";
-  else note.textContent = source.private ? "Briefly pauses the source containers to copy their data. The copy stays stopped."
-    : "Copies all Shared data, including other playgrounds. Briefly pauses Shared containers. The copy stays stopped.";
+  if (source) {
+    note.textContent = source.private ? "Briefly pauses the source containers to copy their data. The copy stays stopped."
+      : "Copies all Shared data, including other playgrounds. Briefly pauses Shared containers. The copy stays stopped.";
+  } else {
+    note.textContent = "";
+  }
 }
 $("#runtime-create-source").addEventListener("input", showCopyNote);
 

@@ -35,15 +35,19 @@ const dated = (versions, version) => day(versions.find((v) => v.version === vers
 function currentHtml(lab, versions) {
   if (!lab.version) return `<span>Development version</span>${lab.commit ? '<code class="chip">' + esc(lab.commit) + "</code>" : ""}`;
   const when = dated(versions, lab.version);
-  return `<span class="lab-number">${esc(lab.version)}</span>${when ? '<span class="muted">' + esc(when) + "</span>" : ""}${
-    lab.ahead ? `<span class="muted">${lab.ahead} newer change${lab.ahead === 1 ? "" : "s"}</span>` : ""}`;
+  const changes = lab.ahead === 1 ? "newer change" : "newer changes";
+  const ahead = lab.ahead ? `<span class="muted">${lab.ahead} ${changes}</span>` : "";
+  return `<span class="lab-number">${esc(lab.version)}</span>${when ? '<span class="muted">' + esc(when) + "</span>" : ""}${ahead}`;
 }
 
 // The one card that says where this Lab stands, with the one thing to do about it: an update waits, the check runs or failed, it is the newest
 function statusHtml(lab, versions) {
-  const card = (tone, mark, title, line, action = "") => `<div class="lab-status-card" data-tone="${tone}">
+  const card = (tone, mark, title, line, action = "") => {
+    const detail = line ? `<span>${line}</span>` : "";
+    return `<div class="lab-status-card" data-tone="${tone}">
       <span class="lab-mark">${mark}</span>
-      <span class="lab-status-text"><strong>${title}</strong>${line ? `<span>${line}</span>` : ""}</span>${action}</div>`;
+      <span class="lab-status-text"><strong>${title}</strong>${detail}</span>${action}</div>`;
+  };
   const check = (label) => actionButton({ key: "lab", verb: "check", label, icon: "restart", attrs: "data-check" });
   const when = lab.checked ? `Checked ${esc(ago(lab.checked))}` : "";
   if (shown.since) return card("ok", icon("check"), "Updated", `From ${esc(shown.since)}`);
@@ -52,8 +56,8 @@ function statusHtml(lab, versions) {
   if (lab.update) {
     const released = dated(versions, lab.latest);
     const action = lab.blocked ? "" : actionButton({ key: "lab", verb: "update", label: "Update now", icon: "download", cls: "primary", attrs: "data-update" });
-    return card("update", icon("download"), `Gravitee Lab ${esc(lab.latest)} is available`,
-      lab.blocked ? esc(lab.blocked) : released ? `Released ${esc(released)}` : "", action);
+    const date = released ? `Released ${esc(released)}` : "";
+    return card("update", icon("download"), `Gravitee Lab ${esc(lab.latest)} is available`, lab.blocked ? esc(lab.blocked) : date, action);
   }
   if (lab.checking) return card("working", '<span class="spinner" aria-hidden="true"></span>', "Checking for updates", when);
   if (lab.error) return card("error", icon("alert"), "Could not check for updates", [esc(lab.error), when].filter(Boolean).join(". "), check("Try again"));
@@ -69,7 +73,10 @@ function picked(versions, lab, since) {
 }
 
 function notesHtml(list) {
-  const change = (c) => `<li><span>${esc(c.text)}</span>${c.url ? `<a class="text-link" href="${esc(c.url)}" target="_blank" rel="noopener">#${c.number}</a>` : ""}</li>`;
+  const change = (c) => {
+    const link = c.url ? `<a class="text-link" href="${esc(c.url)}" target="_blank" rel="noopener">#${c.number}</a>` : "";
+    return `<li><span>${esc(c.text)}</span>${link}</li>`;
+  };
   return list.map((v) => `<section class="lab-version">
       <div class="lab-version-head"><span class="lab-number">${esc(v.version)}</span><span class="muted">${esc(day(v.date))}</span>${
         v.url ? `<a class="icon-btn" href="${esc(v.url)}" target="_blank" rel="noopener" data-tip="Release ${esc(v.version)}" aria-label="Release ${esc(v.version)}">${icon("external")}</a>` : ""}</div>

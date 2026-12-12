@@ -203,7 +203,7 @@ function kept(row) {
   if (!list.length) return "";
   const line = (k) => {
     const names = k.items.map((one) => one.name).join(", ");
-    const source = k.personal !== true ? `From ${k.from}` : "";
+    const source = k.personal === true ? "" : `From ${k.from}`;
     const when = [source, old(k.at)].filter(Boolean).join(", ");
     const actions = more("data-kept-more", `More for the settings kept of ${names}`);
     return `<div class="panel-row panel-fact" data-kept="${esc(k.folder)}"><span>${esc(names)}</span><span class="panel-value">${esc(when)}${actions}</span></div>`;
@@ -329,8 +329,8 @@ async function repair(row) {
 
 // Whether an entry of the list is a row: a catalog that is there or offered, and Personal once it holds something or the Lab keeps
 // settings of it. Any other entry (the one that carries how far the fetch of the Add dialog is, `kind: "progress"`) is no row.
-const ROWS = ["git", "folder", "suggested"];
-const shown = (row) => ROWS.includes(row?.kind) || (row?.kind === "machine" && (total(row.counts) > 0 || keptOf(row).length > 0));
+const ROWS = new Set(["git", "folder", "suggested"]);
+const shown = (row) => ROWS.has(row?.kind) || (row?.kind === "machine" && (total(row.counts) > 0 || keptOf(row).length > 0));
 
 // The table has two sections, on a band each: what is on this machine (Personal, a folder linked as a catalog), then what is fetched
 // from a repository (an added catalog, a suggested one). A section with no row has no band.

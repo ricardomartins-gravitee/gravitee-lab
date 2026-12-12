@@ -35,6 +35,7 @@ The locks are the advisory lock of the catalogs (`registry.flock`), then `projec
 what a reader reads, in that order."""
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -534,7 +535,7 @@ def walk(folder: str) -> list:
     followed. More than WALK_LIMIT entries is `too_large`."""
     folder = os.fspath(folder)
     found, count = [], 0
-    todo = [name for name in ("catalog.yml", "addons", "setups", "playgrounds")]
+    todo = ["catalog.yml", "addons", "setups", "playgrounds"]
     while todo:
         rel = todo.pop(0)
         info = _lstat(os.path.join(folder, rel))
@@ -954,21 +955,25 @@ def movable(ns: str, frm: str, to: str, label: str) -> dict:
     return found
 
 
+def _unit_text(ns, commit, inside, path):
+    """Read the selected catalog version or a file outside that catalog from the working tree."""
+    try:
+        if path.startswith(inside):
+            data = bare.read(registry.store_dir(ns), commit, path[len(inside):])
+        else:
+            local = paths.ROOT / path
+            data = local.read_bytes() if local.is_file() else None
+        return data.decode("utf-8") if data else ""
+    except (CatalogError, OSError, ValueError):
+        return ""
+
+
 def _unit_at(ns, key, commit) -> dict:
     """A unit (`kind:name`) in the version `commit` of its catalog: {services: those it runs itself (`compose.own_services`:
     not the core's nor those of what it includes, which it may extend), name: what it is called, None when not said}."""
     file, inside = renames.file_of(ns, key), f"{paths.CATALOGS_DIR}/{ns}/"
 
-    def text(path):   # a file of the catalog as that version has it, any other as it is on disk
-        try:
-            if path.startswith(inside):
-                data = bare.read(registry.store_dir(ns), commit, path[len(inside):])
-            else:
-                local = paths.ROOT / path
-                data = local.read_bytes() if local.is_file() else None
-            return data.decode("utf-8") if data else ""
-        except (CatalogError, OSError, ValueError):
-            return ""
+    text = functools.partial(_unit_text, ns, commit, inside)
     own = text(file) if commit else ""
     theirs = {service for target in trust.include_targets(own, file) or () for service in compose.top_keys(text(target), "services")}
     try:
@@ -987,7 +992,7 @@ def _damaged(ns, error=None):
 
 
 def _turn_off(keys):
-    name = sorted(keys)[0].partition(":")[2]
+    name = min(keys).partition(":")[2]
     return CatalogError("held", f"Turn off {name} first.", 409, units=sorted(keys))
 
 

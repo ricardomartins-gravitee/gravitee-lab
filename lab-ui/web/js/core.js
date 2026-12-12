@@ -28,8 +28,11 @@ export const copyButton = (value, label = "Copy") => `<button type="button" clas
 
 // One value of an account, said for what it is (User, Password, Key), with its copy button: in a playground's Details and where
 // its guide asks to sign in. Nothing without a value.
-export const credHtml = (value, what) => (value ? `<span class="pg-cred"><span class="pg-cred-label">${what}</span><code>${esc(value)}</code>${
-  copyButton(value, `Copy the ${what.toLowerCase()}`)}</span>` : "");
+export function credHtml(value, what) {
+  if (!value) return "";
+  const copy = copyButton(value, `Copy the ${what.toLowerCase()}`);
+  return `<span class="pg-cred"><span class="pg-cred-label">${what}</span><code>${esc(value)}</code>${copy}</span>`;
+}
 
 // Writes an element only when its content changed: the refresh every few seconds keeps what is under the mouse
 // (hover, focus, an open menu) instead of replacing it
@@ -79,7 +82,10 @@ const TONE = { running: "ok", partly: "ok", starting: "warn", stopping: "warn", 
 // the page of its kind ({kind: "platform"}: #/cloud, the page of the Gravitee Cloud accounts; {kind: "catalog"}: #/catalogs, the
 // page of the catalogs, a row of which opens with its namespace).
 const PAGE_OF = { platform: "cloud", catalog: "catalogs" };
-export const hrefOf = ({ kind, id }) => `#/${PAGE_OF[kind] || `${kind}s`}${id ? `/${id}` : ""}`;
+export function hrefOf({ kind, id }) {
+  const page = PAGE_OF[kind] || `${kind}s`;
+  return id ? `#/${page}/${id}` : `#/${page}`;
+}
 
 // The id of an item as an address writes it, for a pattern to take it whole: a bare id (the first catalog's), `local/<name>` (this
 // machine's) or `@<namespace>/<name>` (any other catalog's). Every page builds its routes with it, none spells `local/`. It is the
@@ -459,7 +465,7 @@ function draw() {
 function route() {
   const hash = location.hash;
   let match = null;
-  const page = pages.find((p) => (match = hash.match(p.pattern)));
+  const page = pages.find((p) => (match = p.pattern.exec(hash)));
   if (!page) return router.replace("#/dashboard");
   const place = history.state?.n ?? at + 1;   // an entry without a number is a new one: the next
   if (hash !== shown && shown !== null) {

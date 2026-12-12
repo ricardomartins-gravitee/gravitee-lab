@@ -102,8 +102,14 @@ function drawPicks() {
     for (const { id } of x.members || x.needs) needed.set(id, [...(needed.get(id) || []), x.name]);
   }
   const all = addons.filter((a) => picks.addon.has(a.id) || needed.has(a.id));
-  const clash = all.flatMap((a) => all.filter((b) => b.id in a.conflicts).map((b) =>
-    `${a.name} and ${b.name} cannot run together${a.conflicts[b.id] ? `: ${a.conflicts[b.id]}` : ""}`))[0];
+  let clash;
+  for (const a of all) {
+    const b = all.find(({ id }) => id in a.conflicts);
+    if (!b) continue;
+    const reason = a.conflicts[b.id] ? `: ${a.conflicts[b.id]}` : "";
+    clash = `${a.name} and ${b.name} cannot run together${reason}`;
+    break;
+  }
   const own = chosen.catalog && ticked.find((x) => x.personal);
   refused = clash || (own ? `${own.name} is of this machine: share it first` : "");
   empty = kind === "setup" && !picks.addon.size ? "Choose at least one add-on" : "";
@@ -245,7 +251,10 @@ export function openCreate({ kind: what, mode, setup }) {
   const { categories, skills, running } = store.state;
   kind = what;
   editing = mode === "edit" ? setup.id : null;
-  $("h2", dialog).textContent = editing ? `Edit ${setup.name}` : mode === "duplicate" ? `Duplicate ${setup.name}` : `New ${NOUN[kind]}`;
+  let title = `New ${NOUN[kind]}`;
+  if (editing) title = `Edit ${setup.name}`;
+  else if (mode === "duplicate") title = `Duplicate ${setup.name}`;
+  $("h2", dialog).textContent = title;
   // A setup that exists stays where it is, changed by its form; without its skill, an agent has nothing to follow
   choices.hidden = !!editing;
   $("[data-choice=how]", choices).hidden = !skills[kind];
@@ -253,8 +262,9 @@ export function openCreate({ kind: what, mode, setup }) {
   // Where it is kept: Personal, then the catalogs that are folders of the person's, each by name. With none the choice is not drawn.
   const folders = editable();
   where.hidden = !folders.length;
-  where.innerHTML = folders.length ? `<button type="button" role="radio" data-value="" data-tip="This machine, out of git">Personal</button>${
-    folders.map((c) => `<button type="button" role="radio" data-value="${esc(c.id)}"${c.address ? ' data-tip="' + esc(c.address) + '"' : ""}>${esc(c.name)}</button>`).join("")}` : "";
+  const folderChoices = folders.map((c) => `<button type="button" role="radio" data-value="${esc(c.id)}"${c.address ? ' data-tip="' + esc(c.address) + '"' : ""}>${esc(c.name)}</button>`).join("");
+  const personal = '<button type="button" role="radio" data-value="" data-tip="This machine, out of git">Personal</button>';
+  where.innerHTML = folders.length ? personal + folderChoices : "";
   // The fields another kind has are neither shown nor asked for
   for (const field of $$("[data-kind]", fields)) {
     field.hidden = !field.dataset.kind.includes(kind);
@@ -351,8 +361,8 @@ async function chooseWhere(item, destinations, checks) {
 // What is left to do once the branch is pushed: its name, to copy, and the address that opens the pull request when the host has one
 function sharedNotice(item, done) {
   const open = safeHref(done.pull_request);
-  say(item, line("Branch", `<code>${esc(done.branch)}</code>`, done.branch),
-    `${open ? `<a class="btn" href="${esc(open)}" target="_blank" rel="noopener">${icon("external")}Open pull request</a>` : ""}${CLOSE}`);
+  const link = open ? `<a class="btn" href="${esc(open)}" target="_blank" rel="noopener">${icon("external")}Open pull request</a>` : "";
+  say(item, line("Branch", `<code>${esc(done.branch)}</code>`, done.branch), link + CLOSE);
 }
 
 // Shares an item of this machine to a catalog that takes it, as a copy: the item stays, runs and keeps its settings. The server says first
@@ -388,10 +398,11 @@ export async function share(item) {
     const to = await chooseWhere(item, found.destinations, found.checks);
     if (!to) return;
     const done = await busy(key, "share", api(route, { to }));
-    if (done.copied !== undefined) toast(done.warning ? `Copied. ${done.warning}` : "Copied", !!done.warning);
-    else {
+    if (done.copied === undefined) {
       sharedNotice(item, done);
       toast("Shared");
+    } else {
+      toast(done.warning ? `Copied. ${done.warning}` : "Copied", !!done.warning);
     }
     store.refresh();
   } catch (err) {

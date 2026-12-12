@@ -142,8 +142,9 @@ function render() {
   const nothing = !html && !q && !failure && !!source.empty;
   // A list with badges keeps them in one column, whether an option has one or not
   $("#combo-list").classList.toggle("has-badges", options.some((it) => it.badges?.length));
-  $("#combo-list").innerHTML = (failure ? say(`<span class="err-text">${esc(failure)}</span>`) : "")
-    + (html || (failure ? "" : say(nothing ? esc(source.empty) : emptyHtml())));
+  const error = failure ? say(`<span class="err-text">${esc(failure)}</span>`) : "";
+  if (!html && !failure) html = say(nothing ? esc(source.empty) : emptyHtml());
+  $("#combo-list").innerHTML = error + html;
   $("#combo-bar").innerHTML = nothing ? "" : bar();
   // The keyboard starts on the value in use; typed in full, a value is the one Enter takes
   if (!chosen) active = Math.max(0, options.findIndex(picked));
@@ -326,8 +327,12 @@ export function CategoryFilter(button, list, onChange, name = (category) => cate
   order = (entries) => entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) } = {}) {
   let chosen = [];
   // The button says the choice, from the start: a list may take a while to load
-  const paint = () => setHTML($(".value", button), esc(!chosen.length ? label.none
-    : chosen.length <= label.few ? chosen.map(name).join(", ") : label.many(chosen.length)));
+  const caption = () => {
+    if (chosen.length === 0) return label.none;
+    if (chosen.length <= label.few) return chosen.map(name).join(", ");
+    return label.many(chosen.length);
+  };
+  const paint = () => setHTML($(".value", button), esc(caption()));
   paint();
   const counted = () => {
     const counts = new Map();

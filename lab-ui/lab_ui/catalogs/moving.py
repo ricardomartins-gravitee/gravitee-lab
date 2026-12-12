@@ -295,8 +295,8 @@ def move(kind, uid, together, allow=False):
                     with contextlib.suppress(OSError):
                         (source / rel / COMPOSE_FILE).unlink()
         moves.rekey({f"{k}:{one}": f"{paths.LOCAL}/{_slug(one)}" for k, one in moving})
-        left = [path for path in (*source.glob("playgrounds/*/compose.yml"), *source.glob("addons/*/compose.yml"),
-                                  *source.glob("setups/*.yml"))]
+        left = (*source.glob("playgrounds/*/compose.yml"), *source.glob("addons/*/compose.yml"),
+                *source.glob("setups/*.yml"))
         project.forget()
         if not left and registry.entry(ns):
             warnings.append(service.remove(ns, keep_settings=False).get("warning"))   # what it held moved: nothing of it is kept

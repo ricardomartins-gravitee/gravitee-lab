@@ -53,7 +53,10 @@ _RAW = (
 )
 _SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:")
 _RUNS = re.compile(r"`+")
-_INLINE = re.compile(r"\]\(\s{0,4}(?:<([^<>\n]{0,2000})>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.){0,500}\)){1,2000}))", re.S)
+# An escaped character is allowed in either the URL or its one level of balanced parentheses.
+_LINK_CHARACTER = r"[^\s()\\]|\\."
+_INLINE = re.compile(rf"\]\(\s{{0,4}}(?:<([^<>\n]{{0,2000}})>|"
+                     rf"((?:{_LINK_CHARACTER}|\((?:{_LINK_CHARACTER}){{0,500}}\)){{1,2000}}))", re.S)
 # A definition may sit in a block quote or a list item, nested: `> - [x]: url` defines `[x]` as well. Its destination ends the
 # line or is followed by a title (`"`, `'` or `(`, which may close on a later line); otherwise the line is prose, as in
 # `- [Optional]: install the CLI first`. The lookahead and backreference read the destination whole, so it cannot shrink to a
@@ -63,10 +66,10 @@ _REFERENCE = re.compile(r"^ {0,3}(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \
 _AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]{0,2000})>")
 _ATTRIBUTE = re.compile(r"(?<![A-Za-z0-9_:-])(href|src|xlink:href)\s*=\s*(?:\"([^\"<>]{0,2000})\"|'([^'<>]{0,2000})'|"
                         r"([^\s\"'<>=`]{1,2000}))", re.I)
-_TAGS = re.compile(r"<(script|iframe|object|embed|form)(?![A-Za-z0-9_-])", re.I)
+_TAGS = re.compile(r"<(script|iframe|object|embed|form)(?![a-z0-9_-])", re.I)
 _TAGSTART = re.compile(r"<[A-Za-z]")
-_EVENT = re.compile(r"(?<![A-Za-z0-9_-])(on[a-z]{3,20})\s*=", re.I)
-_SRCDOC = re.compile(r"(?<![A-Za-z0-9_-])srcdoc\s*=", re.I)
+_EVENT = re.compile(r"(?<![a-z0-9_-])(on[a-z]{3,20})\s*=", re.I)
+_SRCDOC = re.compile(r"(?<![a-z0-9_-])srcdoc\s*=", re.I)
 # A start tag up to its `>`, a quoted value read whole (it may hold a `>`, never a `<` in XML): linear, however long the tag
 _SVG_TAG = re.compile(r"<[A-Za-z](?:[^<>\"']|\"[^\"<]*\"|'[^'<]*')*")
 _USE = re.compile(r"<use\b(?:[^<>\"']|\"[^\"<]*\"|'[^'<]*')*", re.I)

@@ -965,9 +965,9 @@ def _wf17(doc):
     seen = set()
     for entry in doc.entries:
         name, node = entry.name.lower(), entry.value
-        if name == "uses" and node.kind == "scalar" and _action_caches(doc, entry):
-            seen.add(entry.line)
-        elif name in _CACHE_INPUTS and doc.in_with(entry) and node.kind != "null" and not _is_off(entry):
+        cache_action = name == "uses" and node.kind == "scalar" and _action_caches(doc, entry)
+        cache_input = name in _CACHE_INPUTS and doc.in_with(entry) and node.kind != "null" and not _is_off(entry)
+        if cache_action or cache_input:
             seen.add(entry.line)
     for found in _CACHE.finditer(doc.blob()[0]):
         seen.add(doc.line_at(found.start()))

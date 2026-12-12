@@ -248,8 +248,7 @@ def _against_base(found: List[Problem], root, options: Options, base: str, ctx: 
         if sha and trees.resolve(root, "HEAD") == sha:
             return found
         git_dir = trees.git_dir_of(root) if sha else None
-        if git_dir:
-            before = trees.GitTree(git_dir, sha)
+        before = trees.GitTree(git_dir, sha) if git_dir else None
     try:
         if before is None:
             raise trees.TreeError("")

@@ -401,7 +401,9 @@ def _certificates(root: Path):
 
 # What YAML reads as something else than the text: a word it knows, a number, an empty text
 PLAIN = re.compile(r"[A-Za-z_./][A-Za-z0-9_./@:+=,() -]*")   # starts with a letter, `_`, `.` or `/`: a number or a date never is plain
-TAKEN = re.compile(r"(?i)(~|null|true|false|yes|no|on|off|y|n|\.(inf|nan)|[-+]?\.?\d.*)")
+TAKEN_WORDS = {"~", "null", "true", "false", "yes", "no", "on", "off", "y", "n", ".inf", ".nan"}
+# Among the permitted first characters in PLAIN, only a decimal point can start a number.
+TAKEN_NUMBER = re.compile(r"\.\d")
 
 
 def _scalar(value):
@@ -411,7 +413,7 @@ def _scalar(value):
     if isinstance(value, (int, float)):   # True and False too: bool is an int
         return json.dumps(value)
     text = str(value)
-    if PLAIN.fullmatch(text) and not TAKEN.fullmatch(text) and ": " not in text and " #" not in text and not text.endswith(":") \
+    if PLAIN.fullmatch(text) and text.lower() not in TAKEN_WORDS and not TAKEN_NUMBER.match(text) and ": " not in text and " #" not in text and not text.endswith(":") \
             and text == text.strip():
         return text
     return json.dumps(text, ensure_ascii=False)
@@ -558,8 +560,9 @@ def _guide(text, accounts):
             out.append(re.sub(r"\A([ \t]{0,3}(?:`{3,}|~{3,}))([\w.+-]+)[ \t]+run[ \t]*$", r"\1\2", part, count=1, flags=re.M))
         else:
             # A copy field as `make check` reads it: one in a code span shows its syntax, and one with more after `copy:` is none
-            part = re.sub(f"{check.CODE.pattern}|{check.COPY.pattern}", lambda m: m[0] if m[2] is None or m[3] else m[2], part,
-                          flags=re.M | re.S)
+            part = re.sub(f"{check.CODE.pattern}|{check.COPY.pattern}",
+                          lambda m: m[0] if m["copy_text"] is None or m["copy_target"] else m["copy_text"],
+                          part, flags=re.M | re.S)
             part = re.sub(rf"\[([^\]]+)\]\(account:([^)\s]+){check.TITLE}", account, part)
             out.append(re.sub(rf"\[([^\]]+)\]\(action:[^)\s]+{check.TITLE}", r"**\1**", part))
     return "".join(out)
@@ -662,7 +665,7 @@ def _build(pid, root: Path):
     (root / ".env.example").write_text(_env_text(kept, keys, gone), encoding="utf-8")
     seed = unit.get("seed") if unit.get("seed") in services else None
     (root / "README.md").write_text(_readme(gathered, raw, services, consoles, seed, missing), encoding="utf-8")
-    origins, private = exports._origins(gathered["nodes"], gathered["units"])
+    _, private = exports._origins(gathered["nodes"], gathered["units"])
     return {"name": unit["name"], "file": f"{name}-docker-compose.zip", "services": list(services), "runs": runs, "leaves_out": gone,
             "settings": list(keys), "license": (unit.get("requires") or {}).get("license") or [],
             "host": [host["name"] for host in (unit.get("requires") or {}).get("host") or []], "plugins_missing": missing,

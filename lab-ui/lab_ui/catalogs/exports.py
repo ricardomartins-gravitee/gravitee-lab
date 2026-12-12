@@ -34,7 +34,6 @@ again takes them, any other file of that name leaves them where they are, and th
 """
 
 import base64
-import binascii
 import contextlib
 import hashlib
 import io
@@ -790,7 +789,7 @@ def _opened(data):
     if isinstance(data, str):
         try:
             data = base64.b64decode(data, validate=True)
-        except (binascii.Error, ValueError):
+        except ValueError:
             raise CatalogError("import_invalid", NOT_A_PLAYGROUND) from None
     if not isinstance(data, bytes) or not data:
         raise CatalogError("import_invalid", NOT_A_PLAYGROUND)

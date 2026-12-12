@@ -242,7 +242,7 @@ async function check(panel) {
   if (tab.up) {
     try {
       const found = await api(`/api/playgrounds/${item.id}/frame?url=${encodeURIComponent(tab.url)}`);
-      status = found.answers ? (found.frameable ? "framed" : "refused") : "down";
+      if (found.answers) status = found.frameable ? "framed" : "refused";
       reason = found.reason;
     } catch (err) {
       reason = err.message;
@@ -310,11 +310,11 @@ function sync(flag) {
   const list = [...tabs, { id: DETAILS }];
   const wanted = list.some((tab) => tab.id === shown) ? shown : chooseTab(list, recall(tabKey()));   // the card is new, or its UI is gone
   const panel = panels.get(wanted);
-  if (wanted !== shown) {
-    select(wanted, false);
-  } else {
+  if (wanted === shown) {
     paint();
     if (!panel.opened) look(panel);   // its UI was made again
+  } else {
+    select(wanted, false);
   }
   if (panel.opened) again(panel);
 }
@@ -473,7 +473,8 @@ export const Workspace = {
 // listens for the actions of the guide (only the first tab's is ever sent any: what waited for it goes now), or asks for an
 // address to load in a tab of this playground.
 addEventListener("message", (e) => {
-  const panel = card?.isConnected && [...panels.values()].find((it) => it.frame && it.frame.contentWindow === e.source);
+  if (!e.source) return;
+  const panel = card?.isConnected && [...panels.values()].find((it) => it.frame?.contentWindow === e.source);
   if (!panel) return;
   if (isReady(panel.tab, e.origin, e.data)) {
     panel.ready = true;

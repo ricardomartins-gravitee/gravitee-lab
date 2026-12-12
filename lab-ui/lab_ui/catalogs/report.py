@@ -150,7 +150,7 @@ def verdict(problems: Sequence[Problem], skipped: Sequence[str] = ()) -> str:
     line = ", ".join(parts)
     shown = [p for p in problems if p.severity in (ERROR, WARNING) and p.code]
     if shown:
-        first = sorted(shown, key=lambda p: (p.severity != ERROR, p.path, int(p.line or 0), p.code))[0]
+        first = min(shown, key=lambda p: (p.severity != ERROR, p.path, int(p.line or 0), p.code))
         line += f". Run make explain CODE={printable(first.code)} for more."
     return line
 

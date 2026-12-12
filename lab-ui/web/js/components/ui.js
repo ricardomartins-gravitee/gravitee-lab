@@ -413,7 +413,10 @@ export function fileButtons(unit, aligned = true) {
 }
 
 // The key that opens the settings of an add-on, a setup, a playground or the platform (`unit`: its kind and id), named after it when it has a name
-const settingsAttr = ({ kind, id }) => `data-settings="${esc(`${kind}:${id}`)}"`;
+function settingsAttr({ kind, id }) {
+  const key = `${kind}:${id}`;
+  return `data-settings="${esc(key)}"`;
+}
 export function settingsButton(unit) {
   const label = `Settings ${unit.name || ""}`.trim();
   return `<button class="icon-btn" ${settingsAttr(unit)} data-tip="Settings" aria-label="${esc(label)}">${icon("key")}</button>`;
@@ -450,7 +453,9 @@ export const onKnown = () => !store.state.blind || !!store.state.docker.error;
 
 // While only Docker does not answer, what is on keeps its ring: it starts with the platform
 export const stateDot = (state) => {
-  const key = dockerDown() ? (onKnown() && state.key === "stopped" ? "stopped" : "") : state.key;
+  const dockerUnknown = dockerDown();
+  const showState = !dockerUnknown || (state.key === "stopped" && onKnown());
+  const key = showState ? state.key : "";
   return `<span class="dot-status ${esc(key)}"></span>`;
 };
 
@@ -577,8 +582,15 @@ const tooLong = (line) => line.length > LINE && /\s/.test(line);
 const COLUMNS = ["Running", "Saved"];
 const chipHtml = (code, older = false) => `<code class="chip${older ? " older" : ""}">${esc(code)}</code>${older ? '<span class="sr-only"> (older)</span>' : ""}`;
 const partHtml = (part) => (typeof part === "string" ? `<span>${esc(part)}</span>` : chipHtml(part.code));
-const partSaid = (parts, columns = COLUMNS) => parts.map((part) => (typeof part === "string" ? part : part.lead
-  || (part.versions ? `${columns[0]} ${part.versions.running}, ${columns[1].toLowerCase()} ${part.versions.saved}${part.versions.older ? " (older)" : ""}` : part.who || part.code))).join(" ");
+function partSaid(parts, columns = COLUMNS) {
+  return parts.map((part) => {
+    if (typeof part === "string") return part;
+    if (part.lead) return part.lead;
+    if (!part.versions) return part.who || part.code;
+    const { running, saved, older } = part.versions;
+    return `${columns[0]} ${running}, ${columns[1].toLowerCase()} ${saved}${older ? " (older)" : ""}`;
+  }).join(" ");
+}
 // A line: whom it is about (or the subject of its row, `subject`), then what it says: two versions in their columns, or its words and
 // chips across them. Words that lead it (`{lead}`: "Settings changed", "Uses") stand muted in a column of their own, and the parts after
 // them wrap under their first one (`.pop-chips`), never under the leading words (under them, after whom the line is about, where the
@@ -587,10 +599,18 @@ const lineHtml = (parts, subject = "", columns = COLUMNS) => {
   const who = parts.find((part) => part?.who), rest = parts.filter((part) => part !== who), versions = rest.find((part) => part?.versions);
   // The components a line is about, one to a line (a list of names joined by commas, as the server says them)
   const names = (text) => text.split(", ").map((name) => `<span>${esc(name)}</span>`).join("");
-  const first = subject ? `<span class="pop-subject pop-who">${names(subject)}</span>` : who ? `<span class="pop-who">${names(who.who)}</span>` : "";
-  const what = versions ? `<span class="pop-pairs"><span class="pop-run" data-cap="${esc(columns[0])}">${chipHtml(versions.versions.running)}</span> <span class="pop-saved" data-cap="${esc(columns[1])}">${chipHtml(versions.versions.saved, versions.versions.older)}</span></span>`
-    : rest[0]?.lead ? `<span class="pop-what"><span class="pop-lead">${esc(rest[0].lead)}</span> <span class="pop-chips">${rest.slice(1).map(partHtml).join(" ")}</span></span>`
-    : `<span class="pop-what">${rest.map(partHtml).join(" ")}</span>`;
+  let first = "";
+  if (subject) first = `<span class="pop-subject pop-who">${names(subject)}</span>`;
+  else if (who) first = `<span class="pop-who">${names(who.who)}</span>`;
+  let what;
+  if (versions) {
+    const { running, saved, older } = versions.versions;
+    what = `<span class="pop-pairs"><span class="pop-run" data-cap="${esc(columns[0])}">${chipHtml(running)}</span> <span class="pop-saved" data-cap="${esc(columns[1])}">${chipHtml(saved, older)}</span></span>`;
+  } else if (rest[0]?.lead) {
+    what = `<span class="pop-what"><span class="pop-lead">${esc(rest[0].lead)}</span> <span class="pop-chips">${rest.slice(1).map(partHtml).join(" ")}</span></span>`;
+  } else {
+    what = `<span class="pop-what">${rest.map(partHtml).join(" ")}</span>`;
+  }
   return `<span class="pop-line">${first}${first ? " " : ""}${what}</span>`;
 };
 // A row: its subject on the line of its cause when it has one line about all of it, else over its lines, which say whom each is about
@@ -636,7 +656,7 @@ const popover = (lines) => lines.length > 1 || tooLong(String(lines[0] ?? ""));
 // `short`: the button is named by its label alone and the explanation is its description (a column's head, which every cell of
 // the column would otherwise repeat).
 export function tipHtml(inner, line, cls = "", label = "", { title = true, said = "", short = false } = {}) {
-  const lines = typeof line === "object" && !Array.isArray(line) ? null : [].concat(line);
+  const lines = typeof line === "object" && !Array.isArray(line) ? null : [line].flat();
   let card;
   if (lines) {
     if (popover(lines)) {
@@ -649,9 +669,11 @@ export function tipHtml(inner, line, cls = "", label = "", { title = true, said 
   }
   // A card titled with the name of its control is said once: the name, then the rest of the card
   const told = lines && label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
-  const words = said || (told ? told.map((one, i) => (i < told.length - 1 ? one.replace(/\.$/, "") : one)).join(". ")
-    : cardSaid(label && card.title === label ? { ...card, title: "" } : card));
-  const bubble = card ? `<span class="tip-card" role="tooltip"${card.action ? "" : ' aria-hidden="true"'}>${cardHtml(card)}</span>`
+  let words = said;
+  if (!words && told) words = told.map((one, i) => (i < told.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
+  else if (!words) words = cardSaid(label && card.title === label ? { ...card, title: "" } : card);
+  const decorative = card?.action ? "" : ' aria-hidden="true"';
+  const bubble = card ? `<span class="tip-card" role="tooltip"${decorative}>${cardHtml(card)}</span>`
     : `<span class="tip-text" role="tooltip" aria-hidden="true"><span>${esc(lines[0])}</span></span>`;
   let names;
   if (short) {
@@ -728,12 +750,15 @@ const several = (causes) => new Set(causes.flatMap((cause) => cause.services || 
 // is not created yet, it creates
 const applies = (them, causes) => {
   const made = causes.some((cause) => cause.kind === "absent"), again = causes.some((cause) => cause.kind !== "absent");
-  return `Apply ${made ? (again ? "restarts or creates" : "creates") : "restarts"} ${them} with what is saved${causes.some((cause) => cause.older) ? ", older versions included" : ""}.`;
+  let operation = "restarts";
+  if (made) operation = again ? "restarts or creates" : "creates";
+  const versions = causes.some((cause) => cause.older) ? ", older versions included" : "";
+  return `Apply ${operation} ${them} with what is saved${versions}.`;
 };
 
 // The card of what differs from what is saved, for a row: its causes
-const rowCard = (causes) => ({ title: "Differs from what is saved", rows: [{ lines: causes.map(causeLine) }],
-  foot: applies(several(causes) ? "them" : "it", causes) });
+const rowCard = (causes) => causes.length ? ({ title: "Differs from what is saved", rows: [{ lines: causes.map(causeLine) }],
+  foot: applies(several(causes) ? "them" : "it", causes) }) : null;
 
 // The card of what keeps an item from starting, from the causes of its note: the versions it needs, the settings it lacks, what of
 // the license it uses; its foot is where it is fixed, which the badge leads to
@@ -778,14 +803,9 @@ export function behindWhy({ behind }) {
 // in the words of a sentence. `more`: lines the card says after its causes, of what the badge stands in front of (a newer version of a
 // product, which its Status would say otherwise).
 export function applyBadge(reason, causes = null, more = []) {
-  let found = null;
-  if (Array.isArray(causes) && causes.length) {
-    found = rowCard(causes);
-  } else if (causes && !Array.isArray(causes)) {
-    found = causes;
-  }
+  const found = Array.isArray(causes) ? rowCard(causes) : causes || null;
   const card = found && more.length ? { ...found, rows: [...found.rows, { lines: more }] } : found;
-  const reasons = [...[].concat(reason).filter(Boolean), ...(card ? more.map((line) => partSaid(line)) : [])];
+  const reasons = [...[reason].flat().filter(Boolean), ...(card ? more.map((line) => partSaid(line)) : [])];
   const said = reasons.map((one, i, all) => (i < all.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
   return tipHtml(`Apply needed${icon("info")}`, card || (reasons.length ? reasons : "Differs from what is saved"), "pill warn", "Apply needed", { said, title: false });
 }
@@ -1280,13 +1300,14 @@ let arrived = null;   // the last job that ended and was seen there since: what 
 // soft fill that grows, the verb and how far it is), which says at the end how it went ("✓ Start"), and back onto
 // its face, which then says what it offers now ("Stop").
 export function actionButton({ key, verb = "", label = "", icon: glyph = "", cls = "", attrs = "" }) {
-  const verbs = [].concat(verb).filter(Boolean).join(" "), first = verbs.split(" ")[0];
+  const verbs = [verb].flat().filter(Boolean).join(" "), first = verbs.split(" ")[0];
   const base = /\bicon-btn\b/.test(cls) ? "pbtn" : "btn pbtn", words = first ? ing(first) : "";
   // The working face is as wide as the longest it says of its verb: the verb with "…", and at 100% when its job is
   // measured, so that it does not move as the job goes on. At rest the button has the size of its face: it takes the
   // width of its working face only while it works (components.css).
   const measured = verbs.split(" ").some((v) => MEASURED.has(v));
-  const sizes = words ? `data-wait="${esc(words)}…"${measured ? ' data-size="' + esc(words) + ' 100%"' : ""}` : "";
+  const maximum = measured ? ` data-size="${esc(words)} 100%"` : "";
+  const sizes = words ? `data-wait="${esc(words)}…"${maximum}` : "";
   const face = `${glyph ? icon(glyph) : ""}${label ? "<span>" + esc(label) + "</span>" : ""}`;
   return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ' data-act-verb="' + esc(verbs) + '"' : ""} ${attrs}>`
     + `<span class="pbtn-wrap"><span class="pbtn-face">${face}</span>`
@@ -1452,7 +1473,7 @@ function paint(b, { act, flash: ended }) {
     // A new action fills from nothing, not from where the last one on this button ended
     fill.style.transition = "none";
     fill.style.width = "0";
-    void fill.offsetWidth;
+    fill.getBoundingClientRect();
     fill.style.transition = "";
   }
   b.classList.toggle("busy", !!act);
@@ -1519,7 +1540,7 @@ export function paintActions(root = document) {
     b.classList.add("still");
     paint(b, shown.get(id) || look);
   }
-  if (fresh.length) void document.body.offsetWidth;   // the browser takes these looks as the ones they move from
+  if (fresh.length) document.body.getBoundingClientRect();   // the browser takes these looks as the ones they move from
   for (const { b, id, look } of buttons) {
     b.classList.remove("still");
     paint(b, look);

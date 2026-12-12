@@ -30,7 +30,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const countsOf = (counts = {}) => KINDS.filter(([kind]) => counts[kind] > 0).map(([kind, one, many]) => plural(counts[kind], one, many));
 const capital = (text) => String(text ?? "").replace(/^./, (c) => c.toUpperCase());
 // What a table of words has for a word a server sent: its own entry or nothing (a word like "constructor" is no entry)
-const own = (words, word) => (Object.prototype.hasOwnProperty.call(words, word) ? words[word] : undefined);
+const own = (words, word) => (Object.hasOwn(words, word) ? words[word] : undefined);
 
 // What a catalog reads of this machine, as the surface names it: the words of a row, and of a line of Changes
 const READS = { license: "your Gravitee license", "gateway token": "your Gravitee Cloud gateway token" };
@@ -121,6 +121,7 @@ function previewRows(p, allow, all = false) {
   if (!all && toPersonal(p)) return personalRows(p);
   const r = p.rows || {}, c = p.catalog || {}, uses = r.uses_machine || [], list = (names) => names.map((name) => ({ text: name }));
   const builds = r.builds || {}, blocked = cannot(p.blocked, uses, allow);
+  const visibility = c.kind === "folder" ? "On this machine" : own({ public: "Public", private: "Private" }, p.audience) || "";
   const built = (builds.local ? [plural(builds.local, "image from source", "images from source")] : [])
     .concat((builds.remote || []).map((source) => `Builds from ${source}`));
   return [
@@ -133,7 +134,7 @@ function previewRows(p, allow, all = false) {
     { label: "Kept settings", items: p.kept ? [{ text: "From an earlier import" }] : [], hint: p.kept?.used ? "Used" : "Not used by this file" },
     // An imported playground comes from the file the person chose: where the Lab keeps it is the Lab's own business
     p.imported ? { label: "From", items: p.file ? [{ text: p.file, code: true }] : [] }
-      : { label: "From", items: p.address ? [{ text: p.address, code: true }] : [], hint: c.kind === "folder" ? "On this machine" : p.audience === "public" ? "Public" : p.audience === "private" ? "Private" : "" },
+      : { label: "From", items: p.address ? [{ text: p.address, code: true }] : [], hint: visibility },
     // The newest version needs a newer Lab: the one installed is older
     { label: "Version", items: p.newer && c.version ? [{ text: c.version, code: true }] : [], hint: "Newer ones need a newer Gravitee Lab" },
     { label: "Runs", html: `<span>Containers on this machine</span>${mark(RUNS, "Runs")}` },
@@ -311,7 +312,7 @@ const exampleHost = () => String(catalogRows().find((c) => c.kind === "git" && c
 const address = () => $("#catalog-input", dialog).value.trim();
 const whyNot = () => {
   if (address()) {
-    if (/[\s\u0000-\u001f\u007f]/.test(address())) return "This is not an address Git can read";
+    if (/[\s\u0000-\u0008\u000e-\u001f\u007f]/.test(address())) return "This is not an address Git can read";
     return "";
   }
   return "Enter an address";
@@ -320,8 +321,9 @@ const whyNot = () => {
 // Continue waits for an address Git can read; at work it reads "Reading"
 function drawContinue(reading = false) {
   const why = reading ? "Reading the catalog" : whyNot();
+  const disabled = why ? `aria-disabled="true" data-why="${esc(why)}"` : "";
   slot("primary", reading ? waiting("Reading", why)
-    : `<button class="btn" type="submit" id="catalog-go" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}>Continue</button>`);
+    : `<button class="btn" type="submit" id="catalog-go" ${disabled}>Continue</button>`);
   slot("secondary", "");
 }
 

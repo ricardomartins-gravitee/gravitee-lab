@@ -115,7 +115,7 @@ function failure() {
   return group ? `${group.name}: ${group.note}` : "A container has an issue";
 }
 
-// Each step as the rail draws it: {state: done, todo, attention, checking or locked, line: what it says under its name}
+// Each step as the rail draws it: the step state and the text under its name
 function stepOf(id) {
   if (id === "machine") {
     if (!machine.report) return { state: "checking", line: "Checking" };

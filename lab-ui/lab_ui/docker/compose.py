@@ -1091,7 +1091,7 @@ def retargeted(path, text, targets):
     """A compose file's text with the items of its `include` list that name one of `targets` ({project file: the file
     to include instead}) written again, relative to its folder: a copy next to it includes copies in their place."""
     file, lines = ROOT / path, text.split("\n")
-    for number, written, target in list(_include_items(text, path)):
+    for number, written, target in _include_items(text, path):
         if target in targets:
             relative = Path(os.path.relpath(ROOT / targets[target], file.parent)).as_posix()
             lines[number] = lines[number].replace(written, relative, 1)

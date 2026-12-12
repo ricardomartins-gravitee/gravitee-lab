@@ -1382,7 +1382,7 @@ def _named(ns, error):
             containers = _ps()
             running |= {key for key in units if any((containers.get(service) or {}).get("state") == "running"
                                                     for service in (error.detail.get("services") or {}).get(key) or ())}
-    first, names = sorted(units)[0], error.detail.get("names") or {}
+    first, names = min(units), error.detail.get("names") or {}
     line = _emptying_line(found, ns, first, on, running, names.get(first)) if error.detail.get("containers") \
         else _turn_off_line(found, ns, units, running)
     return CatalogError("held", f"{line}.", 409, units=units)

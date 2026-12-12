@@ -300,6 +300,21 @@ def size_of(image: str, runner: Optional[Callable]) -> int:
         return 0
 
 
+def _build_one(spec, runner, sleep, cwd) -> Optional[Failure]:
+    for attempt in range(len(RETRIES) + 1):
+        code, out, err = run_docker(spec.command, timeout=IMAGE_TIMEOUT, cwd=cwd, runner=runner)
+        if code == 0:
+            return None
+        failure = classify(code, out, err)
+        if failure.kind in ("missing", "unreachable", "stopped"):
+            raise Unavailable({"missing": "Docker with buildx is not installed or not on the PATH",
+                               "unreachable": DOCKER_DOWN_FIX,
+                               "stopped": "the build was stopped"}[failure.kind])
+        if failure.kind != "infra" or attempt == len(RETRIES):
+            return failure
+        sleep(RETRIES[attempt])
+
+
 def build_all(specs: Sequence[Spec], runner: Optional[Callable] = None, sleep: Callable = time.sleep, cwd=None,
               clock: Callable = time.monotonic) -> Tuple[List[Row], List[Problem], Dict[str, Tuple[str, ...]]]:
     """Builds each image once or, for what Docker Hub or the network refuses, up to three times. (the rows, the findings, the
@@ -310,20 +325,7 @@ def build_all(specs: Sequence[Spec], runner: Optional[Callable] = None, sleep: C
     logs: Dict[str, Tuple[str, ...]] = {}
     for spec in specs:
         started = clock()
-        failure: Optional[Failure] = None
-        for attempt in range(len(RETRIES) + 1):
-            code, out, err = run_docker(spec.command, timeout=IMAGE_TIMEOUT, cwd=cwd, runner=runner)
-            if code == 0:
-                failure = None
-                break
-            failure = classify(code, out, err)
-            if failure.kind in ("missing", "unreachable", "stopped"):
-                raise Unavailable({"missing": "Docker with buildx is not installed or not on the PATH",
-                                   "unreachable": DOCKER_DOWN_FIX,
-                                   "stopped": "the build was stopped"}[failure.kind])
-            if failure.kind != "infra" or attempt == len(RETRIES):
-                break
-            sleep(RETRIES[attempt])
+        failure = _build_one(spec, runner, sleep, cwd)
         spent = clock() - started
         if failure is None:
             rows.append(Row(spec.unit, spec.service, spec.image, "built", spent, size_of(spec.image, runner)))

@@ -59,7 +59,7 @@ _HEREDOC = re.compile(r"(?<!\S)[0-9]{0,9}<<(-?)\s{0,4}([\"']?)([A-Za-z_][A-Za-z0
                       r"|\\.[^\s\"'\\]*")
 _SOURCE_URL = re.compile(r"(?:https?://|git@|git://|ssh://)|\.git(?:#|\Z)", re.I)
 _ARG_USE = re.compile(r"\$(?:\{([A-Za-z_]\w{0,64})(?::?-([^}${]{0,256}))?\}|([A-Za-z_]\w{0,64}))", flags=re.ASCII)
-_PAIR = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]{0,255})=(\"[^\"]*\"|'[^']*'|\S+)")
+_PAIR = re.compile(r"(?<!(?a:\w))([A-Za-z_](?a:\w{0,255}))=(\"[^\"]*\"|'[^']*'|\S+)")
 _ROOT = ("root", "0")
 
 
@@ -315,6 +315,15 @@ def built_files(tree, ctx: Context) -> Set[str]:
     return found
 
 
+def _is_build_file(tree, path, named):
+    if is_dockerfile(path) or path in named:
+        return True
+    if unit_of(path) is None or path.lower().endswith(NEVER):
+        return False
+    head = tree.read(path, SNIFF)
+    return head is not None and looks_like_dockerfile(text_of(head))
+
+
 def check(tree, ctx: Context) -> List[Problem]:
     """DF01 to DF24 over every Dockerfile of a tree: the files named like one, the files a build of the unit names, and the files
     of a unit that start like one."""
@@ -322,12 +331,8 @@ def check(tree, ctx: Context) -> List[Problem]:
     named = built_files(tree, ctx) if any(unit_of(each.path) is not None for each in entries) else set()
     found: List[Problem] = []
     for entry in entries:
-        if not (is_dockerfile(entry.path) or entry.path in named):
-            if unit_of(entry.path) is None or entry.path.lower().endswith(NEVER):
-                continue
-            head = tree.read(entry.path, SNIFF)
-            if head is None or not looks_like_dockerfile(text_of(head)):
-                continue
+        if not _is_build_file(tree, entry.path, named):
+            continue
         data = tree.read(entry.path, read_limit(entry.path))
         if data is not None:
             found += check_text(entry.path, text_of(data))
