@@ -288,26 +288,8 @@ def values(params: dict) -> dict:
     if missing:
         raise TemplateError("Missing: " + ", ".join(missing) + ".")
     out: Dict[str, object] = {"local": local}
-    ident = params["id"]
-    if not isinstance(ident, str) or not _ID.fullmatch(ident) or (ident in paths.RESERVED_NS and ident not in _listed()):
-        raise TemplateError(f"{printable(str(ident))[:SHOWN]} is not a catalog id: 2 to 24 letters, digits and dashes, the first a "
-                            "letter, and not a word the Lab keeps.")
-    out["id"] = ident
-    out["env"] = trust.env_name(ident)   # the prefix of its own settings, as T20 reads it
-    out["name"] = _words(params["name"], 40, "The name")
-    if _name_taken(out["name"], ident):
-        raise TemplateError(f"{printable(out['name'])[:SHOWN]} cannot be the name of a catalog: the Lab keeps it for itself or for "
-                            "a catalog it lists. Fix: choose another name with --name.")
-    out["description"] = _words(params.get("description") or "Demos for Gravitee Lab", 90, "The description")
-    licence = params.get("license") or "UNLICENSED"
-    if not isinstance(licence, str) or len(licence) > 64 or not _LICENSE.fullmatch(licence):
-        raise TemplateError(f"{printable(str(licence))[:SHOWN]} is not a license identifier: use an SPDX id such as Apache-2.0.")
-    out["license"] = LICENSES.get(licence.lower(), licence)
-    images = params.get("images") or ""
-    if images and (not isinstance(images, str) or len(images) > 300 or not _IMAGES.fullmatch(images)):
-        raise TemplateError(f"{printable(str(images))[:SHOWN]} is not a registry prefix: write host/path, in lower case, with no "
-                            "tag, for example ghcr.io/acme/lab-hub.")
-    out["images"] = images
+    out.update(_catalog_identity(params))
+    out.update(_catalog_metadata_values(params))
     extra = params.get("with") or ()
     if isinstance(extra, str):
         extra = [extra]
@@ -322,6 +304,32 @@ def values(params: dict) -> dict:
         return out
     out.update(_repository_values(params))
     return out
+
+
+def _catalog_identity(params: dict) -> dict:
+    """Validate the catalog identity used by the Lab and its settings prefix."""
+    ident = params["id"]
+    if not isinstance(ident, str) or not _ID.fullmatch(ident) or (ident in paths.RESERVED_NS and ident not in _listed()):
+        raise TemplateError(f"{printable(str(ident))[:SHOWN]} is not a catalog id: 2 to 24 letters, digits and dashes, the first a "
+                            "letter, and not a word the Lab keeps.")
+    name = _words(params["name"], 40, "The name")
+    if _name_taken(name, ident):
+        raise TemplateError(f"{printable(name)[:SHOWN]} cannot be the name of a catalog: the Lab keeps it for itself or for "
+                            "a catalog it lists. Fix: choose another name with --name.")
+    return {"id": ident, "env": trust.env_name(ident), "name": name}
+
+
+def _catalog_metadata_values(params: dict) -> dict:
+    """Validate the text, license, and registry written to the catalog metadata."""
+    description = _words(params.get("description") or "Demos for Gravitee Lab", 90, "The description")
+    licence = params.get("license") or "UNLICENSED"
+    if not isinstance(licence, str) or len(licence) > 64 or not _LICENSE.fullmatch(licence):
+        raise TemplateError(f"{printable(str(licence))[:SHOWN]} is not a license identifier: use an SPDX id such as Apache-2.0.")
+    images = params.get("images") or ""
+    if images and (not isinstance(images, str) or len(images) > 300 or not _IMAGES.fullmatch(images)):
+        raise TemplateError(f"{printable(str(images))[:SHOWN]} is not a registry prefix: write host/path, in lower case, with no "
+                            "tag, for example ghcr.io/acme/lab-hub.")
+    return {"description": description, "license": LICENSES.get(licence.lower(), licence), "images": images}
 
 
 def _repository_values(params: dict) -> dict:

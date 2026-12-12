@@ -57,19 +57,22 @@ def read(pid):
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value.get("schema") != 1 or value.get("id") != runtime_settings.key(pid) or value.get("project") != name(pid):
         raise ValueError("The sandbox record does not match this sandbox")
     if (file.parent / COMPOSE_RECORD).is_file():
-        config = _configuration(pid)
-        versions = config.get(VERSIONS, {})
-        for key, tag in versions.items():
-            if not (key in value["services"] and key in config["services"]):
-                continue
-            service = value["services"][key]
-            service["image"] = config["services"][key]["image"]
-            service.setdefault("display", {})["tag"] = tag
-        proof = value.get("tested") or {}
-        for variable, key in proof.get("services", {}).items():
-            if key in versions:
-                proof["versions"][variable] = versions[key]
+        _record_versions(value, _configuration(pid))
     return value
+
+
+def _record_versions(value, config):
+    versions = config.get(VERSIONS, {})
+    for key, tag in versions.items():
+        if not (key in value["services"] and key in config["services"]):
+            continue
+        service = value["services"][key]
+        service["image"] = config["services"][key]["image"]
+        service.setdefault("display", {})["tag"] = tag
+    proof = value.get("tested") or {}
+    for variable, key in proof.get("services", {}).items():
+        if key in versions:
+            proof["versions"][variable] = versions[key]
 
 
 # Skip escaped backslashes: a literal spell-out of a surrogate pair is not a Unicode character.
@@ -171,12 +174,21 @@ def _moved_containers(pid, value, previous):
         if row["state"] not in ("exited", "created"):
             raise ValueError("Stop the sandbox before moving the Lab")
         moved.append(row)
+    _check_moved_resources(project, resources)
+    _check_moved_users(resources)
+    return moved
+
+
+def _check_moved_resources(project, resources):
     for kind in ("volumes", "networks"):
         for row in resources[kind]:
             if row["project"] != project or not row["key"] or row["name"] != project + "_" + row["key"]:
                 raise ValueError("A Docker resource has ambiguous sandbox ownership")
             if kind == "volumes" and (row["driver"] != "local" or row["options"]):
                 raise ValueError("A sandbox volume is not private local storage")
+
+
+def _check_moved_users(resources):
     containers = {row["id"] for row in resources["containers"]}
     users = storage.network_users(resources["networks"])
     if any((set(row["containers"]) | users[row["id"]]) - containers for row in resources["networks"]):
@@ -185,7 +197,6 @@ def _moved_containers(pid, value, previous):
         users = storage.ask("container", "ls", "-aq", "--no-trunc", "--filter", "volume=" + row["name"]).split()
         if set(users) - containers:
             raise ValueError("A sandbox volume is used by another project")
-    return moved
 
 
 def _relocate(pid, value):
@@ -277,20 +288,25 @@ def _copy(source, target):
     if source.is_symlink():
         source = source.resolve(strict=True)
     if source.is_dir():
-        # A writable link must never lead back to a source repository or another runtime.
-        for parent, dirs, files in os.walk(source, followlinks=False):
-            for entry in [*dirs, *files]:
-                item = Path(parent) / entry
-                if item.is_symlink():
-                    raise ValueError("A writable sandbox folder contains a link; use a dedicated data folder")
-                if not item.is_dir() and not item.is_file():
-                    raise ValueError("A sandbox cannot copy a socket, device or pipe")
+        _check_copy_tree(source)
         shutil.copytree(source, target, ignore=shutil.ignore_patterns(".git"))
     elif source.is_file() and stat.S_ISREG(source.stat().st_mode):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
     else:
         raise ValueError("A sandbox bind must name an existing file or folder")
+
+
+
+def _check_copy_tree(source):
+    # A writable link must never lead back to a source repository or another runtime.
+    for parent, dirs, files in os.walk(source, followlinks=False):
+        for entry in [*dirs, *files]:
+            item = Path(parent) / entry
+            if item.is_symlink():
+                raise ValueError("A writable sandbox folder contains a link; use a dedicated data folder")
+            if not item.is_dir() and not item.is_file():
+                raise ValueError("A sandbox cannot copy a socket, device or pipe")
 
 
 def _mount(source, target, empty=False, refresh=False):
@@ -389,15 +405,18 @@ def _service_ports(name, service, ports, used):
         if key not in ports:
             ports[key] = _port(used)
         port.update(host_ip="127.0.0.1", published=str(ports[key]))
-    if len(published) != 1:
-        return
+    if len(published) == 1:
+        _remember_console_port(service, ports, published[0]["published"])
+
+
+def _remember_console_port(service, ports, published):
     # A dynamically published source port has no number to replace. Its console declaration supplies the original URL.
     for label, url in service.get("labels", {}).items():
         if not (label.startswith("io.gravitee.console.") and label.endswith(".url")):
             continue
         address = urlsplit(url)
         if address.hostname in ("localhost", "127.0.0.1") and address.port:
-            ports.setdefault(str(address.port), int(published[0]["published"]))
+            ports.setdefault(str(address.port), int(published))
 
 
 def _writable_bind(source, real, base, key, directory, allowed, saved, dry_run):
@@ -656,19 +675,28 @@ def _wait(pid, job, names=None):
         for key in names if names is not None else value["services"]:
             row = rows.get(key, {})
             if key in value["oneshots"]:
-                if value["initialized"] and not row:
-                    continue   # Container cleanup keeps the completed initialization in its volumes.
-                if row.get("State") == "exited" and row.get("ExitCode") not in (None, 0):
-                    raise JobFailed(f"{value['services'][key]['label']} failed")
-                good &= row.get("State") == "exited" and row.get("ExitCode", 0) == 0
+                good &= _oneshot_ready(value, key, row)
             else:
-                if row.get("State") in ("exited", "dead") or row.get("Health") == "unhealthy":
-                    raise JobFailed(f"{value['services'][key]['label']} did not start")
-                good &= row.get("State") == "running" and row.get("Health") in (None, "", "healthy")
+                good &= _sandbox_ready(value, key, row)
         if good:
             return
         time.sleep(1)
     raise JobFailed("The sandbox did not become ready within ten minutes")
+
+
+
+def _oneshot_ready(value, key, row):
+    if value["initialized"] and not row:
+        return True   # Container cleanup keeps the completed initialization in its volumes.
+    if row.get("State") == "exited" and row.get("ExitCode") not in (None, 0):
+        raise JobFailed(f"{value['services'][key]['label']} failed")
+    return row.get("State") == "exited" and row.get("ExitCode", 0) == 0
+
+
+def _sandbox_ready(value, key, row):
+    if row.get("State") in ("exited", "dead") or row.get("Health") == "unhealthy":
+        raise JobFailed(f"{value['services'][key]['label']} did not start")
+    return row.get("State") == "running" and row.get("Health") in (None, "", "healthy")
 
 
 def _label(pid):
@@ -767,38 +795,52 @@ def _inputs(config, names):
                 if mount["type"] == "bind" and not mount.get("read_only")]
     def digest(file):
         file = Path(file)
-        if str(file) not in cache:
-            value = hashlib.sha256()
-            entries = sorted(file.rglob("*")) if file.is_dir() else [file]
-            for entry in entries:
-                name = str(entry.relative_to(file) if entry != file else ".").encode()
-                value.update(len(name).to_bytes(8, "big") + name)
-                if entry.is_symlink():
-                    value.update(b"L" + hashlib.sha256(os.readlink(entry).encode()).digest())
-                elif entry.is_file():
-                    contents = hashlib.sha256()
-                    with entry.open("rb") as stream:
-                        for block in iter(lambda: stream.read(1 << 20), b""):
-                            contents.update(block)
-                    value.update(b"F" + contents.digest())
-                else:
-                    value.update(b"D")
-            cache[str(file)] = value.hexdigest()
-        return cache[str(file)]
+        cached = cache.get(str(file))
+        if cached is None:
+            cached = cache[str(file)] = _input_digest(file)
+        return cached
+
     found = {}
     for key in names:
         service = config["services"][key]
         files = [mount["source"] for mount in service.get("volumes", [])
                  if mount["type"] == "bind" and mount.get("read_only")
                  and not any(Path(mount["source"]).is_relative_to(root) for root in writable)]
-        for kind in ("secrets", "configs"):
-            for spec in service.get(kind, []):
-                name = spec if isinstance(spec, str) else spec["source"]
-                file = config.get(kind, {}).get(name, {}).get("file")
-                if file:
-                    files.append(file)
+        files.extend(_sandbox_references(config, service))
         found[key] = [(file, digest(file)) for file in files]
     return found
+
+
+
+def _sandbox_references(config, service):
+    for kind in ("secrets", "configs"):
+        for spec in service.get(kind, []):
+            name = spec if isinstance(spec, str) else spec["source"]
+            file = config.get(kind, {}).get(name, {}).get("file")
+            if file:
+                yield file
+
+
+def _input_digest(file):
+    value = hashlib.sha256()
+    entries = sorted(file.rglob("*")) if file.is_dir() else [file]
+    for entry in entries:
+        name = str(entry.relative_to(file) if entry != file else ".").encode()
+        value.update(len(name).to_bytes(8, "big") + name)
+        value.update(_input_entry(entry))
+    return value.hexdigest()
+
+
+def _input_entry(entry):
+    if entry.is_symlink():
+        return b"L" + hashlib.sha256(os.readlink(entry).encode()).digest()
+    if entry.is_file():
+        contents = hashlib.sha256()
+        with entry.open("rb") as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                contents.update(block)
+        return b"F" + contents.digest()
+    return b"D"
 
 
 def change_plan(pid, operation):
@@ -858,33 +900,42 @@ def update(pid):
         if not names:
             raise JobFailed(START_SANDBOX_FIRST)
         config = _configuration(pid)
-        snapshot = value.get("snapshot") or {}
-        references = {key: ref for key, ref in (snapshot.get("references") or {}).items()
-                      if key not in config.get(VERSIONS, {}) or key not in config["services"]
-                      or config["services"][key]["image"].startswith(name(pid) + "/")}
-        # Clones own their image aliases. Refresh those aliases from their configured references;
-        # never retag another runtime's image or substitute today's Shared configuration.
-        if any(not config["services"][key]["image"].startswith(name(pid) + "/")
-               for key in references if key in config["services"]):
-            raise JobFailed("The clone image alias does not belong to this sandbox")
-        pulls = sorted({references[key] for key, service in config["services"].items() if key in references
-                        and key not in snapshot.get("local", [])
-                        and not (value["services"][key].get("display") or {}).get("built")})
-        for reference in pulls:
-            job.exec(["docker", "pull", reference])
-        for key, reference in references.items():
-            service = config["services"].get(key)
-            if not service:
-                continue
-            job.exec(["docker", "image", "tag", reference, service["image"]])
-        direct = [key for key, service in config["services"].items()
-                  if key not in references and not service.get("build") and service.get("pull_policy") != "never"]
-        if direct:
-            job.exec(command(pid, "pull", "--ignore-buildable", "--ignore-pull-failures", *direct))
+        references = _refresh_sandbox_aliases(pid, config, value, job)
+        _pull_sandbox_images(pid, config, references, job)
         job.exec(command(pid, "up", "-d", "--no-deps", "--build", *names))
         _wait(pid, job, names)
     return JOBS.start("Update " + _label(pid), [run], key=f"playground:{pid}", verb="update",
                       changes={"start": [["playground", pid]]})
+
+
+def _refresh_sandbox_aliases(pid, config, value, job):
+    snapshot = value.get("snapshot") or {}
+    references = {key: ref for key, ref in (snapshot.get("references") or {}).items()
+                  if key not in config.get(VERSIONS, {}) or key not in config["services"]
+                  or config["services"][key]["image"].startswith(name(pid) + "/")}
+    # Clones own their image aliases. Refresh those aliases from their configured references;
+    # never retag another runtime's image or substitute today's Shared configuration.
+    if any(not config["services"][key]["image"].startswith(name(pid) + "/")
+           for key in references if key in config["services"]):
+        raise JobFailed("The clone image alias does not belong to this sandbox")
+    pulls = sorted({references[key] for key, service in config["services"].items() if key in references
+                    and key not in snapshot.get("local", [])
+                    and not (value["services"][key].get("display") or {}).get("built")})
+    for reference in pulls:
+        job.exec(["docker", "pull", reference])
+    for key, reference in references.items():
+        service = config["services"].get(key)
+        if not service:
+            continue
+        job.exec(["docker", "image", "tag", reference, service["image"]])
+    return references
+
+
+def _pull_sandbox_images(pid, config, references, job):
+    direct = [key for key, service in config["services"].items()
+              if key not in references and not service.get("build") and service.get("pull_policy") != "never"]
+    if direct:
+        job.exec(command(pid, "pull", "--ignore-buildable", "--ignore-pull-failures", *direct))
 
 
 def restart(pid):

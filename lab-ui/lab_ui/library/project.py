@@ -359,14 +359,8 @@ def _seed_entries(folder):
     count, todo = 0, [(folder, 0)]
     while todo:
         base, depth = todo.pop()
-        try:
-            entries = sorted(os.scandir(os.path.join(ROOT, base)), key=lambda entry: entry.name)
-        except OSError:
-            continue
-        for entry in entries:
+        for entry in _visible_seed_entries(base):
             path = f"{base}/{entry.name}"
-            if entry.is_symlink() or entry.name.startswith("."):
-                continue
             if entry.is_dir(follow_symlinks=False):
                 if depth >= SEED_DEPTH:
                     yield None, None
@@ -379,6 +373,15 @@ def _seed_entries(folder):
                     yield None, None
                     return
                 yield path, True
+
+
+def _visible_seed_entries(base):
+    """A stable listing without hidden entries or symlinks."""
+    try:
+        entries = sorted(os.scandir(os.path.join(ROOT, base)), key=lambda entry: entry.name)
+    except OSError:
+        return ()
+    return (entry for entry in entries if not entry.is_symlink() and not entry.name.startswith("."))
 
 
 def _seed_scan(folder):
@@ -454,28 +457,34 @@ def _reach(start, bad, clean=()):
         if plain is None:   # not there: the target is missing, or it is the unit's own file and gone
             continue
         theirs = not _own_file(file) and (via or _catalog_path(file))
-        if file != start and (file in bad or plain is False and not _own_file(file) or theirs and file not in clean):
-            found["unsafe"].append(file)
+        targets = _allowed_includes(file, start, plain, theirs, bad, clean, found["unsafe"])
+        if targets is None:
             continue
-        targets = None
-        if theirs:
-            dotenv = f"{file.rsplit('/', 1)[0]}/.env"
-            text, why = _read(file)
-            if _plain_file(dotenv) is False:   # the .env next to a file is read by Compose with it
-                found["unsafe"].append(dotenv)
-                continue
-            targets = None if why else trust.include_targets(text, file)
-            if targets is None:
-                found["unsafe"].append(file)
-                continue
         found["files"].append(file)
-        targets = _includes(file) if targets is None else targets
         found["targets"] += [target for target in targets if target not in found["targets"]]
         todo += [(target, theirs) for target in targets]
     prefix = f"{paths.CATALOGS_DIR}/"
     found["missing"] = [target for target in found["targets"]
                         if target.startswith(prefix) and not os.path.isfile(os.path.join(ROOT, target))]
     return found
+
+
+def _allowed_includes(file, start, plain, theirs, bad, clean, unsafe):
+    """Read a catalog's includes only after its files and local .env have passed screening."""
+    if file != start and (file in bad or plain is False and not _own_file(file) or theirs and file not in clean):
+        unsafe.append(file)
+        return None
+    if not theirs:
+        return _includes(file)
+    dotenv = f"{file.rsplit('/', 1)[0]}/.env"
+    text, why = _read(file)
+    if _plain_file(dotenv) is False:
+        unsafe.append(dotenv)
+        return None
+    targets = None if why else trust.include_targets(text, file)
+    if targets is None:
+        unsafe.append(file)
+    return targets
 
 
 def held_reasons(found, bad):
@@ -734,25 +743,12 @@ def gather():
     stubs = bad | set(held)
 
     def read(file):
-        if tiers.get(file) in JUDGED:
-            return file, _read_unit(file, screen[file][0], reach[file])
-        found = _read_raw(file, reach[file])
-        if found["raw"] is not None and not reach[file]["missing"] and tiers.get(file) == "local" and OWN_KINDS.search(file):
-            found["own_config"] = _with_core(file, reach[file])["config"]
-        return file, found
+        return _read_project_unit(file, tiers, screen, reach)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         loaded = dict(pool.map(read, [CORE_FILE, *(file for file in unit_files if file not in stubs)]))
     raw = {path: found["raw"] for path, found in loaded.items() if found["raw"] is not None}
-    problems, catalog_problems = [], {}
-    for path, found in loaded.items():
-        problem = found["problem"]
-        if problem and tiers.get(path) in JUDGED:   # the catalog's, which says so: not the banner's
-            ns = resolve.target_of(path)[0]
-            catalog_problems.setdefault(ns, []).append(
-                {"file": path, "display": path.split("/", 3)[3], "message": "Cannot be read: " + _plain(problem["message"])})
-        elif problem:
-            problems.append(problem)
+    problems, catalog_problems = _gather_problems(loaded, tiers)
     plain = {file for file in unit_files if file in raw and tiers[file] == "local" and not reach.get(file, {}).get("missing")}
     own_configs = {path: found["own_config"] for path, found in loaded.items() if found.get("own_config") is not None}
     # what a catalog's unit is judged against, and a unit of this machine read alone for its notes
@@ -793,6 +789,28 @@ def gather():
 # ---------------------------------------------------------------------------------------------------------------------
 # Building: over what gather() read, with no Docker
 # ---------------------------------------------------------------------------------------------------------------------
+
+def _read_project_unit(file, tiers, screen, reach):
+    if tiers.get(file) in JUDGED:
+        return file, _read_unit(file, screen[file][0], reach[file])
+    found = _read_raw(file, reach[file])
+    if found["raw"] is not None and not reach[file]["missing"] and tiers.get(file) == "local" and OWN_KINDS.search(file):
+        found["own_config"] = _with_core(file, reach[file])["config"]
+    return file, found
+
+
+def _gather_problems(loaded, tiers):
+    problems, catalog_problems = [], {}
+    for path, found in loaded.items():
+        problem = found["problem"]
+        if problem and tiers.get(path) in JUDGED:   # the catalog's, which says so: not the banner's
+            ns = resolve.target_of(path)[0]
+            catalog_problems.setdefault(ns, []).append(
+                {"file": path, "display": path.split("/", 3)[3], "message": "Cannot be read: " + _plain(problem["message"])})
+        elif problem:
+            problems.append(problem)
+    return problems, catalog_problems
+
 
 def _ids(files, kind):
     """The ids of the add-ons, setups or playgrounds among these files, in their order."""
@@ -1339,25 +1357,32 @@ def shown(links, playground, effective, tabs=False):
             found.append(key)
         groups[key].append(link)
 
-    def merged(key):
-        core = [link for link in groups[key] if link.get("by") is None]
-        units = sorted((link for link in groups[key] if link.get("by") and (link["by"]["kind"], link["by"]["id"]) in rank),
-                       key=lambda link: rank[(link["by"]["kind"], link["by"]["id"])])
-        if not core and not units:
-            return None
-        labels = {}
-        for link in units:
-            for label, value in link["labels"].items():
-                labels.setdefault(label, value)
-        own = core[0]["labels"] if core else {}
-        console = _console_ids({**own, **labels} if tabs else {**labels, **own}).get(key[1])
-        if not console:
-            return None
-        first = (core or units)[0]
-        kept = {name: value for name, value in first.items() if name not in ("by", "labels")}
-        return {**kept, "label": console["label"], "url": console["url"], "port": _port(console["url"]),
-                "legacy": console["legacy"], "username": console["username"], "password": console["password"]}
-    return [one for one in (merged(item) if isinstance(item, tuple) else item for item in found) if one]
+    def displayed(item):
+        if isinstance(item, tuple):
+            return _merged_console_group(item, groups[item], rank, tabs)
+        return item
+    return list(filter(None, map(displayed, found)))
+
+
+
+def _merged_console_group(key, links, rank, tabs):
+    core = [link for link in links if link.get("by") is None]
+    units = sorted((link for link in links if link.get("by") and (link["by"]["kind"], link["by"]["id"]) in rank),
+                   key=lambda link: rank[(link["by"]["kind"], link["by"]["id"])])
+    if not core and not units:
+        return None
+    labels = {}
+    for link in units:
+        for label, value in link["labels"].items():
+            labels.setdefault(label, value)
+    own = core[0]["labels"] if core else {}
+    console = _console_ids({**own, **labels} if tabs else {**labels, **own}).get(key[1])
+    if not console:
+        return None
+    first = (core or units)[0]
+    kept = {name: value for name, value in first.items() if name not in ("by", "labels")}
+    return {**kept, "label": console["label"], "url": console["url"], "port": _port(console["url"]),
+            "legacy": console["legacy"], "username": console["username"], "password": console["password"]}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1924,17 +1949,21 @@ def _console_layers(inputs, units, core_names):
     for unit in units:
         if unit.get("blocked"):
             continue
-        theirs = unit["catalog"] != paths.LOCAL
-        read = _reader(inputs, unit["env_file"])
-        for name, service in _services_of(inputs["raw"].get(unit["file"]) or {}).items():
-            if name not in layers or not isinstance(service.get("labels"), dict):
-                continue
-            labels = {key: read(value) for key, value in service["labels"].items() if CONSOLE_LABEL.fullmatch(key)}
-            if theirs:
-                labels = _consoles_added(labels, layers[name][0][1])[0]
-            if labels:
-                layers[name].append(({"kind": unit["kind"], "id": unit["id"], "name": unit["name"]}, labels))
+        _add_console_labels(layers, inputs, unit)
     return layers
+
+
+def _add_console_labels(layers, inputs, unit):
+    theirs = unit["catalog"] != paths.LOCAL
+    read = _reader(inputs, unit["env_file"])
+    for name, service in _services_of(inputs["raw"].get(unit["file"]) or {}).items():
+        if name not in layers or not isinstance(service.get("labels"), dict):
+            continue
+        labels = {key: read(value) for key, value in service["labels"].items() if CONSOLE_LABEL.fullmatch(key)}
+        if theirs:
+            labels = _consoles_added(labels, layers[name][0][1])[0]
+        if labels:
+            layers[name].append(({"kind": unit["kind"], "id": unit["id"], "name": unit["name"]}, labels))
 
 
 def _run_as(inputs, units, core_names):
@@ -1955,19 +1984,22 @@ def _run_as(inputs, units, core_names):
         services = _services_of(configs.get(unit["file"]) or {})
         found.update({name: services[name] for name in unit["services"] if name in services})
         for name in core_names & set(services) & set(found):
-            service, mine = found[name], services[name]
-            waits, held = service.get("depends_on") or {}, service.get("labels") or {}
-            if isinstance(mine.get("depends_on"), dict) and isinstance(waits, dict):
-                added = {key: value for key, value in mine["depends_on"].items() if key in known or not theirs}
-                service = {**service, "depends_on": {**added, **waits}}
-            if isinstance(mine.get("labels"), dict) and isinstance(held, dict):
-                added, left = _consoles_added(mine["labels"], held) if theirs else (mine["labels"], False)
-                service = {**service, "labels": {**added, **held}}
-                notes = (unit.get("verdict") or {}).get("notes")
-                if left and isinstance(notes, list) and line not in notes:
-                    notes.append(line)
-            found[name] = service
+            found[name] = _merge_core_service(found[name], services[name], known, theirs, unit, line)
     return found
+
+
+def _merge_core_service(service, mine, known, theirs, unit, line):
+    waits, held = service.get("depends_on") or {}, service.get("labels") or {}
+    if isinstance(mine.get("depends_on"), dict) and isinstance(waits, dict):
+        added = {key: value for key, value in mine["depends_on"].items() if key in known or not theirs}
+        service = {**service, "depends_on": {**added, **waits}}
+    if isinstance(mine.get("labels"), dict) and isinstance(held, dict):
+        added, left = _consoles_added(mine["labels"], held) if theirs else (mine["labels"], False)
+        service = {**service, "labels": {**added, **held}}
+        notes = (unit.get("verdict") or {}).get("notes")
+        if left and isinstance(notes, list) and line not in notes:
+            notes.append(line)
+    return service
 
 
 def _gateways(addons, default, catalogs):
@@ -2142,29 +2174,7 @@ def _staged_inputs(ns, meta, row, replacing, renamed=None):
     if moved:
         merged["includes"] = {file: [moved.get(target, target) for target in targets] if renames.follows(file, moved) else targets
                               for file, targets in merged["includes"].items()}
-    problems, seed_folders = [], {}
-    for kind, _, file in units:
-        ours = swap(file)
-        if kind == "playground":   # its seed is the stage's, not the one the catalog may have installed
-            seed_folders[ours] = (ROOT / file).parent
-        found = read.get(file)
-        if found is None:
-            continue
-        if found["raw"] is not None:
-            merged["raw"][ours] = swap(found["raw"])
-            merged["includes"][ours] = [swap(target) for target in _direct(file, screen)]
-            merged["variables"][ours] = _variables(file)   # its settings as the new version says them: an Update tells them apart
-            if file in seeds:
-                merged["seed_references"][ours] = trust.seed_reads(seeds[file][0])
-        elif found.get("problem"):
-            problems.append({"file": ours, "display": ours.split("/", 3)[3],
-                             "message": "Cannot be read: " + _plain(found["problem"]["message"])})
-        if found.get("config") is not None:
-            merged["configs"][ours] = swap(found["config"])
-        if found.get("error"):
-            merged["errors"][ours] = found["error"]
-        if found.get("references"):
-            merged["references"][ours] = found["references"]
+    problems, seed_folders = _merge_staged_units(merged, units, read, swap, screen, seeds)
     for file, found in reach.items():
         merged["reach"][swap(file)] = swap(found)
     merged["screened"].update({swap(file): lines for file, lines in screened.items() if file in own_bad and lines})
@@ -2178,6 +2188,37 @@ def _staged_inputs(ns, meta, row, replacing, renamed=None):
             "catalogs": {**(live.get("catalogs") or {}), ns: row}, "shared_settings": shared,
             "catalog_problems": {**(live.get("catalog_problems") or {}), ns: problems}, "core_config": core,
             "core_error": core_error}
+
+
+def _merge_staged_units(merged, units, read, swap, screen, seeds):
+    problems, seed_folders = [], {}
+    for kind, _, file in units:
+        ours = swap(file)
+        if kind == "playground":   # its seed is the stage's, not the one the catalog may have installed
+            seed_folders[ours] = (ROOT / file).parent
+        found = read.get(file)
+        if found is None:
+            continue
+        _merge_staged_file(merged, file, ours, found, swap, screen, seeds, problems)
+    return problems, seed_folders
+
+
+def _merge_staged_file(merged, file, ours, found, swap, screen, seeds, problems):
+    if found["raw"] is not None:
+        merged["raw"][ours] = swap(found["raw"])
+        merged["includes"][ours] = [swap(target) for target in _direct(file, screen)]
+        merged["variables"][ours] = _variables(file)   # its settings as the new version says them: an Update tells them apart
+        if file in seeds:
+            merged["seed_references"][ours] = trust.seed_reads(seeds[file][0])
+    elif found.get("problem"):
+        problems.append({"file": ours, "display": ours.split("/", 3)[3],
+                         "message": "Cannot be read: " + _plain(found["problem"]["message"])})
+    if found.get("config") is not None:
+        merged["configs"][ours] = swap(found["config"])
+    if found.get("error"):
+        merged["errors"][ours] = found["error"]
+    if found.get("references"):
+        merged["references"][ours] = found["references"]
 
 
 def staged_unknown(ns):

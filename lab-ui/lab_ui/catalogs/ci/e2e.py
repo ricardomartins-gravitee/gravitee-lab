@@ -266,12 +266,17 @@ def make_plan(root: str, change: Optional[str], sha: Optional[str], ref: str, mo
     items, counts, reads, problems = _inspect_items(where, tree, ns, selected, notes)
     if problems:
         return Planned([], problems, reads, notes)
+    jobs = _matrix_jobs(items, counts)
+    return Planned(jobs, [], reads, notes)
+
+
+
+def _matrix_jobs(items, counts):
     jobs = engine.jobs(items, lambda item: counts.get(item, 0))
     if len(jobs) > engine.JOBS_LIMIT:
         raise Usage(f"The plan has {len(jobs)} jobs and a matrix of GitHub runs {engine.JOBS_LIMIT} at most: try the items a part at "
                     "a time")
-    return Planned(jobs, [], reads, notes)
-
+    return jobs
 
 
 def _reviewed_change(root, change, sha):
