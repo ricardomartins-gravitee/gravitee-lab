@@ -360,8 +360,9 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("#menu .menu-item");
   if (el && !el.disabled) {
     const item = entries[el.dataset.i];
+    const button = anchor;
     closeMenu();
-    item.onSelect?.();
+    item.onSelect?.(button);
   } else if (!anchor.contains(e.target) && !e.target.closest("#menu")) closeMenu();
 });
 document.addEventListener("keydown", (e) => {
@@ -1710,31 +1711,50 @@ document.addEventListener("keydown", (e) => {
   input.focus();
 });
 
-// Copies text, and says whether it could. Clipboard permission refused: through a selection instead, in `near` (a dialog keeps its
-// selection inside).
-async function copyText(value, near = document.body) {
+// When the browser blocks a clipboard write, give the keyboard and context menu a selection to copy.
+function copyManually(value, button) {
+  if ($("#copy-manually")) return;
+  const dialog = document.createElement("dialog");
+  dialog.id = "copy-manually";
+  dialog.setAttribute("aria-labelledby", "copy-manually-title");
+  dialog.innerHTML = `<h2 id="copy-manually-title">Copy manually</h2>
+    <div class="search lines"><textarea rows="3" aria-label="Text to copy" readonly autocomplete="off" spellcheck="false"></textarea></div>
+    <div class="dialog-actions"><button type="button" class="btn" data-cancel>Close</button></div>`;
+  const text = $("textarea", dialog);
+  text.value = value;
+  $("[data-cancel]", dialog).addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    text.value = "";
+    dialog.remove();
+    if (button.isConnected) button.focus({ preventScroll: true });
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  text.focus();
+  text.select();
+}
+
+async function copyText(value, button) {
   try {
     await navigator.clipboard.writeText(value);
     return true;
   } catch {
-    const area = Object.assign(document.createElement("textarea"), { value });
-    near.append(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
+    copyManually(value, button);
+    return false;
   }
 }
 
 // ... for a menu entry, which has no button to say it on
-export const copyAddress = (value) => copyText(value).then((ok) => toast(ok ? "Copied" : "Could not copy", !ok));
+export async function copyAddress(value, button) {
+  if (await copyText(value, button)) toast("Copied");
+}
 
 // A click on a copy button (core.js), wherever it is drawn, copies its data-copy value: the button turns into a check for a
 // moment.
 
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("[data-copy]");
-  if (!button || !(await copyText(button.dataset.copy, button.parentElement))) return;
+  if (!button || !(await copyText(button.dataset.copy, button))) return;
   button._face ??= button.innerHTML;   // its own face, kept from the first click: a second one in the moment reads the check
   button.innerHTML = button.classList.contains("icon-btn") ? icon("check") : `${icon("check")}Copied`;   // a button with words says Copied in them
   button.classList.add("done");

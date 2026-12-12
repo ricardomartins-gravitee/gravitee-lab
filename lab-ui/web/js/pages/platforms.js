@@ -206,7 +206,7 @@ function gatewayAction(p, g) {
 // What a gateway offers in both its menus, its row's and its environment's: its logs while it runs here, then its address
 const gatewayEntries = (addon, g) => [
   g.here && addon && hasLogs(addon.gateway.service) && { label: "Show logs", onSelect: () => { selectLogs([addon.gateway.service]); router.go("#/logs"); } },
-  g.address && { label: "Copy address", hint: g.address, onSelect: () => copyAddress(g.address) },
+  g.address && { label: "Copy address", hint: g.address, onSelect: (button) => copyAddress(g.address, button) },
 ].filter(Boolean);
 
 // What a gateway offers besides its one action: its logs and its address while it runs here, then its removal, in red

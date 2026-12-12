@@ -674,6 +674,42 @@ test("Repair rewrites what was damaged and says Repaired; Copy address copies th
   assert.equal(copied[1], "~/lab/my-catalog");
 });
 
+test("copy selects the value for manual copying when the clipboard is denied or unavailable", async (t) => {
+  const select = t.mock.method(HTMLDialogElement.prototype, "select");
+  const clipboard = globalThis.navigator.clipboard;
+  t.after(() => { globalThis.navigator.clipboard = clipboard; });
+  show([GIT("uptodate")]);
+  clearToasts();
+  const catalog = row("Acme Hub");
+  catalog.querySelector(".s-toggle").click();
+  const copy = catalog.querySelector("[data-copy]"), more = cells(catalog).more;
+  const value = "https://github.com/acme/lab-hub.git";
+  const cases = [
+    [copy, { writeText: async () => { throw new Error("Clipboard denied"); } }, () => press(copy)],
+    [more, undefined, () => choose("Acme Hub", "Copy address")],
+  ];
+  for (const [button, api, clickCopy] of cases) {
+    globalThis.navigator.clipboard = api;
+    button.focus();
+    clickCopy();
+    await flush();
+    const dialog = page.doc.querySelector("#copy-manually");
+    const field = dialog.querySelector("textarea");
+    assert.equal(dialog.open, true);
+    assert.equal(field.value, value);
+    assert.equal(field.hasAttribute("readonly"), true);
+    assert.equal(page.focused(), field);
+    assert.equal(select.mock.calls.at(-1).this, field);
+    assert.equal(button.classList.contains("done"), false);
+    assert.deepEqual(toasts(), []);
+    dialog.querySelector("[data-cancel]").click();
+    assert.equal(field.value, "");
+    assert.equal(dialog.isConnected, false);
+    assert.equal(page.focused(), button);
+  }
+  assert.equal(select.mock.callCount(), cases.length);
+});
+
 // --- Add catalog: the address ---------------------------------------------------------------------------------------------------
 
 // What the server answers to the check of an address
