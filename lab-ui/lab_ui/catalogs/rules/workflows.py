@@ -831,20 +831,21 @@ def _runs_a_shell(stage: str) -> bool:
         word = _QUOTES.sub("", word)
         if skip:
             skip = False
-        elif word.startswith("-"):
+            continue
+        if word.startswith("-"):
             skip = word in takes         # `-u root` takes the next word, `-I{}` and `--user=root` are whole
-        else:
-            word = word.strip("(){}[]")
-            if not word or _ASSIGNMENT.match(word):
-                continue
-            if owed:
-                owed -= 1
-                continue
-            base = word.rsplit("/", 1)[-1].lower()
-            if base in _WRAPPERS:
-                takes, owed = _WRAPPERS[base], _OWED.get(base, 0)
-                continue
-            return _VERSION.sub("", base) in _INTERPRETERS or _SHELL_VARIABLE.match(word) is not None
+            continue
+        word = word.strip("(){}[]")
+        if not word or _ASSIGNMENT.match(word):
+            continue
+        if owed:
+            owed -= 1
+            continue
+        base = word.rsplit("/", 1)[-1].lower()
+        if base in _WRAPPERS:
+            takes, owed = _WRAPPERS[base], _OWED.get(base, 0)
+            continue
+        return _VERSION.sub("", base) in _INTERPRETERS or _SHELL_VARIABLE.match(word) is not None
     return False
 
 

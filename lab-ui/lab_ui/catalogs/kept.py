@@ -172,6 +172,27 @@ def remove_but(folder: Path, spared):
         clear(folder)
 
 
+def _kept_row(folder, known):
+    match = FOLDER.fullmatch(folder.name)
+    try:   # what goes while it is read, or cannot be read, is no row: the state is still answered
+        if folder.is_symlink() or not folder.is_dir() or not match:
+            return None
+        at = folder.stat().st_mtime
+        settings = settings_of(folder)
+    except OSError:
+        return None
+    line = next((one for one in _lines(known, match.group(1)) if one.get("folder") == folder.name), {})
+    names, title = line.get("names"), line.get("title")
+    names = names if isinstance(names, dict) else {}
+    items = {}
+    for rel, name in settings:
+        items.setdefault(rel, []).append(KINDS[name])
+    mine = match.group(1) == LOCAL
+    return {"folder": folder.name, "personal": mine, "from": "Personal" if mine else str(title or match.group(1)),
+                 "items": [{"name": str(names.get(rel) or rel.rsplit("/", 1)[-1]), "kinds": kinds} for rel, kinds in sorted(items.items())],
+                 "at": paths.utc(at), "_at": at}
+
+
 def listed():
     """What is kept, for the page: [{folder, personal (whether it came from Personal), from (Personal, or the name of the
     imported playground, its id when its line has none), items [{name, kinds}], at}], newest first. The page shows each on the row it came from: Personal's, or Imported's."""
@@ -182,24 +203,9 @@ def listed():
         return []
     known = record() if entries else {}   # read once, and not at all on the poll of a Lab that keeps nothing
     for folder in entries:
-        match = FOLDER.fullmatch(folder.name)
-        try:   # what goes while it is read, or cannot be read, is no row: the state is still answered
-            if folder.is_symlink() or not folder.is_dir() or not match:
-                continue
-            at = folder.stat().st_mtime
-            settings = settings_of(folder)
-        except OSError:
-            continue
-        line = next((one for one in _lines(known, match.group(1)) if one.get("folder") == folder.name), {})
-        names, title = line.get("names"), line.get("title")
-        names = names if isinstance(names, dict) else {}
-        items = {}
-        for rel, name in settings:
-            items.setdefault(rel, []).append(KINDS[name])
-        mine = match.group(1) == LOCAL
-        rows.append({"folder": folder.name, "personal": mine, "from": "Personal" if mine else str(title or match.group(1)),
-                     "items": [{"name": str(names.get(rel) or rel.rsplit("/", 1)[-1]), "kinds": kinds} for rel, kinds in sorted(items.items())],
-                     "at": paths.utc(at), "_at": at})
+        row = _kept_row(folder, known)
+        if row is not None:
+            rows.append(row)
     return [{key: value for key, value in row.items() if key != "_at"} for row in sorted(rows, key=lambda row: -row["_at"])]
 
 

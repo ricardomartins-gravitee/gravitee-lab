@@ -946,6 +946,21 @@ def _offered(store_path, held, tip, contract, address=None):
     return found, bool(mine and target and target != pin and bare.release_commit(store_path, mine) == target)
 
 
+def _candidate_change(ns, store_path, pin, target):
+    """Compare installable files and read the version of the compatible candidate."""
+    if target is None:
+        return False, None
+    kept, _ = bare.selected(bare.listing(store_path, target))
+    digests = bare.unit_digests(kept)
+    there = digests.pop("@catalog", None)
+    installed = registry.manifest(ns)
+    update = False
+    if installed is not None and target != pin:
+        update = digests != installed["units"] or there != ((installed["files"].get(manifest.FILE) or {}).get("oid"))
+    version = registry.scan(bare.read(store_path, target, manifest.FILE) or b"").get("version")
+    return update, version
+
+
 def _ask(ns, entry):
     """Fetch, identity, audience, the compatible version, whether it changes anything, and the result in the
     lock. The network steps hold no lock; the lock is written at the end. A refusal is the caller's (`check_now` keeps it).
@@ -961,15 +976,7 @@ def _ask(ns, entry):
     audience = _audience(answered)
     found, moved = _offered(store_path, held, tip, contract, answered)
     target, tip_state = found.commit, found.tip
-    update, version = False, None
-    if target is not None:
-        kept, _ = bare.selected(bare.listing(store_path, target))
-        digests = bare.unit_digests(kept)
-        there = digests.pop("@catalog", None)
-        installed = registry.manifest(ns)
-        if installed is not None and target != pin:
-            update = digests != installed["units"] or there != ((installed["files"].get(manifest.FILE) or {}).get("oid"))
-        version = registry.scan(bare.read(store_path, target, manifest.FILE) or b"").get("version")
+    update, version = _candidate_change(ns, store_path, pin, target)
     if moved and update:
         registry.set_lock(ns, tip=tip, error=_failed_with(ns, "history_changed"))
         return

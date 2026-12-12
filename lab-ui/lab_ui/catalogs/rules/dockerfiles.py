@@ -85,6 +85,57 @@ def is_dockerfile(path: str) -> bool:
 DIRECTIVES = ("syntax", "escape", "check")
 
 
+def _parser_directives(lines):
+    directives = {}
+    escape, at = "\\", 0
+    while at < len(lines):
+        stripped = lines[at].strip()
+        directive = _DIRECTIVE.match(stripped) if stripped.startswith("#") else None
+        if not directive or directive.group(1).lower() not in DIRECTIVES:
+            break
+        name, value = directive.group(1).lower(), directive.group(2).strip()
+        at += 1
+        if name in directives:
+            continue
+        directives[name] = (at, value)
+        if name == "escape" and value in ("`", "\\"):
+            escape = value
+    return directives, escape, at
+
+
+def _continued(lines, at, first, escape):
+    parts = [first]
+    while parts[-1].endswith(escape):
+        parts[-1] = parts[-1][:-1].rstrip()
+        while at < len(lines) and (not lines[at].strip() or lines[at].strip().startswith("#")):
+            at += 1
+        if at >= len(lines):
+            break
+        parts.append(lines[at].rstrip("\r").strip())
+        at += 1
+    return " ".join(part for part in parts if part), at
+
+
+def _heredoc_body(lines, at, word, strip_tabs):
+    body = []
+    while at < len(lines):
+        row = lines[at].rstrip("\r")
+        at += 1
+        if (row.lstrip("\t") if strip_tabs else row) == word:
+            break
+        body.append(row)
+    return "\n".join(body), at
+
+
+def _heredocs(lines, at, joined, rest):
+    for marker in _HEREDOC.finditer(joined[:65536]):
+        if marker.group(3) is None:   # a quoted span or an escape
+            continue
+        body, at = _heredoc_body(lines, at, marker.group(3), marker.group(1) == "-")
+        rest += "\n" + body
+    return rest, at
+
+
 def instructions(text: str) -> Tuple[List[Instruction], Dict[str, Tuple[int, str]]]:
     """(instructions, directives) of a Dockerfile. Comments and empty lines are dropped; the parser directives at the very top
     (`# syntax=...`, `# escape=...`, `# check=...`) are returned as {name: (line, value)} and `escape` changes the continuation
@@ -92,49 +143,17 @@ def instructions(text: str) -> Tuple[List[Instruction], Dict[str, Tuple[int, str
     escape character; comment lines and empty lines between two are skipped, as the builder does."""
     lines = text.split("\n")
     found: List[Instruction] = []
-    directives: Dict[str, Tuple[int, str]] = {}
-    escape, head, at = "\\", True, 0
+    directives, escape, at = _parser_directives(lines)
     while at < len(lines):
-        raw, number = lines[at].rstrip("\r"), at + 1
+        stripped, number = lines[at].strip(), at + 1
         at += 1
-        stripped = raw.strip()
-        if head:
-            directive = _DIRECTIVE.match(stripped) if stripped.startswith("#") else None
-            if directive and directive.group(1).lower() in DIRECTIVES:
-                name, value = directive.group(1).lower(), directive.group(2).strip()
-                if name not in directives:
-                    directives[name] = (number, value)
-                    if name == "escape" and value in ("`", "\\"):
-                        escape = value
-                continue
-            head = False
         if not stripped or stripped.startswith("#"):
             continue
-        parts = [stripped]
-        while parts[-1].endswith(escape):
-            parts[-1] = parts[-1][:-1].rstrip()
-            while at < len(lines) and (not lines[at].strip() or lines[at].strip().startswith("#")):
-                at += 1
-            if at >= len(lines):
-                break
-            parts.append(lines[at].rstrip("\r").strip())
-            at += 1
-        joined = " ".join(part for part in parts if part)
+        joined, at = _continued(lines, at, stripped, escape)
         keyword, _, rest = joined.partition(" ")
         keyword, rest = keyword.upper(), rest.strip()
         if keyword in ("RUN", "COPY", "ADD", "ONBUILD"):
-            for marker in _HEREDOC.finditer(joined[:65536]):
-                if marker.group(3) is None:   # a quoted span or an escape
-                    continue
-                strip_tabs, word = marker.group(1) == "-", marker.group(3)
-                body = []
-                while at < len(lines):
-                    row = lines[at].rstrip("\r")
-                    at += 1
-                    if (row.lstrip("\t") if strip_tabs else row) == word:
-                        break
-                    body.append(row)
-                rest += "\n" + "\n".join(body)
+            rest, at = _heredocs(lines, at, joined, rest)
         found.append(Instruction(number, keyword, rest))
     return found, directives
 
@@ -194,6 +213,68 @@ def _user(rest: str) -> str:
     return words[0].split(":", 1)[0] if words else ""
 
 
+def _stage_base(rest, line, stages, users, args, add):
+    words = flags(rest)[1].split()
+    if not words:
+        return False
+    image = words[0]
+    name = words[2].lower() if len(words) >= 3 and words[1].lower() == "as" else ""
+    parent = stages.get(image.lower())
+    resolved = _resolve(image, args) if "$" in image else image
+    if parent is None and resolved not in (None, "scratch"):
+        tag, digest = _parts(resolved)
+        if not digest:
+            code = "DF21" if not tag or tag == "latest" else "DF22"
+            add(code, line, image=resolved)
+    users.append(users[parent] if parent is not None else "")
+    if name:
+        stages[name] = len(users) - 1
+    stages[str(len(users) - 1)] = len(users) - 1
+    return True
+
+
+def _check_add(rest, line, variables, add):
+    given, tail = flags(rest)
+    first = tail.split("\n", 1)[0]
+    if "<<" in first or any(name == "checksum" for name, _ in given):
+        return
+    if any(_SOURCE_URL.search(_expanded(word, variables)) for word in first.split()[:-1]):
+        add("DF02", line)
+
+
+def _check_run(rest, line, add):
+    given, body = flags(rest)
+    if any((name == "security" and value == "insecure") or (name == "network" and value == "host")
+           or (name == "mount" and re.search(r"(?:\A|,)type=(?:ssh|secret)(?:,|\Z)", value)) for name, value in given):
+        add("DF04", line)
+    if downloads_into_a_shell(body):
+        add("DF03", line)
+
+
+def _check_variables(keyword, rest, line, variables, add):
+    pairs = _PAIR.findall(rest)
+    if not pairs and keyword == "ENV" and len(rest.split(None, 1)) == 2:
+        pairs = [tuple(rest.split(None, 1))]
+    for name, value in pairs:
+        literal = value.strip("'\"")
+        variables[name] = _expanded(literal, variables)
+        if literal and "$" not in value and names_a_secret(name):
+            add("DF05", line, name=name)
+
+
+def _check_copy(rest, line, stages, add):
+    for key, value in flags(rest)[0]:
+        if key == "from" and value and value.lower() not in stages:
+            add("DF24", line, image=value)
+
+
+def _keyword_of(item):
+    if item.keyword == "ONBUILD":
+        nested, _, inner = item.rest.partition(" ")
+        return nested.upper(), inner.strip()
+    return item.keyword, item.rest
+
+
 def check_text(path: str, text: str) -> List[Problem]:
     """DF01 to DF05 and DF21 to DF24 for the text of one Dockerfile."""
     found: List[Problem] = []
@@ -207,64 +288,28 @@ def check_text(path: str, text: str) -> List[Problem]:
     parsed, directives = instructions(text)
     if "syntax" in directives and not _FRONTEND.fullmatch(directives["syntax"][1]):
         add("DF01", directives["syntax"][0])
-    stages: Dict[str, int] = {}     # the stages so far, by name (lower case) and by number: the position of each
-    users: List[str] = []           # the USER each stage ends with, "" while it has none
-    args: Dict[str, str] = {}       # the ARG of the file before its first FROM: the base images are written with them
-    variables: Dict[str, str] = {}  # every ARG and ENV with a value, as far as the instruction that reads it: an ADD source
-    last = 0
-    started = False
+    stages: Dict[str, int] = {}     # stages so far, by case-insensitive name or position
+    users: List[str] = []           # the user set by each stage
+    args: Dict[str, str] = {}       # base image arguments appear before the first FROM
+    variables: Dict[str, str] = {}  # ARG and ENV values visible at the instruction that reads them
+    last, started = 0, False
     for item in parsed:
-        keyword, rest, line = item.keyword, item.rest, item.line
-        if keyword == "ONBUILD":
-            nested, _, inner = rest.partition(" ")
-            keyword, rest = nested.upper(), inner.strip()
+        keyword, rest = _keyword_of(item)
+        line = item.line
         if keyword == "ARG" and not started:
             args.update({name: value.strip("'\"") for name, value in _PAIR.findall(rest)})
         if keyword == "FROM":
             started = True
-            words = flags(rest)[1].split()
-            if not words:
-                continue
-            image = words[0]
-            name = words[2].lower() if len(words) >= 3 and words[1].lower() == "as" else ""
-            parent = stages.get(image.lower())
-            resolved = _resolve(image, args) if "$" in image else image
-            if parent is None and resolved not in (None, "scratch"):
-                tag, digest = _parts(resolved)
-                if not digest and (not tag or tag == "latest"):
-                    add("DF21", line, image=resolved)
-                elif not digest:
-                    add("DF22", line, image=resolved)
-            users.append(users[parent] if parent is not None else "")
-            if name:
-                stages[name] = len(users) - 1
-            stages[str(len(users) - 1)] = len(users) - 1
-            last = line
+            if _stage_base(rest, line, stages, users, args, add):
+                last = line
         elif keyword == "ADD":
-            given, tail = flags(rest)
-            first = tail.split("\n", 1)[0]
-            if "<<" not in first and all(name != "checksum" for name, _ in given):
-                if any(_SOURCE_URL.search(_expanded(word, variables)) for word in first.split()[:-1]):
-                    add("DF02", line)
+            _check_add(rest, line, variables, add)
         elif keyword == "RUN":
-            given, body = flags(rest)
-            if any((name == "security" and value == "insecure") or (name == "network" and value == "host")
-                   or (name == "mount" and re.search(r"(?:\A|,)type=(?:ssh|secret)(?:,|\Z)", value)) for name, value in given):
-                add("DF04", line)
-            if downloads_into_a_shell(body):
-                add("DF03", line)
+            _check_run(rest, line, add)
         elif keyword in ("ENV", "ARG"):
-            pairs = _PAIR.findall(rest)
-            if not pairs and keyword == "ENV" and len(rest.split(None, 1)) == 2:
-                pairs = [tuple(rest.split(None, 1))]
-            for name, value in pairs:
-                variables[name] = _expanded(value.strip("'\""), variables)
-                if value.strip("'\"") and "$" not in value and names_a_secret(name):
-                    add("DF05", line, name=name)
+            _check_variables(keyword, rest, line, variables, add)
         elif keyword == "COPY":
-            for name, value in flags(rest)[0]:
-                if name == "from" and value and value.lower() not in stages:
-                    add("DF24", line, image=value)
+            _check_copy(rest, line, stages, add)
         elif keyword == "USER" and users:
             users[-1] = _user(rest)
     if users and users[-1] in ("", *_ROOT):

@@ -204,6 +204,13 @@ def _names(value, pattern, limit):
     return list(dict.fromkeys(value))
 
 
+def _required_text(meta, key, meaning, problems):
+    if key not in meta:
+        problems.append(f"{key} is required")
+    elif not _text(meta[key]) or not registry.shown(meta[key], 1 << 16):
+        problems.append(f"{key} must be text: {meaning}")
+
+
 def _required(meta, problems):
     """The checks of the fields every catalog.yml has (id, name, description, version) and of the legacy fields when they are
     there (schema, lab): older Gravitee Labs read them, this Lab does not need them."""
@@ -215,11 +222,8 @@ def _required(meta, problems):
         problems.append("id is required")
     elif not (isinstance(meta["id"], str) and _NS.fullmatch(meta["id"])):
         problems.append(NAMESPACE_PROBLEM)
-    for key, what in (("name", "the name that is shown"), ("description", "one line that says what it holds")):
-        if key not in meta:
-            problems.append(f"{key} is required")
-        elif not _text(meta[key]) or not registry.shown(meta[key], 1 << 16):
-            problems.append(f"{key} must be text: {what}")
+    _required_text(meta, "name", "the name that is shown", problems)
+    _required_text(meta, "description", "one line that says what it holds", problems)
     if "version" not in meta:
         problems.append("version is required")
     elif not (isinstance(meta["version"], str) and _VERSION.fullmatch(meta["version"])):
@@ -418,11 +422,19 @@ def unknown_values(meta: dict) -> List[str]:
     items = renamed.get("items") if isinstance(renamed.get("items"), dict) else {}
     for key, listed in (("canary", meta.get("canary")), ("moved_from", meta.get("moved_from")),
                         ("renamed.items", [one for pair in items.items() for one in pair])):
-        for one in listed if isinstance(listed, list) else ():
-            kind, _, name = one.partition(":") if isinstance(one, str) else ("", "", "")
-            if kind not in paths.KINDS and _VALUE_SHAPE.fullmatch(kind) and re.fullmatch(r"[a-z0-9-]+", name):
-                found.append(f"{key}={one}")
+        found.extend(f"{key}={one}" for one in _unknown_kinds(listed))
     return sorted(set(found))
+
+
+def _unknown_kinds(listed):
+    if not isinstance(listed, list):
+        return
+    for one in listed:
+        if not isinstance(one, str):
+            continue
+        kind, _, name = one.partition(":")
+        if kind not in paths.KINDS and _VALUE_SHAPE.fullmatch(kind) and re.fullmatch(r"[a-z0-9-]+", name):
+            yield one
 
 
 def _kinds_known(value) -> list:

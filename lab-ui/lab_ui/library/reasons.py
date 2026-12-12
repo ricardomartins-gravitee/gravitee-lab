@@ -83,6 +83,14 @@ def _clauses(whys):
     return clauses
 
 
+def _phrase(subject, wording, owner):
+    if owner:
+        return f"{subject} ({wording})" if subject else wording
+    if subject:
+        return f"{subject}: {wording}"
+    return wording[:1].upper() + wording[1:]
+
+
 def line(whys, labels=None, owner="", whole=False):
     """One line for these services, {name: why()}: their causes grouped, in the order tag, image, config, not
     created. `labels`: {name: how a person calls it}, None for a single service whose row says which it is. `owner`:
@@ -96,10 +104,7 @@ def line(whys, labels=None, owner="", whole=False):
     for names, text, plural, _ in clauses:
         subject = ", ".join(_services(names, labels, sole))
         wording = plural if plural and len(names) > 1 and not (sole and owner) else text
-        if owner:
-            said.append(f"{subject} ({wording})" if subject else wording)
-        else:
-            said.append(f"{subject}: {wording}" if subject else wording[:1].upper() + wording[1:])
+        said.append(_phrase(subject, wording, owner))
     if not said:
         return ""
     prefix = f"{owner}: " if owner else ""

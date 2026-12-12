@@ -392,6 +392,20 @@ def _header(value, catalogs):
             "catalogs": catalogs}
 
 
+def _config_document(data):
+    value, why = _json(data)
+    if why is not None:
+        return None, why
+    if not isinstance(value, dict):
+        return None, "it is not a JSON object"
+    why = _schema_problem(value)
+    if why is not None:
+        return None, why
+    if not isinstance(value.get("catalogs"), list):
+        return None, "it has no list of catalogs"
+    return value, None
+
+
 def _load_config():
     """(config, problems): the parsed catalogs.json and what could not be read of it, each problem as (the line of the
     Catalogs page, what is wrong in words that follow the file's name). The config is None for a file that does not
@@ -401,13 +415,7 @@ def _load_config():
     if why is _MISSING:
         return None, []
     if why is None:
-        value, why = _json(data)
-    if why is None and not isinstance(value, dict):
-        why = "it is not a JSON object"
-    if why is None:
-        why = _schema_problem(value)
-    if why is None and not isinstance(value.get("catalogs"), list):
-        why = "it has no list of catalogs"
+        value, why = _config_document(data)
     if why is not None:
         return blank, [(LISTING_PROBLEM.format(why=why), f"could not be read ({why})")]
     config = _header(value, [])

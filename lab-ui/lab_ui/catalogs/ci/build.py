@@ -125,6 +125,50 @@ def local_tag(unit: str, service: str) -> str:
     return "lab-ci/" + name + ":ci"
 
 
+def _build_source(context, build, root):
+    dockerfile = str(build.get("dockerfile") or "Dockerfile")
+    if REMOTE.match(context):
+        if not trust.pinned(context):
+            return None, None, 1, "its context is not pinned"
+        if os.path.isabs(dockerfile) or ".." in dockerfile.split("/"):
+            return None, None, 0, "its Dockerfile leaves the context"
+        return context, dockerfile, None, ""
+    if not os.path.isabs(context):
+        return None, None, 0, "its context is outside the catalog"
+    context = os.path.realpath(context)
+    if not paths.under(context, root) or not os.path.isdir(context):
+        return None, None, 0, "its context is outside the catalog"
+    dockerfile = os.path.realpath(os.path.join(context, dockerfile))
+    if not paths.under(dockerfile, root) or not os.path.isfile(dockerfile):
+        return None, None, 0, "its Dockerfile is outside the catalog"
+    return context, dockerfile, None, ""
+
+
+def _build_fields(values, pattern):
+    if values is None:
+        return {}
+    if not isinstance(values, dict):
+        return None
+    # A NUL cannot be an argument of a program.
+    if any(not isinstance(key, str) or not pattern.fullmatch(key) or not isinstance(value, str) or "\x00" in value
+           for key, value in values.items()):
+        return None
+    return dict(values)
+
+
+def _build_parameters(build):
+    args = _build_fields(build.get("args"), ARG_NAME)
+    if args is None:
+        return None, None, None, "args"
+    labels = _build_fields(build.get("labels"), LABEL_NAME)
+    if labels is None:
+        return None, None, None, "labels"
+    target = build.get("target") or ""
+    if target and (not isinstance(target, str) or not TARGET.fullmatch(target)):
+        return None, None, None, "target"
+    return args, labels, target, ""
+
+
 def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeders: Tuple[Tuple[str, ...], str],
         known: Dict[str, str], local: bool = False) -> Tuple[Optional[Spec], List[Problem], Optional[Row]]:
     """(the spec, the findings, the row of what was left out) of a service of a unit that has a `build`. `local`: a service with no
@@ -132,7 +176,7 @@ def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeder
     where = unit.file
     build = service.get("build")
     image = service.get("image")
-    context, remote = build.get("context") or "", False
+    context = build.get("context") or ""
     seeder_images, seeder_dir = seeders
     if not isinstance(context, str) or "\x00" in context or "\x00" in str(build.get("dockerfile") or ""):
         return None, [t18(where, name, 0)], Row(unit.key, name, str(image or ""), "refused", note="its context or Dockerfile is not a path")
@@ -147,39 +191,12 @@ def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeder
         image = local_tag(unit.key, name)
     elif not isinstance(image, str) or not IMAGE_NAME.fullmatch(image):
         return None, [], Row(unit.key, name, "", "skipped", note="no image name to give the build")
-    if REMOTE.match(context):
-        remote = True
-        if not trust.pinned(context):   # a git repository at a commit, or not at all (T18)
-            return None, [t18(where, name, 1)], Row(unit.key, name, image, "refused", note="its context is not pinned")
-    elif os.path.isabs(context):
-        real = os.path.realpath(context)
-        if not paths.under(real, root) or not os.path.isdir(real):
-            return None, [t18(where, name, 0)], Row(unit.key, name, image, "refused", note="its context is outside the catalog")
-        context = real
-    else:
-        return None, [t18(where, name, 0)], Row(unit.key, name, image, "refused", note="its context is outside the catalog")
-    dockerfile = str(build.get("dockerfile") or "Dockerfile")
-    if remote:
-        if os.path.isabs(dockerfile) or ".." in dockerfile.split("/"):
-            return None, [t18(where, name, 0)], Row(unit.key, name, image, "refused", note="its Dockerfile leaves the context")
-    else:
-        dockerfile = os.path.realpath(os.path.join(context, dockerfile))
-        if not paths.under(dockerfile, root) or not os.path.isfile(dockerfile):
-            return None, [t18(where, name, 0)], Row(unit.key, name, image, "refused", note="its Dockerfile is outside the catalog")
-    args, labels = {}, {}
-    for kind, given, into, pattern in (("args", build.get("args"), args, ARG_NAME), ("labels", build.get("labels"), labels, LABEL_NAME)):
-        if given is None:
-            continue
-        if not isinstance(given, dict):
-            return None, [problem("BD02", where, 0, service=name, key=kind)], Row(unit.key, name, image, "refused")
-        for key, value in given.items():
-            # (a NUL cannot be an argument of a program)
-            if not isinstance(key, str) or not pattern.fullmatch(key) or not isinstance(value, str) or "\x00" in value:
-                return None, [problem("BD02", where, 0, service=name, key=kind)], Row(unit.key, name, image, "refused")
-            into[key] = value
-    target = build.get("target") or ""
-    if target and (not isinstance(target, str) or not TARGET.fullmatch(target)):
-        return None, [problem("BD02", where, 0, service=name, key="target")], Row(unit.key, name, image, "refused")
+    context, dockerfile, issue, refusal = _build_source(context, build, root)
+    if refusal:
+        return None, [t18(where, name, issue)], Row(unit.key, name, image, "refused", note=refusal)
+    args, labels, target, invalid = _build_parameters(build)
+    if invalid:
+        return None, [problem("BD02", where, 0, service=name, key=invalid)], Row(unit.key, name, image, "refused")
     if image in known:
         return None, [], Row(unit.key, name, image, "skipped", note="it is built once, for another service")
     known[image] = context
@@ -234,6 +251,39 @@ class Failure(NamedTuple):
     lines: Tuple[str, ...] = ()
 
 
+def _build_errors(lines):
+    own: List[str] = []
+    step_number = None
+    for line in lines:
+        found = STEP_ERROR.match(line)
+        if found:
+            own.append(found.group(2))
+            step_number = step_number or int(found.group(1))
+            continue
+        found = FINAL_ERROR.match(line)
+        if found:
+            own.append(found.group(1))
+    return own, step_number
+
+
+def _process_exit(errors):
+    for error in errors:
+        ran = PROCESS.search(error)
+        if ran:
+            return int(ran.group(1))
+    return None
+
+
+def _step_name(lines, number):
+    if number is None:
+        return None
+    for line in lines:
+        found = STEP_HEADER.match(line)
+        if found and int(found.group(1)) == number:
+            return int(found.group(2)), int(found.group(3)), " ".join(found.group(4).split())[:100]
+    return None
+
+
 def classify(code: int, out: str, err: str) -> Failure:
     """What a build that did not end well is. Only the lines BuildKit wrote itself (`ERROR:`) are read for the cause: what the
     program of a step printed is a stranger's text, and `toomanyrequests` printed by a `RUN` must not make a failing build
@@ -248,30 +298,10 @@ def classify(code: int, out: str, err: str) -> Failure:
         return Failure("missing", code, None, tuple(last))
     if compose.unreachable("\n".join(line for line in text.splitlines() if not PROGRAM_LINE.match(line))):
         return Failure("unreachable", code, None, tuple(last))
-    own: List[str] = []
-    step_number = None
-    exit_code = None
-    for line in text.splitlines():
-        found = STEP_ERROR.match(line)
-        if found:
-            own.append(found.group(2))
-            step_number = step_number or int(found.group(1))
-            continue
-        found = FINAL_ERROR.match(line)
-        if found:
-            own.append(found.group(1))
-    for each in own:
-        ran = PROCESS.search(each)
-        if ran:
-            exit_code = int(ran.group(1))
-            break
-    step = None
-    if step_number is not None:
-        for line in text.splitlines():
-            found = STEP_HEADER.match(line)
-            if found and int(found.group(1)) == step_number:
-                step = (int(found.group(2)), int(found.group(3)), " ".join(found.group(4).split())[:100])
-                break
+    statements = text.splitlines()
+    own, step_number = _build_errors(statements)
+    exit_code = _process_exit(own)
+    step = _step_name(statements, step_number)
     if exit_code is not None:
         return Failure("process", exit_code, step, tuple(last))
     if any(INFRA.search(each) for each in own):

@@ -31,8 +31,13 @@ def read():
             or any(not paths.is_id(pid) or mode not in ("shared", "independent") for pid, mode in value["playgrounds"].items())
             or not isinstance(value.get("instances", {}), dict)):
         raise ValueError("Playground sandbox registry is damaged")
+    _check_identities(value.get("instances", {}))
+    return value
+
+
+def _check_identities(rows):
     identities, names, projects = set(), set(), set()
-    for rid, row in value.get("instances", {}).items():
+    for rid, row in rows.items():
         if (not paths.is_id(rid) or not isinstance(row, dict) or not paths.is_id(row.get("playground"))
                 or not isinstance(row.get("name"), str) or not row["name"].strip() or len(row["name"]) > 60
                 or not paths.is_id(row.get("storage", rid))):
@@ -47,7 +52,6 @@ def read():
             raise ValueError("Named sandbox identities are ambiguous")
         identities.add(identity)
         names.add(named)
-    return value
 
 
 def _write(value):

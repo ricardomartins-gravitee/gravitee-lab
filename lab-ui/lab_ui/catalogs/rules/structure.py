@@ -339,21 +339,20 @@ def _x_gravitee_name(text: str) -> Optional[Tuple[str, int]]:
     """(name, line) of `x-gravitee.name` of a Compose file, in a block or a flow mapping (`x-gravitee: {kind: addon, name: Echo}`),
     or None when the file has none that is a plain scalar: an alias, a block scalar or a variable is not read, for a name is never
     guessed."""
-    for node in outline(text).root.children:
-        if node.key != "x-gravitee":
-            continue
-        value, line = None, node.line
-        if node.value.startswith("{") and node.value.endswith("}"):
-            for item in flow_items(node.value[1:-1]):
-                key, found = flow_key(item.strip())
-                if key == "name":
-                    value = found
-        elif node.get("name") is not None:
-            value, line = node.get("name").value, node.get("name").line
-        if not value or value[:1] in ("[", "{", "*", "&", "|", ">", "!") or "$" in value:
-            return None
-        return scalar(value), line
-    return None
+    node = next((item for item in outline(text).root.children if item.key == "x-gravitee"), None)
+    if node is None:
+        return None
+    value, line = None, node.line
+    if node.value.startswith("{") and node.value.endswith("}"):
+        for item in flow_items(node.value[1:-1]):
+            key, found = flow_key(item.strip())
+            if key == "name":
+                value = found
+    elif (name := node.get("name")) is not None:
+        value, line = name.value, name.line
+    if not value or value[:1] in ("[", "{", "*", "&", "|", ">", "!") or "$" in value:
+        return None
+    return scalar(value), line
 
 
 def _named(tree, entries) -> List[Problem]:

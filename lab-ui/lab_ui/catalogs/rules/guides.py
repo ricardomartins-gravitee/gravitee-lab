@@ -17,6 +17,7 @@ import bisect
 import html
 import posixpath
 import re
+from itertools import islice
 from typing import Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import unquote
 
@@ -101,8 +102,7 @@ def mask(text: str) -> str:
     for line in text.split("\n"):
         if fence is not None:
             out.append(" " * len(line))
-            found = _fence(line)
-            if found and found[0] == fence[0] and found[1] >= fence[1] and not found[2].strip():
+            if _ends_fence(line, fence):
                 fence = None
             continue
         if until is not None:
@@ -115,9 +115,8 @@ def mask(text: str) -> str:
             out.append(line)
             continue
         if not in_html:
-            found = _fence(line)
-            if found and (found[0] != "`" or "`" not in found[2]):
-                fence = found[:2]
+            if opened := _starts_fence(line):
+                fence = opened
                 out.append(" " * len(line))
                 continue
             started, until = _raw_end(line)
@@ -137,6 +136,18 @@ def _fence(line: str) -> Optional[Tuple[str, int, str]]:
     marker = content[0]
     tail = content.lstrip(marker)
     return marker, len(content) - len(tail), tail
+
+
+def _starts_fence(line):
+    found = _fence(line)
+    if found and (found[0] != "`" or "`" not in found[2]):
+        return found[:2]
+    return None
+
+
+def _ends_fence(line, fence):
+    found = _fence(line)
+    return found is not None and found[0] == fence[0] and found[1] >= fence[1] and not found[2].strip()
 
 
 def _blank_spans(line: str) -> str:
@@ -208,6 +219,42 @@ def _in_tag(starts: List[int], blanks: List[int], position: int) -> bool:
     return gap < 0 or blanks[gap] < starts[index]
 
 
+def _attributes(masked):
+    for match in islice(_ATTRIBUTE.finditer(masked), CAP * 100 + 1):
+        value = next(group for group in match.groups()[1:] if group is not None)
+        start = masked.rfind("<", max(0, match.start() - 1000), match.start())
+        tag = re.match(r"<([A-Za-z][A-Za-z0-9-]*)", masked[start:start + 40]) if start != -1 else None
+        image = bool(tag and tag.group(1).lower() == "img" and match.group(1).lower() == "src")
+        yield "image" if image else "link", match.start(), value
+
+
+def _active_html(masked):
+    for match in islice(_TAGS.finditer(masked), CAP + 1):
+        name = match.group(1).lower()
+        yield "html", match.start(), f"{'an' if name[0] in 'aeiou' else 'a'} <{name}> tag"
+    for match in islice(_SRCDOC.finditer(masked), CAP + 1):
+        yield "html", match.start(), "a srcdoc= attribute"
+    starts = [each.start() for each in _TAGSTART.finditer(masked)]
+    blanks = _blank_lines(masked) if starts else []
+    done = 0
+    for match in (_EVENT.finditer(masked) if starts else ()):
+        if done > CAP:
+            break
+        if _in_tag(starts, blanks, match.start()):
+            done += 1
+            yield "html", match.start(), f"an {match.group(1).lower()}= attribute"
+
+
+def _data_html(masked):
+    low = masked.lower()
+    at = low.find("data:text/html")
+    count = 0
+    while at != -1 and count < CAP:
+        yield "html", at, "a data:text/html URL"
+        at = low.find("data:text/html", at + 14)
+        count += 1
+
+
 def scan(masked: str) -> Iterator[Tuple[str, int, str]]:
     """(kind, offset, value) of everything in a masked text that the rules look at besides the inline links (`inline`): a `link`
     or `image` with its target, and `html` with what it is (for GD03)."""
@@ -216,41 +263,9 @@ def scan(masked: str) -> Iterator[Tuple[str, int, str]]:
     for match in _AUTOLINK.finditer(masked):
         yield "link", match.start(), match.group(1)
     if "<" in masked or "=" in masked:
-        for count, match in enumerate(_ATTRIBUTE.finditer(masked)):
-            if count > CAP * 100:
-                break
-            value = next(group for group in match.groups()[1:] if group is not None)
-            start = masked.rfind("<", max(0, match.start() - 1000), match.start())
-            tag = re.match(r"<([A-Za-z][A-Za-z0-9-]*)", masked[start:start + 40]) if start != -1 else None
-            image = bool(tag and tag.group(1).lower() == "img" and match.group(1).lower() == "src")
-            yield "image" if image else "link", match.start(), value
-        for count, match in enumerate(_TAGS.finditer(masked)):
-            if count > CAP:
-                break
-            name = match.group(1).lower()
-            yield "html", match.start(), f"{'an' if name[0] in 'aeiou' else 'a'} <{name}> tag"
-        for count, match in enumerate(_SRCDOC.finditer(masked)):
-            if count > CAP:
-                break
-            yield "html", match.start(), "a srcdoc= attribute"
-        starts = [each.start() for each in _TAGSTART.finditer(masked)]
-        blanks = _blank_lines(masked) if starts else []
-        done = 0
-        for match in (_EVENT.finditer(masked) if starts else ()):
-            if done > CAP:
-                break
-            if _in_tag(starts, blanks, match.start()):
-                done += 1
-                yield "html", match.start(), f"an {match.group(1).lower()}= attribute"
-    if "data:" not in masked.lower():
-        return
-    low = masked.lower()
-    at = low.find("data:text/html")
-    count = 0
-    while at != -1 and count < CAP:
-        yield "html", at, "a data:text/html URL"
-        at = low.find("data:text/html", at + 14)
-        count += 1
+        yield from _attributes(masked)
+        yield from _active_html(masked)
+    yield from _data_html(masked)
 
 
 def is_image(masked: str, offset: int) -> bool:
@@ -302,6 +317,11 @@ def _svg_text(source: str) -> Optional[str]:
     return unquote(body)
 
 
+def _external_svg_use(text):
+    return any(not ref.group(1).startswith("#")
+               for tag in _USE.finditer(text) for ref in _USE_HREF.finditer(tag.group()))
+
+
 def svg_active(text: str) -> Optional[str]:
     """What active content an SVG holds, or None: a script, a foreignObject (HTML inside), an iframe, an embed or an object, a
     `use` that takes its shape from outside the file, an event attribute, or a `javascript:` URL."""
@@ -310,11 +330,8 @@ def svg_active(text: str) -> Optional[str]:
                           ("<embed", "<embed>"), ("<object", "<object>")):
         if literal in low:
             return what
-    if "<use" in low:
-        for tag in _USE.finditer(text):
-            for ref in _USE_HREF.finditer(tag.group()):
-                if not ref.group(1).startswith("#"):
-                    return "<use> with an external href"
+    if "<use" in low and _external_svg_use(text):
+        return "<use> with an external href"
     if "javascript:" in normalized(text, OTHER_LIMIT):
         return "javascript: URL"
     if " on" in low or '"on' in low or "'on" in low or "/on" in low:
@@ -322,6 +339,15 @@ def svg_active(text: str) -> Optional[str]:
             if _SVG_EVENT.search(tag.group()):
                 return "an event attribute"
     return None
+
+
+def _image_findings(target, scheme, shown):
+    found = [("GD04", {"src": shown})]
+    if scheme == "data" and normalized(target).startswith("data:image/svg"):
+        what = svg_active(_svg_text(target) or "")
+        if what:
+            found.append(("GD05", {"what": what}))
+    return found
 
 
 def _judge(kind: str, target: str, base: str, files: Set[str], folders: Set[str]) -> List[Tuple[str, dict]]:
@@ -333,12 +359,7 @@ def _judge(kind: str, target: str, base: str, files: Set[str], folders: Set[str]
         return [("GD02", {"scheme": scheme})]
     if kind == "image":
         if scheme and scheme != "https":
-            out.append(("GD04", {"src": shown}))
-            if scheme == "data" and normalized(target).startswith("data:image/svg"):
-                what = svg_active(_svg_text(target) or "")
-                if what:
-                    out.append(("GD05", {"what": what}))
-            return out
+            return _image_findings(target, scheme, shown)
         if not scheme and not is_relative(target):
             return [("GD04", {"src": shown})]
     if scheme or not is_relative(target) or "${" in target or "{{" in target:
@@ -352,6 +373,35 @@ def _target(first: str, second: str) -> str:
     """The target of an inline link from the two groups of `_INLINE`, with its backslash escapes undone."""
     target = first or second
     return re.sub(r"\\(.)", r"\1", target) if "\\" in target else target
+
+
+def _inline_targets(masked, judge):
+    wanted: Dict[str, bool] = {}   # target -> whether its verdict depends on being an image
+    for first, second in set(_INLINE.findall(masked)):
+        value = _target(first, second)
+        if not value:
+            continue
+        both = bool(scheme_of(value)) or not is_relative(value)
+        if judge("link", value) or (both and judge("image", value)):
+            wanted[value] = both
+    return wanted
+
+
+def _inline_findings(masked, judge):
+    if "](" not in masked:
+        return
+    wanted = _inline_targets(masked, judge)
+    if not wanted:
+        return
+    taken: Dict[str, int] = {}
+    for match in _INLINE.finditer(masked):
+        value = _target(match.group(1) or "", match.group(2) or "")
+        if not (value in wanted and taken.get(value, 0) < PER_FILE):
+            continue
+        taken[value] = taken.get(value, 0) + 1
+        kind = "image" if wanted[value] and is_image(masked, match.start()) else "link"
+        for code, fields in judge(kind, value):
+            yield match.start(), code, fields
 
 
 def check_markdown(path: str, text: str, files: Set[str], folders: Set[str]) -> List[Problem]:
@@ -379,25 +429,8 @@ def check_markdown(path: str, text: str, files: Set[str], folders: Set[str]) -> 
         count[code] = count.get(code, 0) + 1
         found.append(problem(RULES, code, path, line, **fields))
 
-    if "](" in masked:
-        wanted: Dict[str, bool] = {}   # target -> whether its verdict depends on being an image
-        for first, second in set(_INLINE.findall(masked)):
-            value = _target(first, second)
-            if not value:
-                continue
-            both = bool(scheme_of(value)) or not is_relative(value)
-            if judge("link", value) or (both and judge("image", value)):
-                wanted[value] = both
-        if wanted:
-            taken: Dict[str, int] = {}
-            for match in _INLINE.finditer(masked):
-                value = _target(match.group(1) or "", match.group(2) or "")
-                if not (value in wanted and taken.get(value, 0) < PER_FILE):
-                    continue
-                taken[value] = taken.get(value, 0) + 1
-                kind = "image" if wanted[value] and is_image(masked, match.start()) else "link"
-                for code, fields in judge(kind, value):
-                    add(code, 0 if code == "GD05" else line_of(offsets, match.start()), fields)
+    for offset, code, fields in _inline_findings(masked, judge):
+        add(code, 0 if code == "GD05" else line_of(offsets, offset), fields)
     for kind, offset, value in scan(masked):
         if kind == "html":
             add("GD03", line_of(offsets, offset), {"what": value})
