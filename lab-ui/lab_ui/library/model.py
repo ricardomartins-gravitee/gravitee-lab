@@ -466,18 +466,29 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
     key = state["key"]
     if key in ("starting", "stopping"):   # on its way, after a failure too: it is said once it is there
         return _said()
-    if failure:   # Show output opens it; its reason is the tooltip of a failure
-        if failure["error"] == "Canceled":
-            return _said("Canceled")
-        if failure.get("login"):   # a registry refused the pull: logging in is what it takes, its note says it
-            return _said(failure["error"], "err")
-        return _said("Failed", "err", failure["error"] or "")
+    if failure:
+        return _failure_note(failure)
     if key == "issue":
         return _said(_culprit(c, services), "err")
     # What the catalogs say comes before what the plan blocks: the policy's refusal, then a catalog that is not here
     said = _blocked_note(c, unit) or _needs_note(unit)
     if said:
         return said
+    return (_start_note(c, unit, plan, offer) or _observed_note(c, unit, key, on, is_up, services)
+            or _provenance_note(c, unit))
+
+
+def _failure_note(failure):
+    """The reason of a failed action, linked to its output."""
+    if failure["error"] == "Canceled":
+        return _said("Canceled")
+    if failure.get("login"):   # a registry refused the pull: logging in is what it takes, its note says it
+        return _said(failure["error"], "err")
+    return _said("Failed", "err", failure["error"] or "")
+
+
+def _start_note(c, unit, plan, offer):
+    """Warnings about the planned start, including version switches and missing settings."""
     # A playground whose start switches its images (older than it needs) or offers to (not those it was tested with): the same note
     # beside its Start, each image as it is and as it was tested
     if plan and plan.get("switch"):
@@ -485,25 +496,33 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
                 "note_causes": _switch_causes(*layers.switch_rows(c["project"], plan["switch"]))}
     if offer:
         return {**_said(UNTESTED, "warn", target={"kind": "image", "id": None}), "note_causes": _switch_causes(offer.get("versions", []), offer.get("goes_back", []))}
-    # A locked on file is said once, in the banner: it is not the note of every row that could start
     if plan and plan["do"] == "start" and plan["blocked"] and plan["blocked"] != c["state"]["locked"]:
-        # A playground on images older than it needs: a short label, the versions it needs in its explanation
-        # leads to the Images page, where they are chosen
-        if unit["kind"] == "playground" and plan["blocked"] == layers.too_old(c["project"], unit):
-            return {**_said(NEWER, "warn", plan["blocked"], target={"kind": "image", "id": None}), "note_causes": _needs(c, unit)}
-        # An add-on it brings lacks settings: a short label that leads to that add-on's row, its name in the explanation
-        lacking = [aid for aid in c["state"]["missing"] if plan["blocked"] == f"{c['project']['addons'][aid]['name']} needs settings"]
-        if lacking:
-            return _said(SETTINGS, "warn", plan["blocked"], target={"kind": "addon", "id": lacking[0]})
-        # The playground's own: its note names them, and opens its settings
-        unset = layers.unset_settings(unit) if unit["kind"] == "playground" else []
-        if unset and plan["blocked"] == f"{unit['name']} needs settings":
-            return {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset)), "note_causes": [{"kind": "unset", "settings": unset}]}
-        return _said(plan["blocked"])
+        return _blocked_start_note(c, unit, plan["blocked"])
     if plan is None:   # an add-on that lacks settings: its note names them, and opens them
         unset = c["state"].get("unset", {}).get(unit["id"], [])
         return _lacks_gateway(c, unit) or {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset) if unset else ""),
                                            "note_causes": [{"kind": "unset", "settings": unset}] if unset else []}
+    return None
+
+
+def _blocked_start_note(c, unit, reason):
+    # A playground on images older than it needs: a short label, the versions it needs in its explanation
+    # leads to the Images page, where they are chosen
+    if unit["kind"] == "playground" and reason == layers.too_old(c["project"], unit):
+        return {**_said(NEWER, "warn", reason, target={"kind": "image", "id": None}), "note_causes": _needs(c, unit)}
+    # An add-on it brings lacks settings: a short label that leads to that add-on's row, its name in the explanation
+    lacking = [aid for aid in c["state"]["missing"] if reason == f"{c['project']['addons'][aid]['name']} needs settings"]
+    if lacking:
+        return _said(SETTINGS, "warn", reason, target={"kind": "addon", "id": lacking[0]})
+    # The playground's own: its note names them, and opens its settings
+    unset = layers.unset_settings(unit) if unit["kind"] == "playground" else []
+    if unset and reason == f"{unit['name']} needs settings":
+        return {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset)), "note_causes": [{"kind": "unset", "settings": unset}]}
+    return _said(reason)
+
+
+def _observed_note(c, unit, key, on, is_up, services):
+    """The first note about the unit’s current Compose state."""
     # What is on is read from the files: without Docker, it still starts with the platform. Without the core file,
     # what is on is not known either
     if on and key == "stopped" and c["project"]["core_loaded"]:
@@ -525,6 +544,11 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
     if outside:   # it runs, but the platform does not start it: its explanation says so, a setup's names the add-ons that run
         note = layers.outside(unit["kind"], outside)
         return _said(note["note"], title=note["note_title"])
+    return None
+
+
+def _provenance_note(c, unit):
+    """Use license and source information when the unit has no more pressing note."""
     wanted = license_features(unit.get("requires") or {})
     twin = unit.get("twin") if unit["personal"] else None   # the catalog holds this item too
     note = license_note(c["license"], c["features"], wanted) if wanted else None

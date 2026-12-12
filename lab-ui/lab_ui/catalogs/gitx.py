@@ -166,28 +166,40 @@ def _is_ipv4(host):
 def _host_of(text):
     """(host, port) of an authority without userinfo, or None when it is not a host git may be sent to. A host is
     ASCII and never starts with a dash (ssh would read it as an option); a name made of digits is an IPv4 address."""
-    if text.startswith("["):
-        end = text.find("]")
-        if end < 0:
-            return None
-        host, rest = text[1:end], text[end + 1:]
-        try:
-            ipaddress.IPv6Address(host)
-        except ValueError:
-            return None
-        if rest and not rest.startswith(":"):
-            return None
-        host, port = f"[{host}]", (rest[1:] if rest else None)
-    else:
-        name, colon, number = text.partition(":")
-        host, port = name.lower(), (number if colon else None)
-        if not host or len(host) > 253 or not _HOST.fullmatch(host):
-            return None
-        if re.fullmatch(r"[0-9.]+", host) and not _is_ipv4(host):
-            return None
+    found = _authority_parts(text)
+    if found is None:
+        return None
+    host, port = found
     if port is not None and not (re.fullmatch(r"\d{1,5}", port, flags=re.ASCII) and 0 < int(port) < 65536):
         return None
     return host, port
+
+
+
+def _authority_parts(text):
+    if text.startswith("["):
+        return _bracketed_ipv6(text)
+    name, colon, number = text.partition(":")
+    host = name.lower()
+    if not host or len(host) > 253 or not _HOST.fullmatch(host):
+        return None
+    if re.fullmatch(r"[0-9.]+", host) and not _is_ipv4(host):
+        return None
+    return host, (number if colon else None)
+
+
+def _bracketed_ipv6(text):
+    end = text.find("]")
+    if end < 0:
+        return None
+    host, rest = text[1:end], text[end + 1:]
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return None
+    if rest and not rest.startswith(":"):
+        return None
+    return f"[{host}]", (rest[1:] if rest else None)
 
 
 def _loopback(host):
@@ -228,16 +240,7 @@ def _git_address(url, host, port, body):
 def _url_address(scheme, rest):
     """The address of `scheme://rest`, or the CatalogError that refuses it."""
     if scheme == "file":
-        if not ALLOW_FILE:
-            raise fail("bad_address")
-        authority, slash, path = rest.partition("/")
-        if authority not in ("", "localhost") or not slash:
-            raise fail("bad_address")
-        body = _repo_path(path)
-        if body is None:
-            raise fail("bad_address")
-        name = _named(body)
-        return Address("git", f"file:///{body}", "", f"/{name}", "localhost", name.rsplit("/", 1)[-1])
+        return _file_url(rest)
     if scheme not in ("https", "http", "ssh"):
         raise fail("bad_address")
     authority, slash, path = rest.partition("/")
@@ -245,10 +248,7 @@ def _url_address(scheme, rest):
         raise fail("bad_address")
     userinfo, at, hostport = authority.rpartition("@")
     if at:
-        if scheme != "ssh" or ":" in userinfo or not userinfo:
-            raise fail("bad_address_secret")
-        if not _USER.fullmatch(userinfo):
-            raise fail("bad_address")
+        _check_url_user(scheme, userinfo)
     found = _host_of(hostport)
     body = _repo_path("/" + path)
     if found is None or body is None:
@@ -259,6 +259,26 @@ def _url_address(scheme, rest):
     shown = f"{host}:{port}" if port else host
     url = f"{scheme}://{userinfo + '@' if at else ''}{shown}/{body}"
     return _git_address(url, host, port, body)
+
+
+def _file_url(rest):
+    if not ALLOW_FILE:
+        raise fail("bad_address")
+    authority, slash, path = rest.partition("/")
+    if authority not in ("", "localhost") or not slash:
+        raise fail("bad_address")
+    body = _repo_path(path)
+    if body is None:
+        raise fail("bad_address")
+    name = _named(body)
+    return Address("git", f"file:///{body}", "", f"/{name}", "localhost", name.rsplit("/", 1)[-1])
+
+
+def _check_url_user(scheme, userinfo):
+    if scheme != "ssh" or ":" in userinfo or not userinfo:
+        raise fail("bad_address_secret")
+    if not _USER.fullmatch(userinfo):
+        raise fail("bad_address")
 
 
 def _scp_address(match):

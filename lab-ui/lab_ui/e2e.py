@@ -225,22 +225,30 @@ def cleanup_machine(shell):
     if rc:
         return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
     ids = out.split()
-    if ids:
-        rc, out, err = shell(["docker", "container", "inspect", *ids], timeout=30)
-        if rc:
-            return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
-        try:
-            rows = json.loads(out)
-            if {row["Id"] for row in rows} != set(ids):
-                return "Docker returned incomplete cleanup ownership information"
-            for row in rows:
-                labels = row["Config"].get("Labels") or {}
-                directory = labels.get("com.docker.compose.project.working_dir")
-                if (labels.get("com.docker.compose.project") != name or not directory
-                        or Path(directory).resolve() != ROOT.resolve()):
-                    return "Cleanup refused: this project contains containers from another Lab folder"
-        except (KeyError, TypeError, ValueError):
-            return "Docker returned invalid cleanup ownership information"
+    reason = _check_cleanup_containers(shell, name, ids) if ids else None
+    return reason or _check_cleanup_resources(shell, name, set(ids))
+
+
+def _check_cleanup_containers(shell, name, ids):
+    rc, out, err = shell(["docker", "container", "inspect", *ids], timeout=30)
+    if rc:
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
+    try:
+        rows = json.loads(out)
+        if {row["Id"] for row in rows} != set(ids):
+            return "Docker returned incomplete cleanup ownership information"
+        for row in rows:
+            labels = row["Config"].get("Labels") or {}
+            directory = labels.get("com.docker.compose.project.working_dir")
+            if (labels.get("com.docker.compose.project") != name or not directory
+                    or Path(directory).resolve() != ROOT.resolve()):
+                return "Cleanup refused: this project contains containers from another Lab folder"
+    except (KeyError, TypeError, ValueError):
+        return "Docker returned invalid cleanup ownership information"
+    return None
+
+
+def _check_cleanup_resources(shell, name, ids):
     try:
         resolved = compose.config_json(["-f", compose.CORE_FILE, "-f", ON_FILE])
         for kind in ("volume", "network"):
@@ -248,17 +256,25 @@ def cleanup_machine(shell):
             rc, out, err = shell(["docker", kind, "ls", "--format", "{{.Name}}"], timeout=30)
             if rc:
                 return "Docker could not verify cleanup resource names: " + (err or out).strip()
-            for resource in sorted(expected & set(out.split())):
-                rc, out, err = shell(["docker", kind, "inspect", resource], timeout=30)
-                if rc:
-                    return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
-                rows = json.loads(out)
-                if len(rows) != 1 or (rows[0].get("Labels") or {}).get("com.docker.compose.project") != name:
-                    return "Cleanup refused: a declared " + kind + " belongs to another project"
-                if kind == "network" and set(rows[0].get("Containers") or {}) - set(ids):
-                    return "Cleanup refused: a declared network has foreign containers"
+            common = sorted(expected & set(out.split()))
+            for resource in common:
+                reason = _check_cleanup_resource(shell, kind, resource, name, ids)
+                if reason:
+                    return reason
     except (compose.ComposeError, KeyError, TypeError, ValueError):
         return "Docker returned invalid cleanup resource information"
+    return None
+
+
+def _check_cleanup_resource(shell, kind, resource, name, ids):
+    rc, out, err = shell(["docker", kind, "inspect", resource], timeout=30)
+    if rc:
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
+    rows = json.loads(out)
+    if len(rows) != 1 or (rows[0].get("Labels") or {}).get("com.docker.compose.project") != name:
+        return "Cleanup refused: a declared " + kind + " belongs to another project"
+    if kind == "network" and set(rows[0].get("Containers") or {}) - ids:
+        return "Cleanup refused: a declared network has foreign containers"
     return None
 
 

@@ -320,19 +320,24 @@ def values(params: dict) -> dict:
     if local:
         out.update({"maintainers": [], "lab_repository": "", "lab_ref": "", "security_contact": ""})
         return out
+    out.update(_repository_values(params))
+    return out
+
+
+def _repository_values(params: dict) -> dict:
+    """Validate settings used only by repository catalogs."""
     owners = params["maintainers"]
     try:
-        out["maintainers"] = parse_maintainers(owners) if isinstance(owners, str) else parse_maintainers(",".join(owners))
+        maintainers = parse_maintainers(owners) if isinstance(owners, str) else parse_maintainers(",".join(owners))
     except OwnerError as error:
         raise TemplateError(str(error)) from None
     if not lab_repository_ok(params["lab_repository"]):
         raise TemplateError("The Lab address is OWNER/NAME, with letters, digits and . _ - only. Give --lab-repo OWNER/REPO.")
-    out["lab_repository"] = params["lab_repository"]
     if not isinstance(params["lab_ref"], str) or not _COMMIT.fullmatch(params["lab_ref"]):
         raise TemplateError("--lab-ref takes the full commit of the Lab: 40 hexadecimal characters.")
-    out["lab_ref"] = params["lab_ref"]
-    out["security_contact"] = out["maintainers"][0]
-    return out
+
+    return {"maintainers": maintainers, "lab_repository": params["lab_repository"], "lab_ref": params["lab_ref"],
+            "security_contact": maintainers[0]}
 
 
 def _escape(text: str, path: str) -> str:
@@ -416,30 +421,42 @@ def parse_standard(raw: bytes) -> Tuple[Optional[dict], List[Tuple[str, str]]]:
         found.append((ERROR, "standard is a whole number from 1: the level of the managed files in this repository"))
     if data.get("form") != "inline":
         found.append((ERROR, "form is inline"))
-    lab = data.get("lab")
-    if not isinstance(lab, dict):
-        found.append((ERROR, "lab is an object with repository and ref"))
-    else:
-        if not lab_repository_ok(lab.get("repository")):
-            found.append((ERROR, "lab.repository must be OWNER/NAME of the Lab, letters, digits and . _ - only"))
-        if not isinstance(lab.get("ref"), str) or not _COMMIT.fullmatch(lab["ref"]):
-            found.append((ERROR, "lab.ref must be a full commit of the Lab, 40 hexadecimal characters"))
-        for key in sorted(set(lab) - {"repository", "ref"}, key=str)[:5]:
-            found.append((WARNING, f"lab.{printable(str(key))[:40]} is not a key of the standard"))
+    found.extend(_declaration_lab_problems(data.get("lab")))
     platforms = data.get("platforms")
     if not isinstance(platforms, list) or not platforms or any(each not in PLATFORMS for each in platforms) \
             or len(set(map(str, platforms))) != len(platforms):
         found.append((ERROR, "platforms is a list of linux/amd64, linux/arm64 or both"))
-    if "needs" in data:
-        needs = data["needs"]
-        if not isinstance(needs, dict) or len(needs) > 10 or any(
-                not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,38}", name) or not isinstance(what, dict)
-                or not lab_repository_ok(what.get("repository")) or not isinstance(what.get("ref"), str)
-                or not _COMMIT.fullmatch(what["ref"]) or type(what.get("public", False)) is not bool for name, what in needs.items()):
-            found.append((ERROR, "needs is a map of catalog ids to {repository: OWNER/NAME, ref: a full commit}, with an optional boolean public"))
+    if "needs" in data and not _dependencies_valid(data["needs"]):
+        found.append((ERROR, "needs is a map of catalog ids to {repository: OWNER/NAME, ref: a full commit}, with an optional boolean public"))
     for key in sorted(set(data) - {"standard", "form", "lab", "platforms", "needs"}, key=str)[:5]:
         found.append((WARNING, f"{printable(str(key))[:40]} is not a key of the standard"))
     return data, found
+
+
+def _declaration_lab_problems(lab):
+    if not isinstance(lab, dict):
+        yield ERROR, "lab is an object with repository and ref"
+        return
+    if not lab_repository_ok(lab.get("repository")):
+        yield ERROR, "lab.repository must be OWNER/NAME of the Lab, letters, digits and . _ - only"
+    if not isinstance(lab.get("ref"), str) or not _COMMIT.fullmatch(lab["ref"]):
+        yield ERROR, "lab.ref must be a full commit of the Lab, 40 hexadecimal characters"
+    for key in sorted(set(lab) - {"repository", "ref"}, key=str)[:5]:
+        yield WARNING, f"lab.{printable(str(key))[:40]} is not a key of the standard"
+
+
+def _dependencies_valid(needs) -> bool:
+    if not isinstance(needs, dict) or len(needs) > 10:
+        return False
+    return all(_dependency_valid(name, entry) for name, entry in needs.items())
+
+
+def _dependency_valid(name, entry) -> bool:
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,38}", name) or not isinstance(entry, dict):
+        return False
+    ref = entry.get("ref")
+    return (lab_repository_ok(entry.get("repository")) and isinstance(ref, str) and bool(_COMMIT.fullmatch(ref))
+            and type(entry.get("public", False)) is bool)
 
 
 class Declared(NamedTuple):
@@ -1051,22 +1068,7 @@ def main_new(argv: List[str], lab: Optional[Path] = None) -> int:
     try:
         args = _new_arguments(list(argv))
         lab = lab or Path(paths.ROOT)
-        repository, ref, warning = args.lab_repo or "", args.lab_ref or "", ""
-        if not args.local:
-            if not args.maintainers:
-                raise Usage("--maintainers is required: name the people or the team that own this catalog, for example "
-                            "--maintainers @acme/maintainers.")
-            repository = repository or _lab_origin(lab)
-            if not repository:
-                raise Usage("The Lab address could not be read. Give --lab-repo OWNER/REPO.")
-            if not ref:
-                ref = latest_release(lab)
-                if not ref:
-                    ref = _lab_head(lab)
-                    warning = (f"The Lab checkout has no release, so CI refuses its commit {ref[:7]} (SD11). Fetch its tags "
-                               "(git fetch --tags), then run catalog.py upgrade --lab-ref latest --write.")
-                elif problem := pin_problem(lab, ref, LEVEL):
-                    raise Usage(problem)
+        repository, ref, warning = _new_lab_details(args, lab)
         params = {"id": args.id, "name": args.name, "maintainers": args.maintainers, "license": args.license, "images": args.images,
                   "description": args.description, "lab_repository": repository, "lab_ref": ref, "with": args.with_, "local": args.local}
         written = create(args.dir, params)
@@ -1087,6 +1089,28 @@ def main_new(argv: List[str], lab: Optional[Path] = None) -> int:
     for line in steps:
         _say(line)
     return 0
+
+
+def _new_lab_details(args, lab) -> Tuple[str, str, str]:
+    """Choose the repository and commit for a new catalog."""
+    repository, ref, warning = args.lab_repo or "", args.lab_ref or "", ""
+    if args.local:
+        return repository, ref, warning
+    if not args.maintainers:
+        raise Usage("--maintainers is required: name the people or the team that own this catalog, for example "
+                    "--maintainers @acme/maintainers.")
+    repository = repository or _lab_origin(lab)
+    if not repository:
+        raise Usage("The Lab address could not be read. Give --lab-repo OWNER/REPO.")
+    if not ref:
+        ref = latest_release(lab)
+        if not ref:
+            ref = _lab_head(lab)
+            warning = (f"The Lab checkout has no release, so CI refuses its commit {ref[:7]} (SD11). Fetch its tags "
+                       "(git fetch --tags), then run catalog.py upgrade --lab-ref latest --write.")
+        elif problem := pin_problem(lab, ref, LEVEL):
+            raise Usage(problem)
+    return repository, ref, warning
 
 
 def _upgrade_arguments(argv: List[str]):
@@ -1149,18 +1173,8 @@ def main_upgrade(argv: List[str], lab: Optional[Path] = None) -> int:
         root = Path(args.dir)
         if not root.is_dir():
             raise Usage(f"{printable(args.dir)[:200]} is not a folder.")
-        ref = args.lab_ref or ""
-        if ref == "latest":
-            ref = latest_release(lab)
-            if not ref:
-                raise Usage(NO_RELEASE)
         tree = FolderTree(root)
-        if args.adopt and not ref and tree.entry(STANDARD) is None:
-            # a repository made by hand has no pin yet: it gets the latest release of the Lab this command runs from
-            ref = latest_release(lab)
-            if not ref:
-                raise Usage("--adopt: the Lab checkout that runs this has no release to pin. Fix: git fetch --tags, then run "
-                            "again.")
+        ref = _upgrade_ref(args, lab, tree)
         plan = upgrade_plan(tree, {"lab_ref": ref, "adopt": args.adopt, "with": args.with_,
                                    "maintainers": args.maintainers,
                                    "lab_repository": args.lab_repo or (_lab_origin(lab) if args.adopt else ""),
@@ -1198,3 +1212,20 @@ def main_upgrade(argv: List[str], lab: Optional[Path] = None) -> int:
     _say(f"Wrote {len(written)} files.")
     return 0
 
+
+
+
+def _upgrade_ref(args, lab, tree) -> str:
+    """Resolve either an explicit release pin or the first pin for an adopted catalog."""
+    ref = args.lab_ref or ""
+    if ref == "latest":
+        ref = latest_release(lab)
+        if not ref:
+            raise Usage(NO_RELEASE)
+    if args.adopt and not ref and tree.entry(STANDARD) is None:
+        # a repository made by hand has no pin yet: it gets the latest release of the Lab this command runs from
+        ref = latest_release(lab)
+        if not ref:
+            raise Usage("--adopt: the Lab checkout that runs this has no release to pin. Fix: git fetch --tags, then run "
+                        "again.")
+    return ref

@@ -1183,56 +1183,86 @@ def catalog_problems(ns, project=None, inputs=None):
     if project is None or inputs is None:
         project, inputs = loaded()
     available(ns, inputs["catalogs"])
-    gone = f"Cannot be read: {compose.NO_COMPOSE}"
-    if any(compose.missing(problem.get("message")) for problem in (project.get("catalog_problems") or {}).get(ns, ())) \
-            or any(gone in ((unit.get("blocked") or {}).get("reasons") or ()) for _, _, unit in catalog_units(ns, project)):
+    units = catalog_units(ns, project)
+    project_problems = (project.get("catalog_problems") or {}).get(ns, ())
+    if _catalog_compose_gone(project_problems, units):
         raise ComposeGone(NO_COMPOSE)
     raw, found = inputs["raw"], []
-    products = inputs.get("products") or ()
 
     def shown(path):
         return _shown(path, ns)
     meta, said = _read_yml(ns, [one["id"] for one in defaults.read()])
     found += [(manifest.FILE, line) for line in said]
-    units = catalog_units(ns, project)
     declared = sorted(((meta or {}).get("requires") or {}).get("catalogs") or {})
     context = {"catalog": ns, "declared": declared}
     stubs = {*(inputs.get("screened") or {}), *(inputs.get("unreadable") or {})}
     for kind, uid, unit in units:
-        file, where = unit["file"], shown(unit["file"])
-        here = []
-        if unit.get("blocked"):
-            here += [f"Blocked: {reason}" for reason in unit["blocked"]["reasons"]]
-        here += _screen_notes(_read(ROOT / file), file)
-        here += _unsafe_notes(file, (inputs.get("reach") or {}).get(file), shown)
-        if kind != "setup":
-            here += _not_read(ROOT / paths.unit_folder(kind, uid), shown(paths.unit_folder(kind, uid)))
+        file = unit["file"]
+        here = _catalog_unit_source(kind, uid, unit, inputs, shown)
         if file not in stubs:
-            try:
-                here += list(_unit(kind, uid, project, raw, context))
-                here += list(_not_understood(kind, uid, raw.get(file),
-                                             bool(((inputs.get("reach") or {}).get(file) or {}).get("missing"))))
-            except RecursionError:   # a file nested deeper than anyone writes one: it is said, not left to stop the check
-                here.append("is nested too deep to be checked")
-            if kind != "setup":
-                roots = _roots(file, _included(unit), products)
-                said_why = _meta(raw.get(file)).get("host_access")
-                here += _geometry(_own_services(unit, raw), (inputs.get("configs") or {}).get(file),
-                                  ROOT / paths.unit_folder(kind, uid), said_why if isinstance(said_why, dict) else {},
-                                  {**_anchors(products), "closure": roots["closure"]})
-        found += [(where, line) for line in here]
-    for problem in (project.get("catalog_problems") or {}).get(ns, ()):
+            here += _catalog_unit_rules(kind, uid, unit, project, inputs, context)
+        found.extend((shown(file), line) for line in here)
+    for problem in project_problems:
         found.append((problem.get("display") or shown(problem["file"]), problem["message"]))
     found += [(shown(file), line) for file, line in _ports(project, raw, None, ns, list(inputs["catalogs"]))]
     if meta is not None:
-        found += [(manifest.FILE, line) for line in _dependencies(meta, units, inputs, ns)]
-        found += [(manifest.FILE, line) for line in _canary(meta, units)]
-        outside = {*(one["key"] for one in (inputs.get("variables") or {}).get(CORE_FILE, ())), *(meta.get("shared_settings") or ())}
-        history = _history(ns) if (meta.get("renamed") or {}).get("items") else None
-        found += [(manifest.FILE, line) for line in _renamed_lines(meta, units, inputs.get("references") or {}, history,
-                                                                    outside)]
-        found += [(manifest.FILE, line) for line in _lab_lines(meta, units, raw, inputs)]
+        found.extend((manifest.FILE, line) for line in _catalog_manifest_problems(meta, units, inputs, ns))
     return found
+
+
+def _catalog_compose_gone(problems, units):
+    if any(compose.missing(problem.get("message")) for problem in problems):
+        return True
+    gone = f"Cannot be read: {compose.NO_COMPOSE}"
+    return any(gone in ((unit.get("blocked") or {}).get("reasons") or ()) for _, _, unit in units)
+
+
+def _catalog_unit_source(kind, uid, unit, inputs, shown):
+    """Report blocked paths and unreadable source files even for a screened unit."""
+    file = unit["file"]
+    here = []
+    if unit.get("blocked"):
+        here += [f"Blocked: {reason}" for reason in unit["blocked"]["reasons"]]
+    here += _screen_notes(_read(ROOT / file), file)
+    here += _unsafe_notes(file, (inputs.get("reach") or {}).get(file), shown)
+    if kind != "setup":
+        here += _not_read(ROOT / paths.unit_folder(kind, uid), shown(paths.unit_folder(kind, uid)))
+    return here
+
+
+def _catalog_unit_rules(kind, uid, unit, project, inputs, context):
+    """Check the resolved unit’s rules and host access constraints."""
+    raw, file = inputs["raw"], unit["file"]
+    here = []
+    try:
+        here += list(_unit(kind, uid, project, raw, context))
+        here += list(_not_understood(kind, uid, raw.get(file),
+                                     bool(((inputs.get("reach") or {}).get(file) or {}).get("missing"))))
+    except RecursionError:   # a file nested deeper than anyone writes one: it is said, not left to stop the check
+        here.append("is nested too deep to be checked")
+    if kind != "setup":
+        here += _catalog_unit_geometry(unit, ROOT / paths.unit_folder(kind, uid), inputs)
+    return here
+
+
+def _catalog_unit_geometry(unit, folder, inputs):
+    raw, file = inputs["raw"], unit["file"]
+    products = inputs.get("products") or ()
+    roots = _roots(file, _included(unit), products)
+    said_why = _meta(raw.get(file)).get("host_access")
+    return _geometry(_own_services(unit, raw), (inputs.get("configs") or {}).get(file),
+                     folder, said_why if isinstance(said_why, dict) else {},
+                     {**_anchors(products), "closure": roots["closure"]})
+
+
+def _catalog_manifest_problems(meta, units, inputs, ns):
+    """Check what catalog.yml declares against the resolved units and release history."""
+    yield from _dependencies(meta, units, inputs, ns)
+    yield from _canary(meta, units)
+    outside = {*(one["key"] for one in (inputs.get("variables") or {}).get(CORE_FILE, ())), *(meta.get("shared_settings") or ())}
+    history = _history(ns) if (meta.get("renamed") or {}).get("items") else None
+    yield from _renamed_lines(meta, units, inputs.get("references") or {}, history, outside)
+    yield from _lab_lines(meta, units, inputs["raw"], inputs)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

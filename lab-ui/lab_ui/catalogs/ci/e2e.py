@@ -243,48 +243,76 @@ def make_plan(root: str, change: Optional[str], sha: Optional[str], ref: str, mo
         problems.append(problem("E2E02"))
     if problems:
         return Planned([], problems, [], notes)
-    where = root
-    changed: Optional[List[str]] = None
-    if change is not None:
-        head = trees.resolve(change, "HEAD")
-        if head != sha:
-            return Planned([], [head_mismatch(pull_request_number(), head or "0" * 40, sha or "")], [], notes)
-        base = merge_base(change, sha, trees.resolve(root, "HEAD"))
-        if base is None:
-            raise Unavailable("the pull request cannot be compared with main (is main fetched in its checkout?), so the plan cannot tell "
-                              "whether it touches .github/, .catalog/, the Makefile or catalog.yml")
-        changed = planning.changed_files(change, base, sha)
-        if changed is None:
-            raise Unavailable("git could not say what the pull request changes")
-        # (what decides how every item is judged is read as code: a maintainer merges it first, E2E05)
-        touched = sorted({path for path in changed if planning.controls(path)})
-        if touched:
-            return Planned([], [problem("E2E05", paths=paths_text(touched))], [], notes)
-        where = change
-    elif mode == "changed":
+    if change is None and mode == "changed":
         raise Usage("--changed measures a pull request: give --change DIR --sha SHA, or name the items, or use --all")
+    where = root if change is None else change
+    changed = None
+    if change is not None:
+        changed, refused = _reviewed_change(root, change, sha)
+        if refused:
+            return Planned([], [refused], [], notes)
     tree = trees.FolderTree(where)
     meta = catalog_meta(tree.text("catalog.yml") or "")
     ns = meta.get("id", "")
     if not ns:
         raise Unavailable("catalog.yml gives no id, so the items of this catalog cannot be named: make check says why")
     existing = {unit.key: unit for unit in planning.listing(tree.entries()).units}
+    selected = _selected_items(mode, words, ns, existing, changed)
+    if selected is None:
+        return Planned([], [problem("E2E04", input="items")], [], notes)
+    if not selected:
+        notes.append("no item to try")
+        return Planned([], [], [], notes)
+    items, counts, reads, problems = _inspect_items(where, tree, ns, selected, notes)
+    if problems:
+        return Planned([], problems, reads, notes)
+    jobs = engine.jobs(items, lambda item: counts.get(item, 0))
+    if len(jobs) > engine.JOBS_LIMIT:
+        raise Usage(f"The plan has {len(jobs)} jobs and a matrix of GitHub runs {engine.JOBS_LIMIT} at most: try the items a part at "
+                    "a time")
+    return Planned(jobs, [], reads, notes)
+
+
+
+def _reviewed_change(root, change, sha):
+    """Resolve the exact requested revision and refuse changes to CI controls."""
+    head = trees.resolve(change, "HEAD")
+    if head != sha:
+        return None, head_mismatch(pull_request_number(), head or "0" * 40, sha or "")
+    base = merge_base(change, sha, trees.resolve(root, "HEAD"))
+    if base is None:
+        raise Unavailable("the pull request cannot be compared with main (is main fetched in its checkout?), so the plan cannot tell "
+                          "whether it touches .github/, .catalog/, the Makefile or catalog.yml")
+    changed = planning.changed_files(change, base, sha)
+    if changed is None:
+        raise Unavailable("git could not say what the pull request changes")
+    # (what decides how every item is judged is read as code: a maintainer merges it first, E2E05)
+    touched = sorted({path for path in changed if planning.controls(path)})
+    if touched:
+        return None, problem("E2E05", paths=paths_text(touched))
+    return changed, None
+
+
+def _selected_items(mode, words, ns, existing, changed):
+    """Resolve requested units against the catalog’s tree."""
     if mode == "items":
         keys = [item_key(word, ns) for word in words]
         if any(key is None or key not in existing for key in keys):
-            return Planned([], [problem("E2E04", input="items")], [], notes)
+            return None
         selected = sorted(dict.fromkeys(keys))
     elif mode == "changed":
         selected = sorted({unit.key for unit in {planning.unit_of(path) for path in changed or ()} - {None}} & set(existing))
     else:
         selected = sorted(existing)
-    if not selected:
-        notes.append("no item to try")
-        return Planned([], [], [], notes)
+    return selected
+
+
+def _inspect_items(where, tree, ns, selected, notes):
+    """Collect version and license requirements for the matrix."""
     names = [(key.partition(":")[0], key.partition(":")[2]) for key in selected]
     loading = load(where, names)
     lacking = {each.key: each for each in loading.refused if needs_settings(each)}
-    problems += refusals([each for each in loading.refused if not needs_settings(each)], "tried")
+    problems = refusals([each for each in loading.refused if not needs_settings(each)], "tried")
     units = {unit.key: unit for unit in loading.units}
     reads: List[str] = []
     items = []
@@ -292,10 +320,7 @@ def make_plan(root: str, change: Optional[str], sha: Optional[str], ref: str, mo
     for key in selected:
         item = engine.lab_item(ns, key)
         if key in lacking:
-            if unit_references_license(lacking[key], where, tree):
-                raise Unavailable(f"{item} needs a setting Compose cannot resolve without one, and its files reference "
-                                  f"{LICENSE_VARIABLE}, so the plan cannot tell whether a service of its own reads it: it is not tried")
-            notes.append(f"{item} needs settings: it is planned on the defaults and the run will say it was not tried")
+            notes.append(_missing_settings_note(item, lacking[key], where, tree))
             items.append(item)
             continue
         unit = units.get(key)
@@ -308,13 +333,14 @@ def make_plan(root: str, change: Optional[str], sha: Optional[str], ref: str, mo
         if surface.reads:
             reads.append(item)
         items.append(item)
-    if problems:
-        return Planned([], problems, reads, notes)
-    jobs = engine.jobs(items, lambda item: counts.get(item, 0))
-    if len(jobs) > engine.JOBS_LIMIT:
-        raise Usage(f"The plan has {len(jobs)} jobs and a matrix of GitHub runs {engine.JOBS_LIMIT} at most: try the items a part at "
-                    "a time")
-    return Planned(jobs, [], reads, notes)
+    return items, counts, reads, problems
+
+
+def _missing_settings_note(item, unit, where, tree):
+    if unit_references_license(unit, where, tree):
+        raise Unavailable(f"{item} needs a setting Compose cannot resolve without one, and its files reference "
+                          f"{LICENSE_VARIABLE}, so the plan cannot tell whether a service of its own reads it: it is not tried")
+    return f"{item} needs settings: it is planned on the defaults and the run will say it was not tried"
 
 
 def lines_of(planned: Planned) -> List[str]:

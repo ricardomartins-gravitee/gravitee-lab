@@ -405,22 +405,33 @@ def _why(entry, parts):
         return "ST04"
     last = len(parts) - 1
     for index, segment in enumerate(parts):
-        low = segment.lower()
-        if not _SEGMENT.fullmatch(segment) or segment in (".", ".."):
-            return "ST03"
-        if low in MACHINE_DIRS:
-            return "ST06"
-        if low in AGENT_DIRS or low.startswith(RESERVED_PREFIXES):
-            return "ST07"
-        if low == ".env" or (low.startswith(".env.") and not (index == last and low == ".env.example")):
-            return "ST05"
+        reason = _segment_refusal(segment, index == last)
+        if reason:
+            return reason
+    return _filename_refusal(entry.size, parts)
+
+
+def _segment_refusal(segment, last):
+    low = segment.lower()
+    if not _SEGMENT.fullmatch(segment) or segment in (".", ".."):
+        return "ST03"
+    if low in MACHINE_DIRS:
+        return "ST06"
+    if low in AGENT_DIRS or low.startswith(RESERVED_PREFIXES):
+        return "ST07"
+    if low == ".env" or (low.startswith(".env.") and not (last and low == ".env.example")):
+        return "ST05"
+    return None
+
+
+def _filename_refusal(size, parts):
     base = parts[-1].lower()
     if base.endswith(KEY_SUFFIXES):
         return "ST06"
     if base in AGENT_FILES or (base == COPILOT and len(parts) > 1 and parts[-2].lower() == ".github"):
         return "ST07"
     limit = TEXT_FILE if base.endswith(TEXT_SUFFIXES) else OTHER_FILE
-    return "ST09" if entry.size > limit else None
+    return "ST09" if size > limit else None
 
 
 def refusal(entry: Entry) -> Optional[str]:
@@ -440,28 +451,52 @@ def _judge(entries):
     order of the rules; `kept`: [(position, unit)] of the files that are installed; `over`: the limits the listing
     passes (Overflow). A listing over a limit has the code ST10 in `codes` for the files that count against it, and
     `kept` is what the other rules left."""
+    codes, pending = _eligible_entries(entries)
+    distinct = _without_case_twins(entries, pending, codes)
+    kept = _with_unit_heads(entries, distinct, codes)
+    over = _overflows(entries, kept)
+    _mark_overflows(codes, kept, over)
+    return codes, [(position, unit) for position, unit in kept if codes.get(position) != "ST10"], over
+
+
+def _eligible_entries(entries):
+    """Filter installable paths, preserving the first refusal of each entry."""
     codes, pending = {}, []   # [(position, unit)] of the files that the rules about one file let through
     for position, entry in enumerate(entries):
         parts = entry.path.split("/")
-        if entry.path != CATALOG_MANIFEST and parts[0] not in AREAS:
-            if parts[0] in ("", ".", "..") or not _SEGMENT.fullmatch(parts[0]):
-                codes[position] = "ST03"   # a top-level name that is not a name
-            continue   # README.md, Makefile, .github/, tests/: not installed, not counted
-        if entry.path in LISTINGS and entry.mode in REGULAR:
-            continue   # a guide of a kind folder: not a unit's file
-        unit = None if entry.path == CATALOG_MANIFEST else _unit_of(parts)
-        code = _why(entry, parts)
-        if code is None and entry.path != CATALOG_MANIFEST:
-            if unit is None:
-                code = "ST15"
-            elif _NAME.fullmatch(unit[1]):
-                code = None
-            else:
-                code = "ST14"
+        unit, code, install = _installation_entry(entry, parts)
+        if not install:
+            if code:
+                codes[position] = code
+            continue
         if code:
             codes[position] = code
         else:
             pending.append((position, unit))
+    return codes, pending
+
+
+def _installation_entry(entry, parts):
+    if entry.path != CATALOG_MANIFEST and parts[0] not in AREAS:
+        root = parts[0]
+        code = "ST03" if root in ("", ".", "..") or not _SEGMENT.fullmatch(root) else None
+        return None, code, False   # documentation and metadata outside the installable areas
+    if entry.path in LISTINGS and entry.mode in REGULAR:
+        return None, None, False   # a kind guide, outside its units
+    unit = None if entry.path == CATALOG_MANIFEST else _unit_of(parts)
+    code = _why(entry, parts)
+    if code is None and entry.path != CATALOG_MANIFEST:
+        code = _unit_refusal(unit)
+    return unit, code, True
+
+
+def _unit_refusal(unit):
+    if unit is None:
+        return "ST15"
+    return None if _NAME.fullmatch(unit[1]) else "ST14"
+
+
+def _without_case_twins(entries, pending, codes):
     twins = _case_twins([entries[position] for position, _ in pending])
     distinct = []
     for slot, (position, unit) in enumerate(pending):
@@ -469,6 +504,11 @@ def _judge(entries):
             codes[position] = "ST13"
         else:
             distinct.append((position, unit))
+    return distinct
+
+
+def _with_unit_heads(entries, distinct, codes):
+    """Only install a unit when its Compose file survived the path checks."""
     heads = {in_catalog(*unit) for position, unit in distinct
              if unit is not None and entries[position].path == in_catalog(*unit)}
     kept = []
@@ -477,14 +517,16 @@ def _judge(entries):
             codes[position] = "ST15"   # a unit without its compose.yml
         else:
             kept.append((position, unit))
-    over = _overflows(entries, kept)
+    return kept
+
+
+def _mark_overflows(codes, kept, over):
     if over:
         whole = any(not found.scope for found in over)
         scopes = {found.scope for found in over}
         for position, unit in kept:
             if whole or (unit is not None and f"{unit[0]}:{unit[1]}" in scopes):
                 codes[position] = "ST10"
-    return codes, [(position, unit) for position, unit in kept if codes.get(position) != "ST10"], over
 
 
 def _overflows(entries, kept):
@@ -622,21 +664,26 @@ def _blobs(store, wanted):
         except gitx.OutputLimit:
             raise fail("too_large") from None
         gitx.require_ok(result)
-        data, at = result.out, 0
-        for oid in batch:
-            end = data.find(b"\n", at)
-            header = data[at:end].split() if end >= 0 else []
-            if len(header) == 2 and header[0].decode("ascii", "replace") == oid and header[1] == b"missing":
-                raise MissingObject(oid)
-            if len(header) != 3 or header[0].decode("ascii", "replace") != oid or header[1] != b"blob" \
-                    or not header[2].isdigit():
-                raise fail("fsck", output="unreadable object")
-            length = int(header[2])
-            body = data[end + 1:end + 1 + length]
-            if len(body) != length or data[end + 1 + length:end + 2 + length] != b"\n":
-                raise fail("fsck", output="unreadable object")
-            at = end + 2 + length
-            yield oid, body
+        yield from _blob_frames(result.out, batch)
+
+
+def _blob_frames(data, batch):
+    """Read Git’s framed byte output in the same order as the requested IDs."""
+    at = 0
+    for oid in batch:
+        end = data.find(b"\n", at)
+        header = data[at:end].split() if end >= 0 else []
+        if len(header) == 2 and header[0].decode("ascii", "replace") == oid and header[1] == b"missing":
+            raise MissingObject(oid)
+        if len(header) != 3 or header[0].decode("ascii", "replace") != oid or header[1] != b"blob" \
+                or not header[2].isdigit():
+            raise fail("fsck", output="unreadable object")
+        length = int(header[2])
+        body = data[end + 1:end + 1 + length]
+        if len(body) != length or data[end + 1 + length:end + 2 + length] != b"\n":
+            raise fail("fsck", output="unreadable object")
+        at = end + 2 + length
+        yield oid, body
 
 
 def release_tags(store, tip: str, prefix: str = RELEASES) -> List[Tuple[Tuple[int, int, int], str, str]]:

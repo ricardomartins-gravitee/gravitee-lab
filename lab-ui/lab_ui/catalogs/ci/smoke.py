@@ -125,25 +125,56 @@ def select(unit: Loaded) -> Selection:
     in a chain costs what ten thousand cost."""
     services = unit.config.get("services") if isinstance(unit.config, dict) else None
     services = services if isinstance(services, dict) else {}
+    kept, left = _own_services(unit.own, services)
+    needed_by = _reverse_dependencies(kept)
+    own = set(unit.own)
+    _prune_dependencies(kept, left, needed_by, own)
+    _prune_unused_setup(kept, left, own, services)
+    waves = _start_waves(kept, needed_by)
+    placed = {name for wave in waves for name in wave}
+    for name in kept.keys() - placed:
+        left[name] = "its dependencies form a cycle"
+    once = {tie for name in kept for tie in completed(services[name]) if tie in kept}
+    waves = _group_once_services(waves, once, kept, services)
+    return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
+
+
+def _own_services(own, services):
+    """Choose the unit’s services that can run independently of the platform and license."""
     left: Dict[str, str] = {}
     kept: Dict[str, Set[str]] = {}
-    for name in unit.own:
+    for name in own:
         service = services.get(name)
-        if not isinstance(service, dict) or not SERVICE.fullmatch(str(name)):
-            left[name] = "it cannot be read"
-            continue
-        labels = service.get("labels") or {}
-        if labels.get(ROLE) == SEED:
-            left[name] = "it is the seed, which needs the platform"
-        elif labels.get(LICENSE_LABEL) == "required":
-            left[name] = "it exits without a license"
+        reason = _not_independent(name, service)
+        if reason:
+            left[name] = reason
         else:
             kept[name] = dependencies(service)
-    own = set(unit.own)
+    return kept, left
+
+
+def _not_independent(name, service):
+    if not isinstance(service, dict) or not SERVICE.fullmatch(str(name)):
+        return "it cannot be read"
+    labels = service.get("labels") or {}
+    if labels.get(ROLE) == SEED:
+        return "it is the seed, which needs the platform"
+    if labels.get(LICENSE_LABEL) == "required":
+        return "it exits without a license"
+    return ""
+
+
+def _reverse_dependencies(kept):
+    """Index dependents so they can be reconsidered when a service is dropped or started."""
     needed_by: Dict[str, List[str]] = {}
     for name, ties in kept.items():
         for tie in ties:
             needed_by.setdefault(tie, []).append(name)
+    return needed_by
+
+
+def _prune_dependencies(kept, left, needed_by, own):
+    """Remove services whose dependencies are outside the selection."""
     every = set(kept)
     pending = [name for name, ties in kept.items() if not ties <= every]
     while pending:
@@ -156,6 +187,10 @@ def select(unit: Loaded) -> Selection:
         left[name] = ("it depends on " + ", ".join(report.printable(each) for each in missing[:5]) +
                       (", which this unit does not run" if outside else ", which is left out"))
         pending.extend(needed_by.get(name, ()))
+
+
+def _prune_unused_setup(kept, left, own, services):
+    """Drop a one-shot setup if every service it serves was left out."""
     # A service that runs once for others (they wait for it to complete) prepares what they need: when every one of them is left out
     # and no service started here depends on it, it would exit alone, which is no verdict on the unit, so it is left out with them
     waiters: Dict[str, List[str]] = {}
@@ -169,25 +204,32 @@ def select(unit: Loaded) -> Selection:
         shown = sorted(waiters[name])
         left[name] = ("it runs once for " + ", ".join(report.printable(each) for each in shown[:5]) +
                       (", which is left out" if len(shown) == 1 else ", which are left out"))
+
+
+def _start_waves(kept, needed_by):
+    """Group services by the earliest wave in which all their dependencies are ready."""
     waves: List[List[str]] = []
     degree = {name: len(ties) for name, ties in kept.items()}
     ready = [name for name in kept if degree[name] == 0]
     while ready:
         waves.append(ready)
-        following: List[str] = []
-        for name in ready:
-            for other in needed_by.get(name, ()):
-                if other not in degree:
-                    continue
-                degree[other] -= 1
-                if degree[other] == 0:
-                    following.append(other)
-        ready = following
-    placed = {name for wave in waves for name in wave}
-    for name in kept:
-        if name not in placed:   # a cycle: Compose would refuse it, and so is it not started
-            left[name] = "its dependencies form a cycle"
-    once = {tie for name in kept for tie in completed(services[name]) if tie in kept}
+        ready = _ready_dependents(ready, degree, needed_by)
+    return waves
+
+
+def _ready_dependents(ready, degree, needed_by):
+    following: List[str] = []
+    for name in ready:
+        for other in needed_by.get(name, ()):
+            if other not in degree:
+                continue
+            degree[other] -= 1
+            if degree[other] == 0:
+                following.append(other)
+    return following
+
+
+def _group_once_services(waves, once, kept, services):
     # `up --wait` of a service that runs once and exits answers no ("exited (0)") when it is alone in its call, and well when
     # the service that waits for it is in the same call: it goes to the wave of the first one that does
     wave_of = {name: at for at, wave in enumerate(waves) for name in wave}
@@ -198,8 +240,7 @@ def select(unit: Loaded) -> Selection:
         waves[wave_of[name]].remove(name)
         waves[first].append(name)
         wave_of[name] = first
-    waves = [wave for wave in waves if wave]
-    return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
+    return [wave for wave in waves if wave]
 
 
 def nameless(unit: Loaded, services: Sequence[str]) -> List[str]:
