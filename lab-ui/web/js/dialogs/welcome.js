@@ -115,15 +115,17 @@ function failure() {
   return group ? `${group.name}: ${group.note}` : "A container has an issue";
 }
 
+function machineStep() {
+  if (!machine.report) return { state: "checking", line: "Checking" };
+  const working = machineWorking();
+  if (working) return { state: "checking", line: `Waiting for ${working.title}` };
+  if (machineBlocked()) return { state: "attention", line: `${machineToFix()} to fix` };
+  return { state: "done", line: machineToFix() ? `Ready, ${machineToFix()} to look at` : "Ready" };
+}
+
 // Each step as the rail draws it: the step state and the text under its name
 function stepOf(id) {
-  if (id === "machine") {
-    if (!machine.report) return { state: "checking", line: "Checking" };
-    const working = machineWorking();
-    if (working) return { state: "checking", line: `Waiting for ${working.title}` };
-    if (machineBlocked()) return { state: "attention", line: `${machineToFix()} to fix` };
-    return { state: "done", line: machineToFix() ? `Ready, ${machineToFix()} to look at` : "Ready" };
-  }
+  if (id === "machine") return machineStep();
   if (machineBlocked()) return { state: "locked", line: "Once your machine is ready" };
   if (id === "core") return { state: coreOf().chosen || choseWhere ? "done" : "todo", line: onCloud() ? "Gravitee Cloud" : "This machine" };
   if (running()) return { state: "done", line: "Running" };

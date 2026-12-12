@@ -70,6 +70,21 @@ const JobView = (() => {
     return { kind: prefix[1], image: prefix[2], status };
   }
 
+  function markBuilt(reference) {
+    // The services whose image it is: several can share one (every playground's seed builds the seeder), and the image
+    // then says nothing of the service's name
+    const image = untagged(reference);
+    const builds = [...steps.keys()].filter((k) => k.startsWith("Build:"));
+    const shared = builds.filter((k) => untagged(store.state?.services?.[k.slice(6)]?.image) === image);
+    // Otherwise the longest service it ends with is its own: "bakery-agent" rather than "agent"
+    const [named] = builds.filter((k) => names(image.split("/").at(-1), k.slice(6))).sort((a, z) => z.length - a.length);
+    if (shared.length) {
+      for (const key of shared) steps.get(key).status = "Built";
+    } else if (named) {
+      steps.get(named).status = "Built";
+    }
+  }
+
   function add(newLines) {
     for (const line of newLines) {
       const progress = composeStep(line), b = line.match(BUILD), built = line.match(BUILT);
@@ -80,56 +95,46 @@ const JobView = (() => {
                                        status: refused ? `Not logged in to ${registry(image)}` : status });
       }
       if (b && !steps.get(`Build:${b[1]}`)?.status.startsWith("Built")) steps.set(`Build:${b[1]}`, { kind: "Build", name: b[1], status: "Building" });
-      if (built) {
-        // The services whose image it is: several can share one (every playground's seed builds the seeder), and the image
-        // then says nothing of the service's name
-        const image = untagged(built[1]);
-        const builds = [...steps.keys()].filter((k) => k.startsWith("Build:"));
-        const shared = builds.filter((k) => untagged(store.state?.services?.[k.slice(6)]?.image) === image);
-        // Otherwise the longest service it ends with is its own: "bakery-agent" rather than "agent"
-        const [named] = builds.filter((k) => names(image.split("/").at(-1), k.slice(6))).sort((a, z) => z.length - a.length);
-        if (shared.length) {
-          for (const key of shared) steps.get(key).status = "Built";
-        } else if (named) {
-          steps.get(named).status = "Built";
-        }
-      }
+      if (built) markBuilt(built[1]);
       // Build lines stay out of the output, except errors
       lines.push({ text: line, step: !!progress || (/^#\d+ /.test(line) && !/error/i.test(line)) });
     }
     render();
   }
 
-  function render() {
-    const list = $("#job-steps");
-    list.hidden = steps.size === 0;
+  function stepState(step) {
+    if (step.warn) return "warn";
+    if (BAD.test(step.status)) return "failed";
+    if (DONE.test(step.status)) return "ok";
+    if (over || step.status.startsWith("Interrupted")) return "idle";
+    return "";
+  }
+
+  function stepRows() {
     const groups = ["Build", "Image", "Network", "Volume", "Container"].map((kind) => [kind, [...steps.values()].filter((s) => s.kind === kind)]);
     const download = (s) => !over && s.kind === "Image" && !s.warn && s.status.startsWith("Pulling")
       && pulls?.images.find((found) => found.image === s.image && found.state !== "pulled" && found.state !== "failed");
-    // The rows are kept from one render to the next and only what changed in them is written: a row that is drawn again would
-    // start its spinner over at every byte that arrives, and it would never turn
-    const rows = list._rows || (list._rows = new Map());
     const wanted = [];
     for (const [kind, items] of groups) {
       if (!items.length) continue;
       const note = kind === "Image" && pulls && totals(pulls) ? `<span class="job-group-note">${esc(totals(pulls))}</span>` : "";
       wanted.push({ key: `group:${kind}`, cls: "job-group", html: `${kind}s${note}` });
       for (const s of items) {
-        let cls = "";
-        if (s.warn) {
-          cls = "warn";
-        } else if (BAD.test(s.status)) {
-          cls = "failed";
-        } else if (DONE.test(s.status)) {
-          cls = "ok";
-        } else if (over || s.status.startsWith("Interrupted")) {
-          cls = "idle";
-        }
+        const cls = stepState(s);
         const going = download(s);
         wanted.push({ key: `step:${kind}:${s.name}`, cls: "job-step", state: cls, name: s.name,
           status: going ? pullStatus(s.name, going) : `<span class="job-step-status ${cls}">${esc(s.status)}</span>` });
       }
     }
+    return wanted;
+  }
+
+  function render() {
+    const list = $("#job-steps");
+    list.hidden = steps.size === 0;
+    // Keep the row elements between reports so their spinners do not restart as bytes arrive.
+    const rows = list._rows || (list._rows = new Map());
+    const wanted = stepRows();
     const keys = new Set(wanted.map((row) => row.key));
     for (const [key, li] of rows) if (!keys.has(key)) { li.remove(); rows.delete(key); }
     const piece = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.children[0]; };
@@ -349,13 +354,15 @@ function say(words) {
 let opener = null;
 function openDrawer(take = true) {
   const drawer = $("#drawer");
-  if (take) opener = document.activeElement;
-  drawer.hidden = false;
+  const previous = document.activeElement;
+  if (take) opener = previous;
+  if (!drawer.open) drawer.show();
   if (take) $("#drawer-close").focus();
+  else previous?.focus({ preventScroll: true });
 }
 function closeDrawer() {
   const drawer = $("#drawer"), inside = drawer.contains(document.activeElement);
-  drawer.hidden = true;
+  if (drawer.open) drawer.close();
   if (inside && opener?.isConnected) opener.focus();
   opener = null;
 }
@@ -366,22 +373,22 @@ export function initJobs() {
     attrs: 'id="job-cancel" hidden' });
   $("#activity").addEventListener("click", () => {
     const drawer = $("#drawer"), job = store.state?.job;
-    if (!drawer.hidden) closeDrawer();
+    if (drawer.open) closeDrawer();
     else if (job) showOutput(job.id);
   });
   $("#drawer-close").addEventListener("click", closeDrawer);
   // Escape closes it too, once nothing above it takes the key: an open dialog, menu or picker closes first. Asked
   // before their own handlers hide them.
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#drawer").hidden && !$("dialog[open], .menu-pop:not([hidden]), .combo-pop:not([hidden])")) closeDrawer();
+    if (e.key === "Escape" && $("#drawer").open && !$("dialog[open]:not(#drawer), .menu-pop:not([hidden])")) closeDrawer();
   }, true);
   $("#job-raw").addEventListener("change", JobView.render);
   $("#job-cancel").addEventListener("click", () => cancelJob(watched));
-  router.onLeave(() => { $("#drawer").hidden = true; });
+  router.onLeave(closeDrawer);
   // A job that was not started here (another window, or before this page loaded) is followed too,
   // unless the drawer is open on another output
   store.subscribe((state) => {
     const job = state?.job;
-    if (job && !job.done && job.id !== watched && $("#drawer").hidden) watchJob(job);
+    if (job && !job.done && job.id !== watched && !$("#drawer").open) watchJob(job);
   });
 }

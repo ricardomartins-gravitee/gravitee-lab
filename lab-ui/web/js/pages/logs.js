@@ -197,8 +197,8 @@ function drawn() {
   } else {
     html = nothing();
     if (!html) {
-      if (!selected.length) html = CHOOSE;
-      else html = source && arriving ? loading("Loading") : NO_LINES;
+      if (selected.length) html = source && arriving ? loading("Loading") : NO_LINES;
+      else html = CHOOSE;
     }
   }
   $("#log-levels").classList.toggle("idle", !selected.length);   // no count before there is something to count

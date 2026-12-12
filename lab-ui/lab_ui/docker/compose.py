@@ -812,18 +812,23 @@ def x_gravitee(text, folder, name=COMPOSE_MANIFEST):
         raise ComposeError("Compose answered what is not a compose file") from None
 
 
-def cause(error, known=()):
-    """What a refusal shows of why Compose could not read a file: the kind of failure, and of the files the Lab knows the item
-    reads (`known`: project paths, the files it includes) the one Compose names, by its path in the Lab's folder. Nothing else
-    of what Compose said: it may print back what a file holds, or a name its author chose."""
-    text, spots = str(error), []
+def _named_in_refusal(text, known):
+    spots = []
     for rel in dict.fromkeys(known):
         for spelling in (str(ROOT / rel), os.path.realpath(ROOT / rel), rel):
             at = text.find(spelling)
             if at >= 0:
                 spots.append((at, rel))
                 break
-    file = min(spots)[1] if spots else ""
+    return min(spots)[1] if spots else ""
+
+
+def cause(error, known=()):
+    """What a refusal shows of why Compose could not read a file: the kind of failure, and of the files the Lab knows the item
+    reads (`known`: project paths, the files it includes) the one Compose names, by its path in the Lab's folder. Nothing else
+    of what Compose said: it may print back what a file holds, or a name its author chose."""
+    text = str(error)
+    file = _named_in_refusal(text, known)
     low = text.lower()
     if "did not answer within" in low:
         return "Compose took too long to read it"

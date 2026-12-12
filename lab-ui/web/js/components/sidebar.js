@@ -182,7 +182,7 @@ export function renderShell() {
   activity.hidden = !job || (job.done && job.ok);
   activity.className = "activity meter";
   activity.classList.toggle("running", busy);
-  activity.classList.toggle("failed", Boolean(job && job.done && !job.ok && !canceled));
+  activity.classList.toggle("failed", Boolean(job?.done && !job.ok && !canceled));
   $("#activity-text").textContent = activity.hidden ? "" : jobTitle(job);
   if (activity.hidden) {
     delete activity.dataset.tip;

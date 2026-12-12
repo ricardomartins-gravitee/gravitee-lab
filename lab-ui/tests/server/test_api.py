@@ -466,7 +466,7 @@ class State(LabUI):
         job = Job("Start Databases", [["docker", "compose", "up"]], key="group:databases", verb="start",
                   waits=[awaited(PROJECT["services"], start=["mongodb"])])
         replay(job, [" Container gio-mongodb Started "])
-        api.JOBS.jobs.append(job)
+        api.JOBS.history.append(job)
         api.JOBS.current = job
         ps = self.patch(api.compose, "ps", side_effect=compose.ComposeError("Cannot connect to the Docker daemon"))
         self.request("GET", "/api/state")
@@ -496,7 +496,7 @@ class State(LabUI):
         pull = Job("Start Databases", [["docker", "compose", "up"]], key="group:databases", verb="start",
                    waits=[awaited(PROJECT["services"], images=["mongo:8"])])
         pull._enter(pull._stages[0])
-        api.JOBS.jobs.append(pull)
+        api.JOBS.history.append(pull)
         api.JOBS.current = pull
         status, headers, _ = self.request("GET", "/api/state")
         tag = headers["ETag"]
@@ -1613,7 +1613,7 @@ class JobRoutes(LabUI):
         super().setUp()
         self.job = Job("Start Kazoo", [])
         jobs = Jobs()
-        jobs.jobs.append(self.job)
+        jobs.history.append(self.job)
         self.patch(api, "JOBS", jobs)
 
     def test_output_is_streamed_then_the_summary(self):

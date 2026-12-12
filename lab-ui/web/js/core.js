@@ -205,6 +205,24 @@ const liveOf = (res) => { try { return JSON.parse(res.headers.get(LIVE) || "null
 const measured = (live) => [live?.progress, live?.phase].map((value) => value === null || value === undefined).join();
 const PLACES_AGAIN = 2000;   // how soon the places are asked again while a platform is still being read
 
+async function readState() {
+  let state = null, tag = "", offline = false, error = "", live = null;
+  try {
+    const res = await fetch("/api/state", { headers: etag ? { "If-None-Match": etag } : {} });
+    live = liveOf(res);
+    if (res.status === 304) await res.text();   // empty, but left unread the browser lists the request as canceled
+    else if (res.ok) {
+      state = await res.json();
+      tag = res.headers.get("ETag") || "";
+    } else {
+      error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
+    }
+  } catch {
+    offline = true;
+  }
+  return { state, tag, offline, error, live };
+}
+
 export const store = {
   state: null,      // the last /api/state body
   offline: false,   // the Lab UI did not answer the last refresh
@@ -220,20 +238,7 @@ export const store = {
   // goes is drawn by all: a page may draw a bar only once there is something to measure.
   async refresh() {
     const turn = ++asked;
-    let state = null, tag = "", offline = false, error = "", live = null;
-    try {
-      const res = await fetch("/api/state", { headers: etag ? { "If-None-Match": etag } : {} });
-      live = liveOf(res);
-      if (res.status === 304) await res.text();   // empty, but left unread the browser lists the request as canceled
-      else if (res.ok) {
-        state = await res.json();
-        tag = res.headers.get("ETag") || "";
-      } else {
-        error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
-      }
-    } catch {
-      offline = true;
-    }
+    const { state, tag, offline, error, live } = await readState();
     // Two refreshes can overlap (the timer and the end of an action): the one asked last has the last word
     if (turn < answered) return;
     answered = turn;
@@ -476,7 +481,7 @@ function route() {
     scrolls.set(shown, scrollY);
     // What is open over the page closes with it. A page that fails as it is left is said in the console: the next
     // one still shows
-    $$("dialog[open]").forEach((d) => d.close());
+    $$("dialog[open]:not([data-inline-dialog])").forEach((d) => d.close());
     leaving.forEach((fn) => fn());
     try { router.current.page.hide?.(); } catch (err) { console.error(err); }
   }

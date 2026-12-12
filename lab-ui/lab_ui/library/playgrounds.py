@@ -275,14 +275,20 @@ def _features(project, playground):
             continue
         api = definition.get("api")
         name = api["name"] if isinstance(api, dict) and isinstance(api.get("name"), str) else path.stem
-        for plugin_id in sorted(set().union(*projects.plugins_used(definition).values())):
-            if not by_id.get(plugin_id):
-                continue
-            users = needed.setdefault(by_id[plugin_id], [])
-            # An API published in several environments is one user: its name is said once
-            if f"{name}: {plugin_id}" not in users:
-                users.append(f"{name}: {plugin_id}")
+        _add_api_features(needed, definition, name, by_id)
     return needed, unread
+
+
+def _add_api_features(needed, definition, name, by_id):
+    for plugin_id in sorted(set().union(*projects.plugins_used(definition).values())):
+        feature = by_id.get(plugin_id)
+        if not feature:
+            continue
+        users = needed.setdefault(feature, [])
+        use = f"{name}: {plugin_id}"
+        # An API published in several environments is one user.
+        if use not in users:
+            users.append(use)
 
 
 def _license_checks(project, playground, containers=None):
@@ -295,8 +301,7 @@ def _license_checks(project, playground, containers=None):
     return [*(_line(file, "warn", UNREAD) for file in unread), *_license_lines(project, containers, license.info(project), needed)]
 
 
-def _license_lines(project, containers, result, needed):
-    """The lines of _license_checks, from what info() read (`result`) and what the playground needs (_features)."""
+def _missing_license_features(result, needed):
     usable = result.get("present") and result.get("readable") and result.get("valid")
     # The parts of its guide that need it, when it is not the whole playground: "Needs a license for Step 4"
     parts = sorted({user for users in needed.values() for user in users if ":" not in user})
@@ -316,6 +321,14 @@ def _license_lines(project, containers, result, needed):
         return [_line(", ".join(license.named([feature])), "warn",
                       "Not in the license" + (": " + ", ".join(users) if users else ""), file=ENV_FILE)
                 for feature, users in lacking]
+    return []
+
+
+def _license_lines(project, containers, result, needed):
+    """The lines of _license_checks, from what info() read (`result`) and what the playground needs (_features)."""
+    missing = _missing_license_features(result, needed)
+    if missing:
+        return missing
     found = license.status(project)
     unapplied = license.unapplied(project, containers, found["digest"]) if found and containers is not None else []
     if unapplied:
@@ -351,6 +364,10 @@ def _image_checks(project, playground):
             yield dict(_line(name, "warn", f"Not tested: {tag}"), help=_tested_help(untested.pop(key)), variable=key)
         else:
             yield dict(_line(name, "ok", tag), variable=key)
+    yield from _untested_images(untested, found)
+
+
+def _untested_images(untested, found):
     for key, one in untested.items():   # an image it was tested with that it does not ask for a minimum of
         component = found.get(key)
         if component:

@@ -653,25 +653,21 @@ export function cardHtml(card) {
 // Whether lines are said by a popover: more than one, or one too long for a tooltip
 const popover = (lines) => lines.length > 1 || tooLong(String(lines[0] ?? ""));
 
+const tooltipCard = (lines, title) => popover(lines) ? cardOf(lines, title) : null;
+
+// A card titled with the name of its control is said once: the name, then the rest of the card.
+function tooltipWords(lines, card, label) {
+  if (!lines) return cardSaid(label && card.title === label ? { ...card, title: "" } : card);
+  const heard = label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
+  return heard.map((one, i) => (i < heard.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
+}
+
 // `short`: the button is named by its label alone and the explanation is its description (a column's head, which every cell of
 // the column would otherwise repeat).
 export function tipHtml(inner, line, cls = "", label = "", { title = true, said = "", short = false } = {}) {
   const lines = typeof line === "object" && !Array.isArray(line) ? null : [line].flat();
-  let card;
-  if (lines) {
-    if (popover(lines)) {
-      card = cardOf(lines, title);
-    } else {
-      card = null;
-    }
-  } else {
-    card = line;
-  }
-  // A card titled with the name of its control is said once: the name, then the rest of the card
-  const told = lines && label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
-  let words = said;
-  if (!words && told) words = told.map((one, i) => (i < told.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
-  else if (!words) words = cardSaid(label && card.title === label ? { ...card, title: "" } : card);
+  const card = lines ? tooltipCard(lines, title) : line;
+  const words = said || tooltipWords(lines, card, label);
   const decorative = card?.action ? "" : ' aria-hidden="true"';
   const bubble = card ? `<span class="tip-card" role="tooltip"${decorative}>${cardHtml(card)}</span>`
     : `<span class="tip-text" role="tooltip" aria-hidden="true"><span>${esc(lines[0])}</span></span>`;
@@ -706,18 +702,20 @@ const chips = (names) => {
 };
 function causeLine(cause) {
   const who = cause.services?.length ? [{ who: cause.services.join(", ") }] : [];
-  if (cause.kind === "tag") {
-    return cause.saved ? [...who, { versions: { running: cause.running, saved: cause.saved, older: !!cause.older } }] : [...who, "Another image is saved"];
+  switch (cause.kind) {
+    case "tag":
+      return cause.saved ? [...who, { versions: { running: cause.running, saved: cause.saved, older: !!cause.older } }]
+        : [...who, "Another image is saved"];
+    case "image": return cause.built ? [...who, "Image built again"] : [...who, "Image", { code: cause.tag }, "changed"];
+    case "settings": return [...who, { lead: "Settings changed" }, ...chips(cause.settings)];
+    case "absent": return [...who, "Not created yet"];
+    case "switch": return [...who, { versions: { running: cause.have, saved: cause.to, older: !!cause.older } }];
+    case "needs": return [{ who: cause.name }, { code: cause.version }, ...(/\d/.test(cause.version) ? ["or later"] : [])];
+    case "unset": return chips(cause.settings);
+    case "license": return [{ lead: "Uses" }, cause.features.join(", ")];
+    case "catalog": return [catalogNeed(cause).line];
+    default: return [...who, "Configuration changed"];
   }
-  if (cause.kind === "image") return cause.built ? [...who, "Image built again"] : [...who, "Image", { code: cause.tag }, "changed"];
-  if (cause.kind === "settings") return [...who, { lead: "Settings changed" }, ...chips(cause.settings)];
-  if (cause.kind === "absent") return [...who, "Not created yet"];
-  if (cause.kind === "switch") return [...who, { versions: { running: cause.have, saved: cause.to, older: !!cause.older } }];
-  if (cause.kind === "needs") return [{ who: cause.name }, { code: cause.version }, ...(/\d/.test(cause.version) ? ["or later"] : [])];
-  if (cause.kind === "unset") return chips(cause.settings);
-  if (cause.kind === "license") return [{ lead: "Uses" }, cause.features.join(", ")];
-  if (cause.kind === "catalog") return [catalogNeed(cause).line];
-  return [...who, "Configuration changed"];
 }
 
 // What blocks an item is a line for each reason it was refused, three at most, then how many more
@@ -840,7 +838,7 @@ let floatingFor = null;   // the control the bubble shows for
 // order of the top layer is the order the dialogs were opened in, which the document does not know (a confirmation of index.html opened over
 // a dialog made later would hide it). A control the person can reach is always in the top one; the dialog on top (topDialog) is for one that is in none.
 function hostFloat(el) {
-  const host = el.closest("dialog[open]") || topDialog() || document.body;
+  const host = el.closest("dialog[open]:not([data-inline-dialog])") || topDialog() || document.body;
   if (floating.parentElement !== host) host.append(floating);
 }
 function showFloat(el) {
@@ -1411,27 +1409,31 @@ function there(job) {
 function settle() {
   const job = store.state?.job;
   if (!job) return lost();
-  if (job.done && job.id !== arrived && there(job)) arrived = job.id;
-  // A job first seen once it ended, what it acts on still on its way (the page loaded meanwhile), is followed as well
-  if (!job.done || (job.ok && job.id !== arrived)) follow(job);
-  for (const [id, f] of followed) {
-    const { key, verb } = f;
-    if (job.id !== id) {
-      if (!job.done) followed.delete(id);
-    } else if (!job.done) {
-      f.seen = true;
-    } else if (!job.ok || arrived === id) {
-      followed.delete(id);
-      if (job.error === "Canceled") continue;
-      const ok = job.ok && store.unit(key)?.state.key !== "issue";
-      // 100% only when the job got all the way: not when something else it started is still on its way (the gateway
-      // an add-on restarts), nor when what it waits for will not get there (the server stopped measuring it)
-      record(key, verb, ok, ok && MEASURED.has(verb) && (job.progress ?? 1) >= 1 ? FULL : 0, f.title);
-    } else {
-      // It ended well, what it moved is still on its way: a Lab UI that restarts now interrupts nothing
-      f.seen = false;
-    }
+  if (!job.done) {
+    follow(job);
+    for (const id of followed.keys()) if (id !== job.id) followed.delete(id);
+    const watched = followed.get(job.id);
+    if (watched) watched.seen = true;
+    return;
   }
+  if (job.id !== arrived && there(job)) arrived = job.id;
+  // An ended job can still be settling when the page first sees it.
+  if (job.ok && job.id !== arrived) follow(job);
+  const watched = followed.get(job.id);
+  if (!watched) return;
+  if (job.ok && job.id !== arrived) {
+    watched.seen = false;
+    return;
+  }
+  followed.delete(job.id);
+  if (job.error !== "Canceled") recordCompleted(job, watched);
+}
+
+function recordCompleted(job, { key, verb, title }) {
+  const ok = job.ok && store.unit(key)?.state.key !== "issue";
+  // Only a completed action that reached its progress target shows 100% before returning to its normal face.
+  const full = ok && MEASURED.has(verb) && (job.progress ?? 1) >= 1 ? FULL : 0;
+  record(key, verb, ok, full, title);
 }
 
 // The jobs followed that the state no longer has: the Lab UI restarted meanwhile. Those seen running and not
@@ -1496,6 +1498,10 @@ function paint(b, { act, flash: ended }) {
     fill.style.width = measured ? `${percent}%` : "";
     $(".pbtn-text > span > :last-child", side).textContent = measured ? `${ing(act.verb)} ${percent}%` : `${ing(act.verb)}…`;
   }
+  paintOutcome(b, side, act, ended);
+}
+
+function paintOutcome(b, side, act, ended) {
   const said = act || !ended ? "" : `${ended.mark}|${ended.word}`;
   if (b._said === said) return;
   const leaving = !said && !act && !!b._said;

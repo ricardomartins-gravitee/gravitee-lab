@@ -78,7 +78,7 @@ function clipped(pop) {
    first placing. `scroller` is what scrolls in it when it is cut (the picker's list; the menu itself): its natural height is read
    from it, so that a placing never moves what was scrolled to. Answers {update(), stop()}. */
 function attach(pop, trigger, { align = "start", minWidth = 0, scroller = pop, away }) {
-  const host = trigger.closest("dialog[open]") || document.body;
+  const host = trigger.closest("dialog[open]:not([data-inline-dialog])") || document.body;
   if (pop.parentElement !== host) host.append(pop);
   let side = null, queued = false, open = true;
   const stop = () => {

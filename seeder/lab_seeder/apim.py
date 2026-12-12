@@ -83,6 +83,7 @@ USERS_PATH = "/users"
 SECTION = "apim"
 POLICY_GROUP = "shared-policy-group"
 POLICY_GROUPS = "shared-policy-groups"
+EXPORT_SUFFIXES = (".json",)
 # What UpdateSharedPolicyGroup takes, with what a file that leaves one out sends: the update keeps a field it is not sent
 # (SharedPolicyGroup.update), so a description, a prerequisite message or steps a file no longer has are sent empty
 POLICY_GROUP_UPDATE = {"crossId": "", "name": "", "description": "", "prerequisiteMessage": "", "steps": []}
@@ -1207,10 +1208,10 @@ def read_environment(folder):
     wanted = {"id": folder, "name": identity["name"], "settings": load(settings, provided) if settings else None,
               "users": (load(users, provided).get("users") or []) if users else [],
               "groups": [load(f, provided) for f in files(*parts, "groups")],
-              "apis": [(load(f, provided), f.name) for f in files(*parts, "apis", suffixes=(".json",))],
+              "apis": [(load(f, provided), f.name) for f in files(*parts, "apis", suffixes=EXPORT_SUFFIXES)],
               "applications": [load(f, provided) for f in files(*parts, "applications")],
               "subscriptions": [spec for f in files(*parts, "subscriptions") for spec in load(f, provided).get("subscriptions") or []]}
-    wanted[POLICY_GROUPS] = read_policy_groups(where, files(*parts, "shared-policy-groups", suffixes=(".json",)), wanted["apis"], provided)
+    wanted[POLICY_GROUPS] = read_policy_groups(where, files(*parts, "shared-policy-groups", suffixes=EXPORT_SUFFIXES), wanted["apis"], provided)
     check_environment(where, wanted)
     return wanted
 
@@ -1330,10 +1331,10 @@ def read_own():
     where, settings, users = "seed/apim", seed_file("apim", "settings.yaml"), seed_file("apim", "users.yaml")
     wanted = {"settings": load(settings) if settings else None, "users": (load(users).get("users") or []) if users else [],
               "groups": [load(f) for f in files("apim", "groups")],
-              "apis": [(load(f), f.name) for f in files("apim", "apis", suffixes=(".json",))],
+              "apis": [(load(f), f.name) for f in files("apim", "apis", suffixes=EXPORT_SUFFIXES)],
               "applications": [load(f) for f in files("apim", "applications")],
               "subscriptions": [spec for f in files("apim", "subscriptions") for spec in load(f).get("subscriptions") or []]}
-    wanted[POLICY_GROUPS] = read_policy_groups(where, files("apim", "shared-policy-groups", suffixes=(".json",)), wanted["apis"])
+    wanted[POLICY_GROUPS] = read_policy_groups(where, files("apim", "shared-policy-groups", suffixes=EXPORT_SUFFIXES), wanted["apis"])
     wanted["categories"] = own_categories()
     check_people(where, wanted)
     check_names(where, wanted["apis"], wanted["applications"])
@@ -1367,6 +1368,16 @@ def seed_environment(apim, wanted):
     parallel(apim.subscription, wanted["subscriptions"])
 
 
+def _verify_export_owners(apim, locations):
+    # Validate owners in every environment before the seed changes anything.
+    needs_admin = False
+    for scope, wanted in locations:
+        if scope.find_owners(wanted["apis"], wanted):
+            needs_admin = True
+    if needs_admin:
+        require_organization_admin(apim.api, f"{apim.org_v1}/user", "API Management: an API export")
+
+
 def seed():
     own = read_own()
     environments = [read_environment(folder) for folder in folders(ENVIRONMENTS)]   # nothing is changed before they are all read
@@ -1378,15 +1389,14 @@ def seed():
     scopes = [apim.at(wanted["id"]) for wanted in environments]
     for scope in scopes:
         scope.require_environment()   # all of them, before anything is changed in any
-    owners = [scope.find_owners(wanted["apis"], wanted) for scope, wanted in zip([apim, *scopes], [own, *environments])]
-    if any(owners):
-        require_organization_admin(apim.api, f"{apim.org_v1}/user", "API Management: an API export")
+    locations = list(zip([apim, *scopes], [own, *environments]))
+    _verify_export_owners(apim, locations)
     # What the gateway is waited for, in this order: the platform's own APIs, then those of each environment, whose names say it
     definitions = [definition for definition, _ in own["apis"]] + [
         {**definition, "api": {**definition.get("api", {}), "name": scope.scoped(definition.get("api", {}).get("name", file_name))}}
         for scope, wanted in zip(scopes, environments) for definition, file_name in wanted["apis"]]
     # The environments do not depend on one another either: each is one step, the platform's own too
-    together([lambda each=each: seed_environment(*each) for each in zip([apim, *scopes], [own, *environments])])
+    together([lambda each=each: seed_environment(*each) for each in locations])
     if common.waits_for_gateway():
         wait_for_gateway(apim, definitions)
 

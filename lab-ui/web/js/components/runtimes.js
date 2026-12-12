@@ -219,7 +219,7 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   }
 
   function navigate(id) {
-    root.closest("dialog[open]")?.close();
+    root.closest("dialog[open]:not([data-inline-dialog])")?.close();
     router.go(`#/playgrounds/${id}`);
   }
 

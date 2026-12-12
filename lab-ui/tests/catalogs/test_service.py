@@ -195,7 +195,7 @@ class Seam(Base):
 
     def _job_running(self):
         job = jobs.Job("Start Ledger", [["true"]], key="addon:x", verb="start")
-        jobs.JOBS.jobs.append(job)
+        jobs.JOBS.history.append(job)
         jobs.JOBS.current = job
         return job
 

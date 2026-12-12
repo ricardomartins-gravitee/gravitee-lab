@@ -1527,25 +1527,37 @@ def share(project: dict, kind: str, uid: str, to: str, check_only: bool = False)
         warning = _raise_lab(to, files_lab(files, needed))   # the label is in the files copied, not in the person's: older Labs count it
     _remember_renames(to, shared, renames)
     return {"copied": row["name"], **({"warning": warning} if warning else {})}
+
+
 def _share_origins(copies, to, row, address, audience, probed, units):
     """Verify the target's privacy still holds before removing its own origin marker."""
     found = {(k, s): _origins_or_said(other, one, resolve.name_of(units, (k, one)))
              for k, one, s, other in copies}
-    found = {key: [("", UNKNOWN)] if said is None and row["audience"] != "public" else said or [] for key, said in found.items()}
-    # What was asked out of the lock holds for what is shared now, to the catalog it was asked of; else nothing goes
-    if address is not None and any(found.values()) and row["audience"] != "public":
-        if audience is None:   # private content where there was none when it was asked: the item changed meanwhile
-            changed = next((k, one) for k, one, s, _ in copies if found[(k, s)])
-            raise _refusal("share_item_changed", name=resolve.name_of(units, changed))
-        if (registry.entry(to), _history(to)) != probed:   # removed, added again, linked: another catalog than the one asked
-            raise _refusal("share_changed", catalog=row["name"])
-    for k, one, s, _ in copies if row["audience"] == "public" else ():
-        if found[(k, s)]:   # None, a file Compose cannot read, is a problem said with the others
-            known = [called for one_id, called in found[(k, s)] if called != UNKNOWN or one_id]
-            if not known:   # an older copy whose original cannot be told: a new copy says its origins
-                raise _refusal("share_unknown_copy", name=resolve.name_of(units, (k, one)))
-            raise _refusal("share_private_copy", name=resolve.name_of(units, (k, one)), private=known[0])
+    public = row["audience"] == "public"
+    found = {key: [("", UNKNOWN)] if said is None and not public else said or [] for key, said in found.items()}
+    if not public:
+        if address is not None and any(found.values()):
+            _recheck_share_audience(copies, found, to, row["name"], audience, probed, units)
+        return found
+    for k, one, s, _ in copies:
+        origins = found[(k, s)]
+        if not origins:
+            continue
+        name = resolve.name_of(units, (k, one))
+        known = next((called for origin, called in origins if called != UNKNOWN or origin), None)
+        if known is None:   # an older copy whose original cannot be told
+            raise _refusal("share_unknown_copy", name=name)
+        raise _refusal("share_private_copy", name=name, private=known)
     return found
+
+
+def _recheck_share_audience(copies, found, to, catalog, audience, probed, units):
+    # The privacy check runs out of the lock. Reject a changed item or destination before using its result.
+    if audience is None:
+        changed = next((kind, uid) for kind, uid, slug, _ in copies if found[(kind, slug)])
+        raise _refusal("share_item_changed", name=resolve.name_of(units, changed))
+    if (registry.entry(to), _history(to)) != probed:
+        raise _refusal("share_changed", catalog=catalog)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

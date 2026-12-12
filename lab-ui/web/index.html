@@ -133,15 +133,15 @@
   <div class="menu-pop" id="menu" role="menu" aria-label="Menu" hidden></div>
 
   <!-- The picker: a tag, a version, a registry, or what filters a list; shared by every field that opens it -->
-  <div class="combo-pop" id="combo-pop" hidden role="dialog" aria-label="Choose a value">
+  <dialog class="combo-pop" id="combo-pop" data-inline-dialog aria-label="Choose a value">
     <div class="combo-search"><svg aria-hidden="true" focusable="false"><use href="#i-search"/></svg><input id="combo-input" placeholder="Search…" aria-label="Search" aria-controls="combo-list" role="combobox" aria-expanded="true" autocomplete="off" spellcheck="false"></div>
     <div class="combo-bar" id="combo-bar"></div>
     <div class="combo-list" id="combo-list" role="listbox" tabindex="-1"></div>
     <div class="combo-foot" id="combo-foot"></div>
-  </div>
+  </dialog>
 
   <!-- Activity drawer -->
-  <aside class="drawer" id="drawer" role="dialog" aria-modal="false" aria-labelledby="job-title" hidden>
+  <dialog class="drawer" id="drawer" data-inline-dialog aria-labelledby="job-title">
     <div class="dialog-head drawer-head">
       <span class="job-state" id="job-state"></span>
       <h2 class="drawer-title" id="job-title">Activity</h2>
@@ -163,7 +163,7 @@
       </div>
       <pre id="job-output"></pre>
     </div>
-  </aside>
+  </dialog>
 
   <!-- What an action does, with a choice when there are several ways -->
   <dialog id="choice" class="choice-dialog" aria-labelledby="choice-title">

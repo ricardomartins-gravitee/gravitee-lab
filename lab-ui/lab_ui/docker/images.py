@@ -150,6 +150,10 @@ def components(project):
             component[f"{what}_default"] = _bare(component[f"{what}_default"], unset[component["id"]])
     for component in found:
         component["follows"] = _follows(component, found)
+    return _group_components(project, found)
+
+
+def _group_components(project, found):
     groups = [group["id"] for group in project["groups"]]
     named = {group["id"]: group.get("name") for group in project["groups"]}
     # The gateway of an add-on is a gateway of the group that runs its image (project._gateway_groups): its component

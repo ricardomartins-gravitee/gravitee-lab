@@ -952,6 +952,68 @@ const ACTIONS = {
   cancel: () => cancelJob(store.state.job.id),
 };
 
+// Playgrounds follow a guide's links in place and hand its actions to the current workspace.
+function guideClick(event, item) {
+  const target = event.target;
+  const page = item && target.closest(`#pg-view a[href^="#/playgrounds/${item.id}/"]`);
+  if (page && plainClick(event)) {
+    event.preventDefault();
+    turn(page.getAttribute("href"));
+    return true;
+  }
+  const action = target.closest("#pg-guide .guide-action[data-action]");
+  if (action) {
+    Workspace.send(action.dataset.action);
+    return true;
+  }
+  const run = target.closest("#pg-guide .guide-run");
+  if (run) {
+    Workspace.run(run);
+    return true;
+  }
+  const link = target.closest("#pg-guide a[href]");
+  return Boolean(link && Workspace.follow(event, link));
+}
+
+function needCatalog(item, button) {
+  const { catalog, need } = button.dataset;
+  if (need === "retry") {
+    tryAgain(catalog);
+    return;
+  }
+  const found = (item?.needs_catalogs || []).find((one) => one.id === catalog);
+  if (found) addCatalog(found);
+}
+
+const PLAYGROUND_CONTROLS = [
+  ["[data-file]", (_, control) => openFile(control.dataset.file)],
+  ["[data-more]", (item, control) => openMenu(control, menuOf(item))],
+  ["[data-need]", needCatalog],
+  ["[data-star]", toggleStar],
+  ["[data-steps]", choosePage],
+  ["#pg-guide [data-text-size]", (_, control) => resizeText($("#pg-guide", root), Number(control.dataset.textSize))],
+  ["[data-place]", choosePlace],
+  ["[data-fix]", (item, control) => fixPlace(chosenPlace(item), control.dataset.fix, loadChecks)],
+  ["[data-delete-place]:not(:disabled)", (item, control) => deletePlace(item, control.dataset.deletePlace)],
+  ["[data-settings]", (_, control) => openSettings(store.item(...splitKey(control.dataset.settings)))],
+  ["[data-act]:not(:disabled)", (item, control) => ACTIONS[control.dataset.act](item)],
+];
+
+function clickPlayground(event) {
+  const item = store.item("playground", shown);
+  if (event.target.closest("[data-license]")) {
+    License.show({ form: true });
+    return;
+  }
+  if (guideClick(event, item)) return;
+  for (const [selector, activate] of PLAYGROUND_CONTROLS) {
+    const control = event.target.closest(selector);
+    if (!control) continue;
+    activate(item, control);
+    return;
+  }
+}
+
 // --- Page -------------------------------------------------------------------------------
 
 export const playgroundPage = {
@@ -970,52 +1032,7 @@ export const playgroundPage = {
         <div class="page-actions" id="pg-actions"></div>
       </div>
       <div id="pg-view"><div class="empty">${loading("Loading")}</div></div>`;
-    root.addEventListener("click", (e) => {
-      const on = (selector) => e.target.closest(selector), item = store.item("playground", shown);
-      // The license, from its note or its line of the checks: the form that takes a new one
-      if (on("[data-license]")) return License.show({ form: true });
-      // A page of the guide, from it or from the details: turned in place, as the browser would for a link otherwise
-      const page = item && on(`#pg-view a[href^="#/playgrounds/${item.id}/"]`);
-      if (page && plainClick(e)) {
-        e.preventDefault();
-        return turn(page.getAttribute("href"));
-      }
-      // An action link of the guide asks its app to do it; a link under the address of one of its UIs loads there, one to
-      // another page of the guide turns it in place. What the details list to open opens in a browser tab of its own
-      const action = on("#pg-guide .guide-action[data-action]");
-      if (action) return Workspace.send(action.dataset.action);
-      const run = on("#pg-guide .guide-run");
-      if (run) return Workspace.run(run);
-      const link = on("#pg-guide a[href]");
-      if (link && Workspace.follow(e, link)) return;
-      const file = on("[data-file]");
-      if (file) return openFile(file.dataset.file);
-      const more = on("[data-more]");
-      if (more) return openMenu(more, menuOf(item));
-      // A catalog it needs: added (at once when it is listed), or downloaded again
-      const needed = on("[data-need]");
-      if (needed) {
-        const found = (item?.needs_catalogs || []).find((one) => one.id === needed.dataset.catalog);
-        return needed.dataset.need === "retry" ? tryAgain(needed.dataset.catalog) : found && addCatalog(found);
-      }
-      if (on("[data-star]")) return toggleStar(item);
-      const pick = on("[data-steps]");
-      if (pick) return choosePage(item, pick);
-      const size = on("#pg-guide [data-text-size]");
-      if (size) return resizeText($("#pg-guide", root), Number(size.dataset.textSize));
-      const where = on("[data-place]");
-      if (where) return choosePlace(item, where);
-      const fix = on("[data-fix]");
-      // The form that answers a line of a remote place's checks; the checks and the places are read again once it is done
-      if (fix) return fixPlace(chosenPlace(item), fix.dataset.fix, loadChecks);
-      const drop = on("[data-delete-place]");
-      if (drop && !drop.disabled) return deletePlace(item, drop.dataset.deletePlace);
-      // Its own settings, or those of an add-on that a line of the checks names
-      const settings = on("[data-settings]");
-      if (settings) return openSettings(store.item(...splitKey(settings.dataset.settings)));
-      const button = on("[data-act]");
-      if (button && !button.disabled) ACTIONS[button.dataset.act](item);
-    });
+    root.addEventListener("click", clickPlayground);
     // What the host needs may be there since (an app started, a model pulled): the checks are read again when the
     // window comes back from another application. Not when it comes back from a frame of the page: it leaves for a UI,
     // and returns, at every click between the UIs and the guide.

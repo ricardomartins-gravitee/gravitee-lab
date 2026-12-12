@@ -25,6 +25,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -426,8 +427,8 @@ def _consoles(playground, project):
     consoles = playground["consoles"]   # names and personas' entries: the project says one written otherwise (project._lists)
     entries = frames.entries(consoles)
     users = {account.get("username") for account in playground.get("accounts") or [] if isinstance(account, dict)}
-    for name, user in dict.fromkeys(entries):
-        if entries.count((name, user)) > 1:
+    for (name, user), count in Counter(entries).items():
+        if count > 1:
             yield f"x-gravitee.consoles: {name} is listed twice" + (f" as {user}" if user else "")
         if user is not None and user not in users:
             yield f"x-gravitee.consoles: {name} is shown as {user}, which is no username of its accounts"

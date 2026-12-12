@@ -653,7 +653,8 @@ def _scan_line(read, number, folded, spent, folder, found):
         wanted = include if key == "include" else files
         if wanted in found or quoted is not None and match.start() < quoted:
             continue
-        if key in ("env_file", "label_file") or quoted is not None or folded and match.start() not in at:
+        uncertain = quoted is not None or (folded and match.start() not in at)
+        if key in ("env_file", "label_file") or uncertain:
             found.add(wanted)   # an escape, a fold or a closing quote can hide where the value starts
             continue
         readings = [_value(read, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
@@ -705,6 +706,11 @@ def _block_list(lines, number, match, readings):
     rows = [row for row in lines[number + 1:max(block.end, flowing.end)] if row.strip() and not row.lstrip(" \t").startswith("#")]
     if any(kind != "|" for kind, _ in probe.tokens):   # `include: [a.yml]`: no row goes on after it
         return not rows
+    return _plain_block_rows(rows)
+
+
+def _plain_block_rows(rows):
+    """A continued line can only belong to a key at the previous indentation."""
     before = None   # (indent, whether it ends in a key) of the row before
     for row in rows:
         entry, indent = row.lstrip(" \t"), len(row) - len(row.lstrip(" \t"))
@@ -930,6 +936,17 @@ def _delta(value, theirs):
     return value
 
 
+def _overlay_delta(definition, sources):
+    delta = {}
+    for key, value in definition.items():
+        if key == "networks" and value in ({"default": None}, ["default"]):
+            continue
+        above = [source[key] for source in sources if key in source]
+        if added(value, above):
+            delta[key] = _delta(value, above)
+    return delta
+
+
 def overlays(raw, core_names, included=()):
     """The `overlaid` of judge: {service: {key: what the unit's own file adds}} for the services of `raw` (the unit as
     written, compose.raw) that the core (`core_names`) or an included unit (`included`: their raw configurations) defines.
@@ -941,13 +958,7 @@ def overlays(raw, core_names, included=()):
         sources = [t[name] for t in theirs if isinstance(t.get(name), dict)]
         if not isinstance(definition, dict) or name not in core_names and not sources:
             continue
-        adds = {}
-        for key, value in definition.items():
-            if key == "networks" and value in ({"default": None}, ["default"]):
-                continue
-            above = [source[key] for source in sources if key in source]
-            if added(value, above):
-                adds[key] = _delta(value, above)
+        adds = _overlay_delta(definition, sources)
         if adds:
             found[name] = adds
     return found
@@ -1083,21 +1094,28 @@ def add_reason(verdict, code, line):
                 codes=list(dict.fromkeys([*verdict["codes"], code])))
 
 
+def _merge_core_surface(core, entries):
+    for entry in entries:
+        service = entry["service"]
+        if service in core:
+            seen = core[service]
+            seen["keys"] = sorted(set(seen["keys"]) | set(entry["keys"]))
+        else:
+            core[service] = dict(entry, keys=list(entry["keys"]))
+
+
 def sum_surfaces(surfaces):
     """The surface of several units as one: the preview of a catalog, the start of an item and the units it brings. Lists
     are united in a stable order; the seed is custom when any is."""
     total, seeds = empty_surface(), [s["seed"] for s in surfaces if s.get("seed")]
+    core = {}
     for surface in surfaces:
         for key in ("reads", "plugins", "ports"):
             total[key] = sorted(set(total[key]) | set(surface.get(key) or ()))
         total["builds"] += [b for b in surface.get("builds") or () if b not in total["builds"]]
         total["uses_machine"] += [u for u in surface.get("uses_machine") or () if u not in total["uses_machine"]]
-        for entry in surface.get("core") or ():
-            seen = next((c for c in total["core"] if c["service"] == entry["service"]), None)
-            if seen:
-                seen["keys"] = sorted(set(seen["keys"]) | set(entry["keys"]))
-            else:
-                total["core"].append(dict(entry, keys=list(entry["keys"])))
+        _merge_core_surface(core, surface.get("core") or ())
+    total["core"] = list(core.values())
     if seeds:
         total["seed"] = "custom" if "custom" in seeds else "official"
     return total
@@ -1291,15 +1309,24 @@ class _Run:
         if service.get("volumes_from"):
             self.say("T13")
         for volume in _volumes(service):
-            kind, source = volume.get("type"), volume.get("source")
-            if kind not in MOUNT_TYPES or kind == "bind" and not source:   # default-deny: a mount it cannot place is no mount
-                self.odd.append("volumes.type" if kind not in MOUNT_TYPES else "volumes.source")
-            elif kind == "npipe" or kind == "bind" and _is_socket(source, self.resolve):
+            self._mount(name, volume, core_volumes)
+
+    def _mount(self, name, volume, core_volumes):
+        kind, source = volume.get("type"), volume.get("source")
+        if kind not in MOUNT_TYPES:
+            self.odd.append("volumes.type")
+            return
+        if kind == "bind":
+            if not source:
+                self.odd.append("volumes.source")   # the policy must be able to locate a bind mount
+            elif _is_socket(source, self.resolve):
                 self.hit(name, "T10")
-            elif kind == "volume" and source in core_volumes:   # the core's data, mounted under a name of its own
-                self.say("T14")
-            elif kind == "bind" and source:
+            else:
                 self._bind_mount(name, volume, self.resolve(source))
+        elif kind == "npipe":
+            self.hit(name, "T10")
+        elif kind == "volume" and source in core_volumes:
+            self.say("T14")
 
     def _bind_mount(self, name, volume, path):
         roots = self.roots

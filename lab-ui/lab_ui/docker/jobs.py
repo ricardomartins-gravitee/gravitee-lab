@@ -58,7 +58,7 @@ LOGIN_REGISTRY = re.compile(rf"\b({AZURE.pattern}|{re.escape(GHCR)})\b", re.I)
 REFUSED = re.compile(r"unauthorized|authentication required|access denied", re.I)
 # The image a build starts from, which BuildKit could not fetch: "failed to resolve source metadata for
 # docker.io/library/node:20-alpine: …", or the line of the step that failed, "ERROR [internal] load metadata for …"
-BASE_IMAGE = re.compile(r"(?:resolve source metadata|load metadata) for (\S+?)(?::\s|$)")
+BASE_IMAGE = re.compile(r"(?:resolve source metadata|load metadata) for (\S+)(?::\s|$)")
 
 
 def _command(cmd):
@@ -587,7 +587,7 @@ class Jobs:
     """The jobs of this run of the Lab UI: one at a time, the last ones kept for their output."""
 
     def __init__(self):
-        self.jobs, self.current, self._lock = [], None, threading.Lock()
+        self.history, self.current, self._lock = [], None, threading.Lock()
 
     def start(self, title, steps, *, key, verb, changes=None, phases=None, waits=None):
         """Starts a job. Every job says what it acts on and what it does (`key`, `verb`: see Job)."""
@@ -595,7 +595,7 @@ class Jobs:
             if self.current and not self.current.done:
                 raise RuntimeError(f"'{self.current.title}' is still running")
             job = Job(title, steps, key, verb, changes, phases, waits)
-            self.jobs = (self.jobs + [job])[-KEPT:]
+            self.history = (self.history + [job])[-KEPT:]
             self.current = job
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
@@ -609,7 +609,7 @@ class Jobs:
             job.ended, job.done = time.time(), True
 
     def get(self, jid):
-        for job in self.jobs:
+        for job in self.history:
             if job.id == jid:
                 return job
         raise paths.NotFound("No such job")
@@ -621,7 +621,7 @@ class Jobs:
         its add-ons, an add-on's of what needs it): the on file does not have it, and what of it still runs was not
         started outside the Lab UI. Its row says so until the next job on it, or the next one that starts or stops it
         with something else (a setup, the stack) and ends well."""
-        for job in reversed(self.jobs):
+        for job in reversed(self.history):
             if job.key == f"{kind}:{uid}":
                 if not job.done or job.ok:
                     return None

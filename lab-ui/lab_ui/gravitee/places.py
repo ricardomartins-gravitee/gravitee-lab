@@ -141,11 +141,17 @@ def _cannot(project, offers, kind):
         if why:
             found[pid] = why
     for unit_kind in ("addon", "setup"):
-        for uid, unit in sorted(project.get(f"{unit_kind}s", {}).items()):
-            why = projects.judge(unit["asks"], offers) if unit.get("asks") and not unit.get("gateway") else []
-            if why:
-                found[f"{unit_kind}:{uid}"] = why[0]
+        found.update(_unavailable_units(project, unit_kind, offers))
     return found
+
+
+def _unavailable_units(project, kind, offers):
+    for uid, unit in sorted(project.get(f"{kind}s", {}).items()):
+        if not unit.get("asks") or unit.get("gateway"):
+            continue
+        why = projects.judge(unit["asks"], offers)
+        if why:
+            yield f"{kind}:{uid}", why[0]
 
 
 def _place(record, environment, found, project):
