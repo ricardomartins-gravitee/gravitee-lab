@@ -361,18 +361,20 @@ def _seed_entries(folder):
         base, depth = todo.pop()
         for entry in _visible_seed_entries(base):
             path = f"{base}/{entry.name}"
-            if entry.is_dir(follow_symlinks=False):
-                if depth >= SEED_DEPTH:
-                    yield None, None
-                    return
+            directory = entry.is_dir(follow_symlinks=False)
+            if not directory and not entry.is_file(follow_symlinks=False):
+                continue
+            count += int(not directory)
+            if _seed_limit(directory, depth, count):
+                yield None, None
+                return
+            if directory:
                 todo.append((path, depth + 1))
-                yield path, False
-            elif entry.is_file(follow_symlinks=False):
-                count += 1
-                if count > SEED_FILES:
-                    yield None, None
-                    return
-                yield path, True
+            yield path, not directory
+
+
+def _seed_limit(directory, depth, count):
+    return depth >= SEED_DEPTH if directory else count > SEED_FILES
 
 
 def _visible_seed_entries(base):

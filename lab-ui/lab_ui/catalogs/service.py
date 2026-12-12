@@ -271,21 +271,9 @@ def _kind_state(ns, found, held, entry, contract):
     """The state key of a git catalog and the words under it: the disk's reading (registry.inputs) refined with what the
     last check learned (the lock's `seen`) and with how this Lab reads the installed version."""
     key = found["state"]
-    listed = bool(found.get("listed"))
     url = defaults.effective(entry)[0] if entry and entry.get("kind") == "git" else None
     seen = _seen(held)
-    level = manifest.compat(found.get("lab"), contract.get("contract", 1), contract.get("contract_min", 1)) \
-        if isinstance(found.get("lab"), int) else "ok"
-    if key == "uptodate":
-        update = _update_available(held)
-        if level == "old":
-            key = "lab_old"
-        elif update:
-            key = "update"
-        elif seen["tip"] == "new":
-            key = "lab_new"
-        elif not held.get("checked"):
-            key = "checking"
+    key = _refine_catalog_state(key, held, found, contract, seen)
     if key in ("unreachable", "noaccess", "needs_git", "needs_docker", "failed") and held.get("error"):
         reason, after = _failure(held["error"], url)
         return _state(key, reason=reason, next=after)
@@ -301,6 +289,27 @@ def _kind_state(ns, found, held, entry, contract):
     if key == "downloading":
         address = _address_of(url) if url else None
         return _state(key, reason=f"From {address.display}" if address else "")
+    return _catalog_problem_state(key, found, held, seen, ns)
+
+
+def _refine_catalog_state(key, held, found, contract, seen):
+    if key != "uptodate":
+        return key
+    level = manifest.compat(found.get("lab"), contract.get("contract", 1), contract.get("contract_min", 1)) \
+        if isinstance(found.get("lab"), int) else "ok"
+    update = _update_available(held)
+    if level == "old":
+        return "lab_old"
+    if update:
+        return "update"
+    if seen["tip"] == "new":
+        return "lab_new"
+    if not held.get("checked"):
+        return "checking"
+    return key
+
+
+def _catalog_problem_state(key, found, held, seen, ns):
     if key == "wrong_catalog":
         return _state(key, reason="This address does not serve the catalog this Lab expects.",
                       next="Run make update, then try again.")
@@ -313,7 +322,7 @@ def _kind_state(ns, found, held, entry, contract):
         return _state(key, reason="A newer version needs a newer Gravitee Lab. This is the newest one this Lab reads.",
                       next="Run make update, then restart the Lab.")
     if key == "lab_old":
-        if listed:
+        if found.get("listed"):
             return _state(key, reason=manifest.NOT_READY)
         return _state(key, reason="This version is too old for this Lab.",
                       next=f"Update it, or ask the owners of {found.get('name') or ns} to update it.")
@@ -490,6 +499,7 @@ def _catalog_row(ns, found, summary, project_, entry, contract, on=frozenset()):
     address = registry.display_address(url or (entry or {}).get("path") or "")
     state = _folder_state(found["state"]) if found["kind"] == "folder" else _kind_state(ns, found, held, entry, contract)
     progress = _progress_of(ns, state["key"])
+    seen = _seen(held) if state["key"] in UPDATES else {}
     pin = held.get("pin")
     return {
         "id": ns, "kind": found["kind"], "listed": bool(found.get("listed")), "name": found["name"], "imported": registry.imported(ns),
@@ -499,8 +509,7 @@ def _catalog_row(ns, found, summary, project_, entry, contract, on=frozenset()):
         "checked": held.get("checked"), "audience": found.get("audience") or "private",
         "counts": _counts(found.get("units") or {}), "state": state, "progress": progress,
         # The version on offer and what it does to the items, for a row that says an update before anyone asks (`_impact`)
-        "offered": _seen(held)["version"] if state["key"] in UPDATES else None,
-        "impact": _seen(held)["impact"] if state["key"] in UPDATES else None,
+        "offered": seen.get("version"), "impact": seen.get("impact"),
         "attention": _attention(found, held, entry, state["key"]), "auto": (entry or {}).get("auto") is not False,
         "has_previous": bool(held.get("previous")),
         "host": found.get("host") or "no", "held": _held_of(ns, project_, held, on),
@@ -1249,32 +1258,53 @@ def _plan(ns, op):
             _remove_stage(ns)   # what was refused is not left to be installed
             raise
         old_verdicts = project.judge_inputs(live[1])[1]
-        gone = {_unit_ref(ns, key) for key in plan["removes"]}
-        renamed = {_unit_ref(ns, key) for key in plan.get("renamed") or {}}
         after = _after(found, ns, plan, judged)
         moved_files = renames.files(ns, plan.get("renamed") or {})
-        lost = [one for one in _items_that_include(found, renamed, after) if not _follows(found, one, moved_files)]
-        breaks = _items_that_include(found, gone, after) + lost
+        breaks = _plan_breaks(found, ns, plan, after, moved_files)
         running, on = _running(found, ns), install.on_units(ns)
-        # A renamed item waits while it has a container, running or not, as the update will ask (`install.movable`): nothing
-        # is moved under one, and none is left that the files no longer name. One that is on and has none stays on, unless
-        # its new version cannot run, or an item that is on includes it where the Lab cannot write it again: either holds the
-        # update, as for any item that is on
-        emptied = _movable_line(ns, plan["from"], plan["to"], plan["op"])
-        def cannot_run(key):
-            kind, _, name = key.partition(":")
-            return layers.why_not((judged.get(kind) or {}).get(paths.unit_id(ns, name)) or {}) is not None
-        including = _on_includers(found, ns, plan.get("renamed") or {}, after, moved_files)
-        # What includes a renamed item is asked again when the update is applied, as it is then
-        plan["context"]["including"] = lambda: _on_includers(project.loaded()[0], ns, plan.get("renamed") or {}, after,
-                                                             moved_files)
-        plan["hold"] = sorted(old for old, new in (plan.get("renamed") or {}).items() if old in on and cannot_run(new))
-        stop = _waiting() or (f"Turn off {next(iter(including.values()))} first" if including else None) or emptied \
-            or _turn_off_line(found, ns, list(plan["held"]) + plan["hold"], running)
+        stop = _plan_hold(found, ns, plan, judged, after, moved_files, running, on)
         uses = [] if host in ("listed", "allowed") else _uses_of(judged, verdicts, mine)
         ticket = secrets.token_hex(8)
         _keep(ticket, op, ns=ns, plan=plan)
-    lit = on | running
+    updates, adds, removes, renamed_rows = _plan_rows(found, ns, plan, judged, on | running)
+    return {"ticket": ticket, "from": _short(plan["from"]), "to": _short(plan["to"]),
+            "version": plan["version"], "version_from": held.get("version"), "release": plan["release"],
+            "release_url": _release_url(entry, plan["release"]),
+            "rewritten": bool(plan["rewritten"]),
+            "updates": updates, "adds": adds, "removes": removes, "renames": renamed_rows,
+            "breaks": breaks,
+            "changes": _changes_of(plan, ns, judged, verdicts, old_verdicts), "whatsnew": list(plan["whatsnew"]),
+            "blocked": _blocked_of(judged, mine), "uses_machine": uses, "held": stop}
+
+
+
+def _plan_breaks(found, ns, plan, after, moved_files):
+    gone = {_unit_ref(ns, key) for key in plan["removes"]}
+    renamed = {_unit_ref(ns, key) for key in plan.get("renamed") or {}}
+    lost = [one for one in _items_that_include(found, renamed, after) if not _follows(found, one, moved_files)]
+    breaks = _items_that_include(found, gone, after) + lost
+    return breaks
+
+
+def _plan_hold(found, ns, plan, judged, after, moved_files, running, on):
+    # A renamed item waits while it has a container, running or not, as the update will ask (`install.movable`): nothing
+    # is moved under one, and none is left that the files no longer name. One that is on and has none stays on, unless
+    # its new version cannot run, or an item that is on includes it where the Lab cannot write it again: either holds the
+    # update, as for any item that is on
+    emptied = _movable_line(ns, plan["from"], plan["to"], plan["op"])
+    def cannot_run(key):
+        kind, _, name = key.partition(":")
+        return layers.why_not((judged.get(kind) or {}).get(paths.unit_id(ns, name)) or {}) is not None
+    including = _on_includers(found, ns, plan.get("renamed") or {}, after, moved_files)
+    # What includes a renamed item is asked again when the update is applied, as it is then
+    plan["context"]["including"] = lambda: _on_includers(project.loaded()[0], ns, plan.get("renamed") or {}, after,
+                                                         moved_files)
+    plan["hold"] = sorted(old for old, new in (plan.get("renamed") or {}).items() if old in on and cannot_run(new))
+    return _waiting() or (f"Turn off {next(iter(including.values()))} first" if including else None) or emptied \
+        or _turn_off_line(found, ns, list(plan["held"]) + plan["hold"], running)
+
+
+def _plan_rows(found, ns, plan, judged, lit):
     # The notes of each unit, as a release says them, less the subject the versions workflow commits with: the facts say what it did
     notes = {key: [line for line in subjects if line != facts.RECORDED] for key, subjects in (plan.get("notes") or {}).items()}
     new_units = {f"{kind}s": units for kind, units in judged.items()}   # the new version, as `found` holds the installed one
@@ -1297,14 +1327,7 @@ def _plan(ns, op):
     # an item it renames, as the new version names it, with the name it had (`was`): it stays on under its new name
     renamed_rows = [{**_name_row(new_units, ns, key), "was": _unit_name(found, ns, old), **said(key, old)}
                     for old, key in sorted((plan.get("renamed") or {}).items())]
-    return {"ticket": ticket, "from": _short(plan["from"]), "to": _short(plan["to"]),
-            "version": plan["version"], "version_from": held.get("version"), "release": plan["release"],
-            "release_url": _release_url(entry, plan["release"]),
-            "rewritten": bool(plan["rewritten"]),
-            "updates": updates, "adds": adds, "removes": removes, "renames": renamed_rows,
-            "breaks": breaks,
-            "changes": _changes_of(plan, ns, judged, verdicts, old_verdicts), "whatsnew": list(plan["whatsnew"]),
-            "blocked": _blocked_of(judged, mine), "uses_machine": uses, "held": stop}
+    return updates, adds, removes, renamed_rows
 
 
 def _on_includers(found, ns, renamed, after, moved):
@@ -1580,6 +1603,11 @@ def preflight(found, closure):
     a file that changed after the install, which the lock then records, so that the row of the catalog says Damaged and offers
     Repair (a refusal is gone with its request; the state stays until Repair)."""
     fresh = project.load()
+    for ns, units in _preflight_units(found, fresh, closure).items():
+        _verify_installed_units(ns, units)
+
+
+def _preflight_units(found, fresh, closure):
     blocked = layers.blocked_files(fresh)
     wanted = {}
     for kind, uid in closure:
@@ -1596,25 +1624,28 @@ def preflight(found, closure):
         ns = unit.get("catalog")
         if ns and ns != paths.LOCAL:
             wanted.setdefault(ns, []).append((kind, uid, unit))
-    for ns, units in wanted.items():
-        entry = registry.entry(ns)
-        if entry is None or entry["kind"] != "git" or registry.lock_of(ns).get("shadowed"):
-            continue
-        keys = [_key(kind, uid) for kind, uid, _ in units]
-        try:
-            changed = install.verify(ns, keys)
-        except CatalogError as error:
-            if error.code == "damaged":
-                _mark_damaged(ns)
-            raise Refused(error.code, error.message, error.status, **error.detail) from None
-        if not changed:
-            continue
-        _mark_damaged(ns)
-        unit = bare.unit_key(changed[0])
-        name = next((resolve.shown(one["name"], NAME_CUT) for kind, uid, one in units
-                     if _key(kind, uid) == unit), registry.name_of(ns))
-        raise Refused("damaged", f"{name} changed on disk after it was installed. Repair {registry.name_of(ns)}, "
-                      "then start it again.", 409, id=ns, files=changed)
+    return wanted
+
+
+def _verify_installed_units(ns, units):
+    entry = registry.entry(ns)
+    if entry is None or entry["kind"] != "git" or registry.lock_of(ns).get("shadowed"):
+        return
+    keys = [_key(kind, uid) for kind, uid, _ in units]
+    try:
+        changed = install.verify(ns, keys)
+    except CatalogError as error:
+        if error.code == "damaged":
+            _mark_damaged(ns)
+        raise Refused(error.code, error.message, error.status, **error.detail) from None
+    if not changed:
+        return
+    _mark_damaged(ns)
+    unit = bare.unit_key(changed[0])
+    name = next((resolve.shown(one["name"], NAME_CUT) for kind, uid, one in units
+                 if _key(kind, uid) == unit), registry.name_of(ns))
+    raise Refused("damaged", f"{name} changed on disk after it was installed. Repair {registry.name_of(ns)}, "
+                  "then start it again.", 409, id=ns, files=changed)
 
 
 def _folder_name(text):

@@ -1185,6 +1185,15 @@ def _renamed_lines(meta, units, reads=None, history=None, outside=()):
         if new not in have:
             yield f"renamed.items: {new} is not an item of this catalog"
     settings = renamed.get("settings") or {}
+    yield from _renamed_settings_notes(settings, units, reads, outside)
+    for old, new in sorted(pairs.items()):
+        if history is None or new not in have:
+            continue
+        kind, _, away = old.partition(":")
+        yield from _rename_history_notes(old, new, kind, away, history, settings, outside)
+
+
+def _renamed_settings_notes(settings, units, reads, outside):
     for name in sorted({*settings, *settings.values()} & set(outside)):
         yield (f"renamed.settings: {name} is a setting of the Lab's own .env (the core's, or shared by the catalog's items): "
                "the Lab renames only the settings of each item's .env")
@@ -1193,11 +1202,6 @@ def _renamed_lines(meta, units, reads=None, history=None, outside=()):
         if readers:
             yield (f"renamed.settings: {old} is still read by {', '.join(readers)}: the Lab renames it in the .env of every item "
                    f"of the catalog, so read {settings[old]} there")
-    for old, new in sorted(pairs.items()):
-        if history is None or new not in have:
-            continue
-        kind, _, away = old.partition(":")
-        yield from _rename_history_notes(old, new, kind, away, history, settings, outside)
 
 
 def _rename_history_notes(old, new, kind, away, history, settings, outside):

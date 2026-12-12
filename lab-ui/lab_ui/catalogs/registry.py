@@ -1052,16 +1052,22 @@ def _block(lines, at, indent, depth=0):
 
 
 def _inline_block_value(lines, at, indent, name, value, result):
-    first = at
-    while at < len(lines) and lines[at][0] > indent:
-        at += 1
-    if at != first:   # a list in block form below the key, or a scalar that goes on over several lines
-        return at
+    end = at
+    while end < len(lines) and lines[end][0] > indent:
+        end += 1
+    if end == at:
+        parsed = _inline_value(value)
+        if parsed is not None:
+            result[name] = parsed
+    return end
+
+
+def _inline_value(value):
     if value[:1] in ("{", "[") and _closed(value):
-        result[name] = _flow(value)
-    elif value and value[0] not in "|>&*!{[":
-        result[name] = _scalar(value)
-    return at
+        return _flow(value)
+    if value and value[0] not in "|>&*!{[":
+        return _scalar(value)
+    return None
 
 
 def _git_url(text):
@@ -1331,8 +1337,7 @@ def _row(ns, one, held, tracked, listed_ids):
     sources = [summary, held] if kind == "folder" else [held, summary]
     listed_row = tracked.get(ns) or {}
     named = next((one_of["name"] for one_of in sources if one_of.get("name")), None)
-    version = next((one_of["version"] for one_of in sources if one_of.get("version")), None) if has_copy else None
-    lab = next((one_of["lab"] for one_of in sources if isinstance(one_of.get("lab"), int)), None) if has_copy else None
+    version, lab = _installed_versions(sources, has_copy)
     # The listed name and description are shown until the catalog.yml of the install is read, and no longer
     description = summary.get("description", "") if summary else shown(listed_row.get("description") or "", 90)
     listed = kind != "machine" and ns in listed_ids
@@ -1344,6 +1349,14 @@ def _row(ns, one, held, tracked, listed_ids):
             "state": _state(kind, held, found, folder_here), "units": _units(ns, one, held),
             "ignored": found["ignored"] if found else 0, "error": held.get("error"),
             "pending": copy.deepcopy(held.get("pending")), "listed": listed, "host": host}
+
+
+def _installed_versions(sources, has_copy):
+    if not has_copy:
+        return None, None
+    version = next((one_of["version"] for one_of in sources if one_of.get("version")), None)
+    lab = next((one_of["lab"] for one_of in sources if isinstance(one_of.get("lab"), int)), None)
+    return version, lab
 
 
 def _host_policy(kind, entry, listed):

@@ -249,6 +249,10 @@ def _optional(meta, problems, lenient=False):
     if meta.get("host_access") is not None and not isinstance(meta["host_access"], bool) \
             and f"host_access={meta['host_access']}" not in odd:
         problems.append("host_access must be true or false")
+    _optional_unit_names(meta, problems, odd)
+
+
+def _optional_unit_names(meta, problems, odd):
     for key in ("moved_from", "canary"):
         value = meta.get(key)
         if isinstance(value, list) and odd:
@@ -310,18 +314,22 @@ def _renamed(renamed, problems, odd=frozenset()):
                 or not all(isinstance(one, str) and pattern.fullmatch(one) for pair in pairs.items() for one in pair):
             problems.append(f"{where} must map old names to new ones, both {what}, at most {RENAMED_LIMIT}")
             continue
-        for old, new in pairs.items():
-            if old == new:
-                problems.append(f"{where}: {old} is renamed to itself")
-            elif part == "items" and old.partition(":")[0] != new.partition(":")[0]:
-                problems.append(f"{where}: {old} cannot become {new}, an item of another kind")
-        looping = sorted(old for old, new in pairs.items() if old != new and chain_end(pairs, old) is None)
-        if looping:
-            problems.append(f"{where}: {looping[0]} is renamed in a circle")
-            continue
-        for first, second in _merged(pairs):
-            problems.append(f"{where}: {first} and {second} are both renamed to {chain_end(pairs, first)}: two names become one "
-                            "only when one was renamed to the other before")
+        _rename_graph_problems(part, where, pairs, problems)
+
+
+def _rename_graph_problems(part, where, pairs, problems):
+    for old, new in pairs.items():
+        if old == new:
+            problems.append(f"{where}: {old} is renamed to itself")
+        elif part == "items" and old.partition(":")[0] != new.partition(":")[0]:
+            problems.append(f"{where}: {old} cannot become {new}, an item of another kind")
+    looping = sorted(old for old, new in pairs.items() if old != new and chain_end(pairs, old) is None)
+    if looping:
+        problems.append(f"{where}: {looping[0]} is renamed in a circle")
+        return
+    for first, second in _merged(pairs):
+        problems.append(f"{where}: {first} and {second} are both renamed to {chain_end(pairs, first)}: two names become one "
+                        "only when one was renamed to the other before")
 
 
 def _required_catalogs(requires, problems):
@@ -344,13 +352,17 @@ def _required_catalogs(requires, problems):
         elif not isinstance(want, dict):
             problems.append(f"{where} must hold url and min")
         else:
-            if not _address_ok(want.get("url")):
-                problems.append(f"{where}.url must be a Git address without a user name, such as "
-                                "https://github.com/owner/repo.git")
-            if not (isinstance(want.get("min"), str) and _VERSION.fullmatch(want["min"])):
-                problems.append(f"{where}.min must be three numbers with dots, such as 1.0.0")
-            if want.get("name") is not None and not _text(want["name"]):
-                problems.append(f"{where}.name must be text")
+            _catalog_dependency_problems(where, want, problems)
+
+
+def _catalog_dependency_problems(where, want, problems):
+    if not _address_ok(want.get("url")):
+        problems.append(f"{where}.url must be a Git address without a user name, such as "
+                        "https://github.com/owner/repo.git")
+    if not (isinstance(want.get("min"), str) and _VERSION.fullmatch(want["min"])):
+        problems.append(f"{where}.min must be three numbers with dots, such as 1.0.0")
+    if want.get("name") is not None and not _text(want["name"]):
+        problems.append(f"{where}.name must be text")
 
 
 def _address_ok(value) -> bool:
@@ -608,10 +620,7 @@ def with_legacy(text: str, lab: Optional[int]) -> str:
     pad = " " * indent
     end_of_line = "\r" if lines[start].endswith("\r") else ""   # a file written with CRLF stays so
     if "lab" not in found:
-        after = next((at for at in range(end - 1, start, -1) if re.match(rf"{pad}[\"']?version[\"']?[ \t]*:", lines[at])), None)
-        place = after + 1 if after is not None else end
-        while after is None and place > start + 1 and not lines[place - 1].strip():
-            place -= 1   # before the blank lines that end the block
+        place = _legacy_level_line(lines, start, end, pad)
         lines.insert(place, f"{pad}lab: {lab}   {LEGACY_NOTE}{end_of_line}")
     if "schema" not in found:
         lines.insert(start + 1, f"{pad}schema: {SCHEMA}   {LEGACY_NOTE}{end_of_line}")
@@ -619,6 +628,14 @@ def with_legacy(text: str, lab: Optional[int]) -> str:
 
 
 # ---------------------------------------------------------------- the versions of a catalog
+
+def _legacy_level_line(lines, start, end, pad):
+    after = next((at for at in range(end - 1, start, -1) if re.match(rf"{pad}[\"']?version[\"']?[ \t]*:", lines[at])), None)
+    place = after + 1 if after is not None else end
+    while after is None and place > start + 1 and not lines[place - 1].strip():
+        place -= 1   # before the blank lines that end the block
+    return place
+
 
 def _lab_of(data) -> Optional[int]:
     """The `lab` a catalog.yml states, from its bytes, read the way the registry reads the file of an install; 0 (a

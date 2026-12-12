@@ -891,11 +891,9 @@ class _Audit:
         have = [label for label, names in stores.items() if LAB_SECRET in names]
         where = f"the {' and '.join(have)} store" + ("s" if len(have) > 1 else "")
         problems = []
-        if none and have:
-            problems.append(f"{LAB_SECRET} is in {where}" + ("" if self.public else ", and the Lab is public"))
-        elif len(have) == 1:
-            other = "Dependabot" if have[0] == "Actions" else "Actions"
-            problems.append(f"{LAB_SECRET} is in {where} and not in the {other} store")
+        placement = self._lab_secret_placement(none, have, where)
+        if placement:
+            problems.append(placement)
         problems.extend(self._secret_store_problems(stores))
         self.secret_state = f"{LAB_SECRET} is in {where}" if have else f"{LAB_SECRET} is in no store"
         if not problems:
@@ -903,6 +901,14 @@ class _Audit:
         fix = f"Remove it from both stores: gh secret delete {LAB_SECRET} --repo {repo}, and the same with --app dependabot" \
             if none and have else None
         self.add(ACTIONS_SECRETS, FAIL if self.public and have else WARN, title, now="; ".join(problems), fix=fix)
+
+    def _lab_secret_placement(self, none, have, where):
+        if none and have:
+            return f"{LAB_SECRET} is in {where}" + ("" if self.public else ", and the Lab is public")
+        if len(have) == 1:
+            other = "Dependabot" if have[0] == "Actions" else "Actions"
+            return f"{LAB_SECRET} is in {where} and not in the {other} store"
+        return None
 
     def _secret_store_problems(self, stores):
         problems = []
@@ -1163,17 +1169,33 @@ class _Audit:
         listing = self.rulesets()
         if not listing and self.listing_reply.code != 200:
             return self.refused_or(RULES_TAGS, self.listing_reply, NO_RULES)
-        need, active, narrow = {"creation", "deletion", "non_fast_forward"}, False, False
+        need = {"creation", "deletion", "non_fast_forward"}
         # The rule types of the rulesets that reach every tag, by who may bypass them: an administrator at most (they bind
         # everyone else), anyone else too, or a list that the reply does not tell. A ruleset that anyone writes to is no
         # protection against a tag that starts the publishing workflow
+        details, failure = self._tag_protections(listing)
+        if failure is not None:
+            return self.unreadable(RULES_TAGS, failure)
+        bound, loose, hidden, active, narrow = details
+        if need <= bound:
+            return self.add(RULES_TAGS, OK)
+        missing = need.difference(bound, loose, hidden)
+        if missing:
+            now = self._missing_tag_protection(missing, active, narrow)
+            return self.add(RULES_TAGS, FAIL, now=now, fix=self.ruleset_fix("tags"))
+        if need <= bound | hidden:
+            return self.add(RULES_TAGS, MANUAL, now=HIDDEN_BYPASS)
+        self.add(RULES_TAGS, FAIL, now=BYPASS_OTHERS, fix=self.ruleset_fix("tags"))
+
+    def _tag_protections(self, listing):
+        active, narrow = False, False
         bound, loose, hidden = set(), set(), set()
         for item in listing:
             if not (item["target"] == "tag" and item["enforcement"] == "active"):
                 continue
             reply = self.detail(item["id"])
             if reply.code != 200:
-                return self.unreadable(RULES_TAGS, reply)
+                return None, reply
             body = as_dict(reply.body)
             if not reaches_every_tag(body.get("conditions")):
                 narrow = True
@@ -1181,25 +1203,17 @@ class _Audit:
             active = True
             types = {r["type"] for r in map(as_dict, as_list(body.get("rules"))) if isinstance(r.get("type"), str)}
             odd = outsiders(body, TAGGERS)
-            if odd is None:
-                hidden.update(types)
-            elif odd:
-                loose.update(types)
-            else:
-                bound.update(types)
-        if need <= bound:
-            return self.add(RULES_TAGS, OK)
-        if need.difference(bound, loose, hidden):
-            if active:
-                now = "missing: " + ", ".join(sorted(need - bound - loose - hidden))
-            elif narrow:
-                now = "the tag ruleset does not reach every tag"
-            else:
-                now = "no active tag ruleset"
-            return self.add(RULES_TAGS, FAIL, now=now, fix=self.ruleset_fix("tags"))
-        if need <= bound | hidden:
-            return self.add(RULES_TAGS, MANUAL, now=HIDDEN_BYPASS)
-        self.add(RULES_TAGS, FAIL, now=BYPASS_OTHERS, fix=self.ruleset_fix("tags"))
+            target = hidden if odd is None else loose if odd else bound
+            target.update(types)
+        return (bound, loose, hidden, active, narrow), None
+
+    @staticmethod
+    def _missing_tag_protection(missing, active, narrow):
+        if active:
+            return "missing: " + ", ".join(sorted(missing))
+        if narrow:
+            return "the tag ruleset does not reach every tag"
+        return "no active tag ruleset"
 
     def deploy_key(self):
         """A deploy key may push past the rules of main and create a tag, for versions.yml (DEPLOY_KEY in the rulesets): then
@@ -1208,35 +1222,13 @@ class _Audit:
         listing = self.rulesets()
         if not listing and self.listing_reply.code != 200:
             return self.refused_or(RULES_DEPLOY_KEY, self.listing_reply, NO_RULES)
-        details = {}
-        for item in listing:
-            if not (item["enforcement"] == "active" and item["source"] == "Repository"):
-                continue
-            reply = self.detail(item["id"])
-            if reply.code != 200 or not isinstance(as_dict(reply.body).get("bypass_actors"), list):
-                return self.add(RULES_DEPLOY_KEY, MANUAL, now=HIDDEN_BYPASS)
-            details[item["id"]] = (item, as_dict(reply.body))
+        details = self._deploy_key_rulesets(listing)
+        if details is None:
+            return self.add(RULES_DEPLOY_KEY, MANUAL, now=HIDDEN_BYPASS)
         keyed = [item for item, body in details.values() if DEPLOY_KEY in as_list(body.get("bypass_actors"))]
         if not keyed:
-            # A key that writes is the one of versions.yml: what it records reaches main only when the rulesets let it through
-            reply, keys = self.reads.pages(f"repos/{self.repo}/keys")
-            writes = reply.code == 200 and any(as_dict(key).get("read_only") is False for key in keys)
-            fixes = self.deploy_key_fixes(details) if writes else []
-            if fixes:
-                return self.add(RULES_DEPLOY_KEY, FAIL, fix=fixes,
-                                now="versions.yml has its deploy key, and the rulesets of main and of the tags do not let it "
-                                    "through: what it records never reaches main")
-            return self.add(RULES_DEPLOY_KEY, OK, now="no deploy key passes the rules")
-        problems, fixes = [], []
-        for key, target, allowed in (("history", "branch", ()), ("tag_history", "tag", ADMINS)):
-            guarded = any(item["target"] == target and {"deletion", "non_fast_forward"} <= {
-                as_dict(rule).get("type") for rule in as_list(body.get("rules"))} and outsiders(body, allowed) == []
-                and (self.reaches_main(body.get("conditions")) if target == "branch" else reaches_every_tag(body.get("conditions")))
-                for item, body in details.values())
-            if guarded:
-                continue
-            problems.append(f"nothing keeps a deploy key from deleting or rewriting {'main' if target == 'branch' else 'a tag'}")
-            fixes += self.ruleset_fix(key)
+            return self._rules_without_deploy_key(details)
+        problems, fixes = self._deploy_key_history(details)
         reply, keys = self.reads.pages(f"repos/{self.repo}/keys")
         if reply.code != 200 and not problems:
             return self.add(RULES_DEPLOY_KEY, MANUAL, now=f"the deploy keys cannot be read ({refusal(reply)})",
@@ -1248,6 +1240,41 @@ class _Audit:
         if problems:
             return self.add(RULES_DEPLOY_KEY, FAIL, now="; ".join(problems), fix=fixes or None)
         self.add(RULES_DEPLOY_KEY, OK)
+
+    def _deploy_key_rulesets(self, listing):
+        details = {}
+        for item in listing:
+            if not (item["enforcement"] == "active" and item["source"] == "Repository"):
+                continue
+            reply = self.detail(item["id"])
+            if reply.code != 200 or not isinstance(as_dict(reply.body).get("bypass_actors"), list):
+                return None
+            details[item["id"]] = (item, as_dict(reply.body))
+        return details
+
+    def _rules_without_deploy_key(self, details):
+        # A key that writes is the one of versions.yml: what it records reaches main only when the rulesets let it through
+        reply, keys = self.reads.pages(f"repos/{self.repo}/keys")
+        writes = reply.code == 200 and any(as_dict(key).get("read_only") is False for key in keys)
+        fixes = self.deploy_key_fixes(details) if writes else []
+        if fixes:
+            return self.add(RULES_DEPLOY_KEY, FAIL, fix=fixes,
+                            now="versions.yml has its deploy key, and the rulesets of main and of the tags do not let it "
+                                "through: what it records never reaches main")
+        return self.add(RULES_DEPLOY_KEY, OK, now="no deploy key passes the rules")
+
+    def _deploy_key_history(self, details):
+        problems, fixes = [], []
+        for key, target, allowed in (("history", "branch", ()), ("tag_history", "tag", ADMINS)):
+            guarded = any(item["target"] == target and {"deletion", "non_fast_forward"} <= {
+                as_dict(rule).get("type") for rule in as_list(body.get("rules"))} and outsiders(body, allowed) == []
+                and (self.reaches_main(body.get("conditions")) if target == "branch" else reaches_every_tag(body.get("conditions")))
+                for item, body in details.values())
+            if guarded:
+                continue
+            problems.append(f"nothing keeps a deploy key from deleting or rewriting {'main' if target == 'branch' else 'a tag'}")
+            fixes += self.ruleset_fix(key)
+        return problems, fixes
 
     def deploy_key_fixes(self, details) -> list:
         """The requests that let the deploy key of versions.yml through the rulesets of main and of the tags, as the template of
@@ -1294,14 +1321,7 @@ class _Audit:
         reply = self.detail(item["id"])
         if reply.code != 200:
             return self.unreadable(id, reply)
-        live = list(map(as_dict, as_list(as_dict(reply.body).get("rules"))))
-        unmet = []
-        for rule in map(as_dict, template["rules"]):
-            instances = [as_dict(r.get("parameters")) for r in live if r.get("type") == rule.get("type")]
-            if instances:
-                unmet += _unmet(rule["type"], as_dict(rule.get("parameters")), instances)
-            else:
-                unmet.append(f"{rule.get('type')} missing")
+        unmet = _unmet_push_rules(template, reply.body)
         # Who may push past the rule: nobody for the machine files, an administrator for the files that run with a token
         odd = outsiders(reply.body, ADMINS if key == "paths" else ())
         if odd:
@@ -1404,6 +1424,18 @@ class _Audit:
                             fix="Write access is publish access here: keep one writer until the repository has rulesets"
                                 + (" and the protected paths rule" if self.profile == "internal" else ""))
         self.add(PEOPLE_WRITE, MANUAL, now=shown)
+
+
+def _unmet_push_rules(template, ruleset):
+    live = list(map(as_dict, as_list(as_dict(ruleset).get("rules"))))
+    unmet = []
+    for rule in map(as_dict, template["rules"]):
+        instances = [as_dict(r.get("parameters")) for r in live if r.get("type") == rule.get("type")]
+        if instances:
+            unmet += _unmet(rule["type"], as_dict(rule.get("parameters")), instances)
+        else:
+            unmet.append(f"{rule.get('type')} missing")
+    return unmet
 
 
 def audit(repo: str, runner: Callable, options: Optional[dict] = None) -> Findings:
@@ -1637,16 +1669,21 @@ def main(argv: Optional[List[str]] = None, runner: Optional[Callable] = None, gi
         if not args.apply:
             print(render(findings), file=out)
             return exit_code(findings)
-        applied = apply(repo, runner, findings, args.yes)
-        print(render(findings), file=out)
-        print(render_applied(applied), file=out)
-        if args.yes and any(item.outcome == "refused" for item in applied):
-            return 1
-        if args.yes and any(item.outcome == "done" for item in applied):
-            findings = audit(repo, runner, options)           # what is there now, asked again (it writes nothing)
-        return exit_code(findings)
+        return _apply_settings(repo, runner, options, findings, args.yes, out)
     except ArgumentExit as leave:
         return leave.code
     except Unusable as problem:
         print(problem, file=err)
         return 2
+
+
+
+def _apply_settings(repo, runner, options, findings, yes, out):
+    applied = apply(repo, runner, findings, yes)
+    print(render(findings), file=out)
+    print(render_applied(applied), file=out)
+    if yes and any(item.outcome == "refused" for item in applied):
+        return 1
+    if yes and any(item.outcome == "done" for item in applied):
+        findings = audit(repo, runner, options)           # what is there now, asked again (it writes nothing)
+    return exit_code(findings)

@@ -208,14 +208,17 @@ def wait_for_check(repository: str, sha: str, call: Callable, sleep: Callable, c
             if reply.code != 200:
                 raise Unavailable("GitHub did not answer when it was asked for the checks of " + sha[:7])
             return False   # still not done, or never started, after the whole time: not passed
-        if reply.code != 200:
-            status = "GitHub did not answer"
-        elif found is None:
-            status = "it has not started"
-        else:
-            status = str(found.get("status") or "queued")
+        status = _check_status(reply, found)
         print(f"Waiting for {CHECK} on {sha[:7]}: {status}", file=out, flush=True)
         sleep(interval)
+
+
+def _check_status(reply, found):
+    if reply.code != 200:
+        return "GitHub did not answer"
+    if found is None:
+        return "it has not started"
+    return str(found.get("status") or "queued")
 
 
 def last_successful_run(repository: str, call: Callable) -> Tuple[Optional[str], str]:
@@ -375,29 +378,9 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
     problems: List[Problem] = []
     sleep, clock = seams.get("sleep") or time.sleep, seams.get("clock") or time.monotonic
     call = seams.get("gh") or settings.Gh()
-    previous: Optional[str] = None
-    why = ""
-    if ref.kind == "tag":
-        problems += tag_gates(root, meta, ref, sha)
-        if prefix:
-            problems += prefix_gate(meta, repository)
-        if problems:
-            return PlanResult([], problems, notes)
-    else:
-        if not prefix:
-            return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"])
-        problems += prefix_gate(meta, repository)
-        commit = head_commit(root, sha)
-        if commit is not None and carries_tool_credit(commit):
-            problems.append(problem("PB08", sha7=sha[:7]))
-        if problems:
-            return PlanResult([], problems, notes)
-        previous, why = last_successful_run(repository, call)
-        if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
-            # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
-            # commit, and publishing it again would move `latest` back to an old build
-            return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
-                                       "again"])
+    stopped, previous, why = _publishing_gates(root, meta, prefix, ref, sha, repository, call)
+    if stopped is not None:
+        return stopped
     if not wait_for_check(repository, sha, call, sleep, clock, out, seams.get("interval", POLL), seams.get("limit", LIMIT)):
         return PlanResult([], [problem("PB03", sha7=sha[:7])], notes)
     if not prefix:   # (a tag of a catalog that publishes no image still has its release)
@@ -412,6 +395,38 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
         return PlanResult(names, [], notes + ["a tag publishes every image"])
     if event == "workflow_dispatch":
         return PlanResult(names, [], notes + ["a manual run publishes every image"])
+    return _changed_images(root, sha, collected.images, names, notes, previous, why)
+
+
+def _publishing_gates(root, meta, prefix, ref, sha, repository, call):
+    problems = []
+    previous: Optional[str] = None
+    why = ""
+    if ref.kind == "tag":
+        problems += tag_gates(root, meta, ref, sha)
+        if prefix:
+            problems += prefix_gate(meta, repository)
+        if problems:
+            return PlanResult([], problems, []), None, ""
+    else:
+        if not prefix:
+            return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"]), None, ""
+        problems += prefix_gate(meta, repository)
+        commit = head_commit(root, sha)
+        if commit is not None and carries_tool_credit(commit):
+            problems.append(problem("PB08", sha7=sha[:7]))
+        if problems:
+            return PlanResult([], problems, []), None, ""
+        previous, why = last_successful_run(repository, call)
+        if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
+            # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
+            # commit, and publishing it again would move `latest` back to an old build
+            return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
+                                       "again"]), None, ""
+    return None, previous, why
+
+
+def _changed_images(root, sha, images, names, notes, previous, why):
     base = None
     if previous is not None:
         if is_ancestor(root, previous, sha) is True:
@@ -427,7 +442,7 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
         return PlanResult(names, [], notes + [f"{', '.join(path for path in changed if path in CONTROL)} changed since "
                                               f"{base[:7]}: every image is built"])
     places = touched_places(changed)
-    chosen = [each.name for each in collected.images if affected(each, changed, places)]
+    chosen = [each.name for each in images if affected(each, changed, places)]
     return PlanResult(chosen, [], notes + [f"{len(chosen)} of {len(names)} images have build files that changed since the last "
                                            f"successful run ({base[:7]})"])
 
@@ -623,16 +638,7 @@ def main(argv, out, err, **seams) -> int:
     problems += standard
     if problems:
         return finish(problems, [], args, out)
-    collected = collect(root, prefix, seams.get("lab")) if wanted else Collected([], [], [])
-    problems += collected.problems
-    by_name = {each.name: each for each in collected.images}
-    missing = [name for name in wanted if name not in by_name]
-    if missing:
-        raise Usage(f"the plan named {report.printable(missing[0])}, which this tree does not build as an image")
-    chosen = [by_name[name] for name in wanted]
-    for image in chosen:
-        if image.remote and any(each.partition("=")[0] == LICENSE_LABEL for each in image.labels):
-            problems.append(problem("PB06", image.path, image=image.name))
+    chosen, problems = _chosen_images(root, prefix, wanted, seams.get("lab"))
     if problems:
         return finish(problems, [], args, out)
     url = f"https://github.com/{owner}"
@@ -650,6 +656,20 @@ def main(argv, out, err, **seams) -> int:
         write_outputs({"records": json_line([{"digest": each.digest, "name": each.name} for each in
                                              sorted(records, key=lambda one: one.name)])})
     return finish(outcome.problems, records, args, out, logs=outcome.logs)
+
+
+def _chosen_images(root, prefix, wanted, lab):
+    collected = collect(root, prefix, lab) if wanted else Collected([], [], [])
+    problems = list(collected.problems)
+    by_name = {each.name: each for each in collected.images}
+    missing = [name for name in wanted if name not in by_name]
+    if missing:
+        raise Usage(f"the plan named {report.printable(missing[0])}, which this tree does not build as an image")
+    chosen = [by_name[name] for name in wanted]
+    for image in chosen:
+        if image.remote and any(each.partition("=")[0] == LICENSE_LABEL for each in image.labels):
+            problems.append(problem("PB06", image.path, image=image.name))
+    return chosen, problems
 
 
 class Done(NamedTuple):
@@ -682,15 +702,8 @@ def publish_all(images: Sequence[Image], ref: Ref, sha: str, url: str, license_:
     logs: List[str] = []
     for image in images:
         tags = tags_for(ref, sha)
-        if ref.kind == "tag":
-            existing = inspect(f"{image.name}:{ref.version}", runner)
-            if existing is not None:
-                if existing.revision == sha or (existing.revision is None and from_this_commit(image.name, sha, existing, runner)):
-                    records.append(Record(image.name, existing.digest, tuple(tags), tuple(platforms)))
-                    print(f"{image.name}:{ref.version} is there already, from this commit: not built again", file=out)
-                else:
-                    problems.append(problem("PB04", image.path, image=image.name, version=ref.version))
-                continue
+        if _held_tag(image, ref, sha, runner, tags, platforms, records, problems, out):
+            continue
         cmd = publish_command(image, tags, labels_for(image, ref, sha, url, license_), platforms)
         spec = build.Spec(image.unit, image.service, image.name, cmd, image.path, image.context)
         _, failed, lines = build.build_all([spec], runner, sleep)
@@ -705,6 +718,21 @@ def publish_all(images: Sequence[Image], ref: Ref, sha: str, url: str, license_:
         records.append(Record(image.name, pushed.digest, tuple(tags), tuple(platforms)))
         print(f"{image.name} {pushed.digest}", file=out)
     return Done(problems, logs, records)
+
+
+def _held_tag(image, ref, sha, runner, tags, platforms, records, problems, out):
+    """Keep a published version immutable and use its digest when it already matches."""
+    if ref.kind != "tag":
+        return False
+    existing = inspect(f"{image.name}:{ref.version}", runner)
+    if existing is not None:
+        if existing.revision == sha or (existing.revision is None and from_this_commit(image.name, sha, existing, runner)):
+            records.append(Record(image.name, existing.digest, tuple(tags), tuple(platforms)))
+            print(f"{image.name}:{ref.version} is there already, from this commit: not built again", file=out)
+        else:
+            problems.append(problem("PB04", image.path, image=image.name, version=ref.version))
+        return True
+    return False
 
 
 def finish(problems: List[Problem], records: Sequence[Record], args, out, logs: Sequence[str] = ()) -> int:

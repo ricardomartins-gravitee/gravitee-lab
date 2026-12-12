@@ -187,8 +187,16 @@ class FolderTree(Tree):
             raise TreeError(FILE_LIMIT_MESSAGE) from None
         if tracked is None:
             return None
+        found = self._tracked_entries(tracked.out)
+        if extra:
+            self._append_untracked(found, extra.out)
+        if len(found) > MAX_ENTRIES:
+            raise TreeError(FILE_LIMIT_MESSAGE)
+        return list(found.values())
+
+    def _tracked_entries(self, data):
         found: Dict[str, Entry] = {}
-        for record in tracked.out.split(b"\0"):
+        for record in data.split(b"\0"):
             meta, tab, name = record.partition(b"\t")
             fields = meta.split()
             if not tab or len(fields) != 3:
@@ -200,7 +208,10 @@ class FolderTree(Tree):
                 continue   # in the index, gone from the disk: the next commit will not hold it
             mode = fields[0].decode("ascii", "replace")
             found[path] = Entry(mode, path, 0 if mode == "160000" or info is None else info.st_size)
-        for record in (extra.out.split(b"\0") if extra else []):
+        return found
+
+    def _append_untracked(self, found, data):
+        for record in data.split(b"\0"):
             if not record:
                 continue
             path = os.fsdecode(record)
@@ -211,9 +222,6 @@ class FolderTree(Tree):
             info = self._stat(path)
             if info is not None and path not in found:
                 found[path] = Entry(_mode_of(info), path, info.st_size)
-        if len(found) > MAX_ENTRIES:
-            raise TreeError(FILE_LIMIT_MESSAGE)
-        return list(found.values())
 
     def _walk(self) -> List[Entry]:
         """Every entry below the root by `lstat`, without following a link, in a loop (no recursion)."""
@@ -221,19 +229,11 @@ class FolderTree(Tree):
         pending = [(self.root, "", 0)]
         while pending:
             folder, prefix, depth = pending.pop()
-            try:
-                with os.scandir(folder) as names:
-                    listing = sorted(names, key=lambda each: each.name)
-            except OSError:
-                continue
-            for item in listing:
-                path = prefix + os.fsdecode(item.name)
-                if not prefix and item.name == ".git":
-                    continue   # the metadata of the repository, never a file of the catalog
-                try:
-                    info = item.stat(follow_symlinks=False)
-                except OSError:
+            for item in _folder_items(folder):
+                info = _catalog_item_stat(item, prefix)
+                if info is None:
                     continue
+                path = prefix + os.fsdecode(item.name)
                 if stat.S_ISDIR(info.st_mode):
                     if is_repository(item.path):
                         found.append(Entry("160000", path, 0))
@@ -246,6 +246,23 @@ class FolderTree(Tree):
                 if len(found) > MAX_ENTRIES:
                     raise TreeError(FILE_LIMIT_MESSAGE)
         return found
+
+
+def _folder_items(folder):
+    try:
+        with os.scandir(folder) as names:
+            return sorted(names, key=lambda each: each.name)
+    except OSError:
+        return ()
+
+
+def _catalog_item_stat(item, prefix):
+    if not prefix and item.name == ".git":
+        return None   # the metadata of the repository, never a file of the catalog
+    try:
+        return item.stat(follow_symlinks=False)
+    except OSError:
+        return None
 
 
 class GitTree(Tree):
@@ -492,28 +509,14 @@ class History:
     def added(self) -> Iterator[Added]:
         """Every line each commit added, newest commit first. The count of each hunk decides which lines belong to it, so a
         line of a file that looks like a header is still a line of the file."""
-        sha, path, new, old_left, new_left = "", None, 0, 0, 0
+        sha, path = "", None
+        hunk = _DiffHunk()
         for raw in _lines(self._text()):
-            if old_left > 0 or new_left > 0:
-                if raw.startswith("+"):
-                    new_left -= 1
-                    if path is not None:
-                        yield Added(sha, path, new, raw[1:])
-                    new += 1
-                    continue
-                if raw.startswith("-"):
-                    old_left -= 1
-                    continue
-                if raw.startswith("\\"):
-                    continue
-                if raw == "" or raw.startswith(" "):
-                    # A context line: `-U0` and `--inter-hunk-context=0` ask for none, but a setting of the person's git
-                    # (`diff.interHunkContext`) fuses near hunks into one, and `diff.suppressBlankEmpty` prints a blank one bare
-                    old_left -= 1
-                    new_left -= 1
-                    new += 1
-                    continue
-                old_left = new_left = 0   # the hunk ended earlier than it said: read this line as a header
+            consumed, addition = hunk.consume(raw)
+            if consumed:
+                if addition is not None and path is not None:
+                    yield Added(sha, path, addition, raw[1:])
+                continue
             if raw.startswith("\x01"):
                 sha, path = raw[1:].strip(), None
             elif raw.startswith("diff --git "):
@@ -521,13 +524,44 @@ class History:
             elif raw.startswith("+++ "):
                 path = diff_path(raw[4:])
             elif raw.startswith("@@"):
-                found = _HUNK.match(raw)
-                if found:
-                    old_left = int(found.group(2)) if found.group(2) is not None else 1
-                    new_left = int(found.group(4)) if found.group(4) is not None else 1
-                    new = int(found.group(3))
-                    if new_left == 0:
-                        new += 1
+                hunk.start(raw)
+
+
+class _DiffHunk:
+    """Track unified diff line counts so content inside a hunk is never interpreted as a header."""
+
+    def __init__(self):
+        self.line = self.old_left = self.new_left = 0
+
+    def start(self, header):
+        found = _HUNK.match(header)
+        if not found:
+            return
+        self.old_left = int(found.group(2)) if found.group(2) is not None else 1
+        self.new_left = int(found.group(4)) if found.group(4) is not None else 1
+        self.line = int(found.group(3)) + (self.new_left == 0)
+
+    def consume(self, raw):
+        if self.old_left <= 0 and self.new_left <= 0:
+            return False, None
+        if raw.startswith("+"):
+            line = self.line
+            self.new_left -= 1
+            self.line += 1
+            return True, line
+        if raw.startswith("-"):
+            self.old_left -= 1
+            return True, None
+        if raw.startswith("\\"):
+            return True, None
+        # Git may print context when nearby hunks are fused, and may print an empty context line bare.
+        if raw == "" or raw.startswith(" "):
+            self.old_left -= 1
+            self.new_left -= 1
+            self.line += 1
+            return True, None
+        self.old_left = self.new_left = 0
+        return False, None
 
 
 def _lines(text: str) -> Iterator[str]:

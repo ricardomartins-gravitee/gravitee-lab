@@ -134,16 +134,21 @@ def _judged(units, moving):
         unit = (units.get(node[0]) or {}).get(node[1]) or {}
         verdict = unit.get("verdict") or {}
         codes = set(verdict.get("codes") or ())
-        until = waiting(unit)
-        if until:
-            refused = refused or f"{resolve.name_of(units, node)} cannot run: {until[0]}. Fix: {until[1]}."
-        elif not unit.get("verdict"):
-            refused = refused or f"{resolve.name_of(units, node)} cannot run: the Lab has not judged it yet. Fix: try again in a moment."
-        if verdict.get("state") == "blocked" and not codes <= HOST_CODES | {NEEDS_BLOCKED}:
-            refused = refused or f"{resolve.name_of(units, node)} cannot run: {(verdict.get('reasons') or [''])[0]}"
+        refused = refused or _cannot_move(units, node, unit, verdict, codes)
         if codes & HOST_CODES:
             uses.append(resolve.name_of(units, node))
     return uses, refused
+
+
+def _cannot_move(units, node, unit, verdict, codes):
+    until = waiting(unit)
+    if until:
+        return f"{resolve.name_of(units, node)} cannot run: {until[0]}. Fix: {until[1]}."
+    if not unit.get("verdict"):
+        return f"{resolve.name_of(units, node)} cannot run: the Lab has not judged it yet. Fix: try again in a moment."
+    if verdict.get("state") == "blocked" and not codes <= HOST_CODES | {NEEDS_BLOCKED}:
+        return f"{resolve.name_of(units, node)} cannot run: {(verdict.get('reasons') or [''])[0]}"
+    return ""
 
 
 def _held(found, moving):
@@ -270,30 +275,11 @@ def move(kind, uid, together, allow=False):
                  for k, one in moving]
 
         def write(root):
-            for k, one in moving:
-                rel = _rel(k, _slug(one))
-                compose_rel = rel if k == "setup" else f"{rel}/compose.yml"
-                here = posixpath.dirname(compose_rel)
-                text = (source / compose_rel).read_text(encoding="utf-8")
-                text = moves.repoint(text, f"{paths.CATALOGS_DIR}/{ns}/{here}", f"{paths.CATALOGS_DIR}/{paths.LOCAL}/{here}", table)
-                if k != "setup":
-                    shutil.copytree(source / rel, root / rel, symlinks=True, ignore=_links)
-                (root / compose_rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / compose_rel).write_text(text, encoding="utf-8")
+            _stage_import_move(root, moving, source, ns, table)
         rels = [_rel(k, _slug(one)) for k, one in moving]
         warnings = [swap_in(stage(write), rels, placed_without_claims(rels))]
         # The import loses what moved; what Docker made there and cannot be deleted is said, and the move completes
-        stuck = []
-        for k, one in moving:
-            rel = _rel(k, _slug(one))
-            try:
-                (source / rel).unlink() if k == "setup" else shutil.rmtree(source / rel)
-            except OSError:
-                stuck.append(rel)
-                if k != "setup":
-                    shutil.rmtree(source / rel, ignore_errors=True)
-                    with contextlib.suppress(OSError):
-                        (source / rel / COMPOSE_FILE).unlink()
+        stuck = _remove_moved_sources(source, moving)
         moves.rekey({f"{k}:{one}": f"{paths.LOCAL}/{_slug(one)}" for k, one in moving})
         left = (*source.glob("playgrounds/*/compose.yml"), *source.glob("addons/*/compose.yml"),
                 *source.glob("setups/*.yml"))
@@ -305,6 +291,34 @@ def move(kind, uid, together, allow=False):
     warning = " ".join(one for one in warnings if one)
     return {"moved": [{"kind": k, "id": f"{paths.LOCAL}/{_slug(one)}"} for k, one in moving], "id": f"{paths.LOCAL}/{_slug(uid)}",
             **({"warning": warning} if warning else {})}
+
+
+def _stage_import_move(root, moving, source, ns, table):
+    for k, one in moving:
+        rel = _rel(k, _slug(one))
+        compose_rel = rel if k == "setup" else f"{rel}/compose.yml"
+        here = posixpath.dirname(compose_rel)
+        text = (source / compose_rel).read_text(encoding="utf-8")
+        text = moves.repoint(text, f"{paths.CATALOGS_DIR}/{ns}/{here}", f"{paths.CATALOGS_DIR}/{paths.LOCAL}/{here}", table)
+        if k != "setup":
+            shutil.copytree(source / rel, root / rel, symlinks=True, ignore=_links)
+        (root / compose_rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / compose_rel).write_text(text, encoding="utf-8")
+
+
+def _remove_moved_sources(source, moving):
+    stuck = []
+    for k, one in moving:
+        rel = _rel(k, _slug(one))
+        try:
+            (source / rel).unlink() if k == "setup" else shutil.rmtree(source / rel)
+        except OSError:
+            stuck.append(rel)
+            if k != "setup":
+                shutil.rmtree(source / rel, ignore_errors=True)
+                with contextlib.suppress(OSError):
+                    (source / rel / COMPOSE_FILE).unlink()
+    return stuck
 
 
 def _links(folder, names):
@@ -392,25 +406,29 @@ def recover():
         if not swap.is_dir() or swap.is_symlink():
             continue
         try:
-            journal = _journal(swap) or {}
-            rels = [rel for rel in journal.get("items") or () if isinstance(rel, str) and _place_ok(rel)]
-            phase = journal.get("phase")
-            if phase in (None, "staging"):
-                if _holds_people(swap):   # no journal to say what it is, and the person's files in it: never deleted
-                    said.append(UNKNOWN.format(where=f"{paths.LAB_DIR}/{swap.name}"))
-                else:
-                    shutil.rmtree(swap, ignore_errors=True)
-            elif phase in ("aside", "in"):
-                names = _names_of(rels, swap / "old") or _names_of(rels, swap / "new")
-                _undo(swap, rels)
-                said.append(UNDONE.format(names=names))
-            elif phase == "done":
-                said.append(FINISHED.format(names=_names_of(rels)))
-                said.append(_settle(swap, rels))
+            _recover_swap(swap, said)
         # one swap that cannot be put right keeps no other, nor the Lab, from being
         except Exception as error:  # noqa: BLE001
             said.append(NOT_DONE.format(why=str(error)[:120] or type(error).__name__, where=f"{paths.LAB_DIR}/{swap.name}"))
     return " ".join(one for one in said if one) or None
+
+
+def _recover_swap(swap, said):
+    journal = _journal(swap) or {}
+    rels = [rel for rel in journal.get("items") or () if isinstance(rel, str) and _place_ok(rel)]
+    phase = journal.get("phase")
+    if phase in (None, "staging"):
+        if _holds_people(swap):   # no journal to say what it is, and the person's files in it: never deleted
+            said.append(UNKNOWN.format(where=f"{paths.LAB_DIR}/{swap.name}"))
+        else:
+            shutil.rmtree(swap, ignore_errors=True)
+    elif phase in ("aside", "in"):
+        names = _names_of(rels, swap / "old") or _names_of(rels, swap / "new")
+        _undo(swap, rels)
+        said.append(UNDONE.format(names=names))
+    elif phase == "done":
+        said.append(FINISHED.format(names=_names_of(rels)))
+        said.append(_settle(swap, rels))
 
 
 def recover_at_start():
@@ -609,39 +627,50 @@ def copy(kind, uid, users=False, allow=False):
         copies, switches = _copies(found, kind, uid, bool(users and plan["with_users"]))
         places = {node: (paths.unit_file(*node) if node[0] == "setup" else paths.unit_folder(*node)) for node in copies}
         table = [(places[node], f"{paths.CATALOGS_DIR}/{paths.LOCAL}/{_rel(node[0], _slug(node[1]))}") for node in copies]
-        units, texts = resolve.units(found), {}
-        for node in copies:   # written for its place first: what cannot be stops the copy before anything is written
-            k, one = node
-            file = paths.unit_file(*node)
-            compose_file, here = paths.ROOT / file, posixpath.dirname(file)
-            there = posixpath.dirname(paths.unit_file(k, f"{paths.LOCAL}/{_slug(one)}"))
-            shown = resolve.name_of(units, node)
-            text = compose_file.read_text(encoding="utf-8")   # what it holds says its private catalog, resolved now, and whose copy it is
-            held = origins(text, one, compose_file.parent, shown)   # what it holds is content of
-            # Changed as it is and checked as Compose reads it where it is, then written for its new place
-            edited = _mark(labelled(unmark(text), held, keep_empty=True), one) or text
-            rewritten(text, edited, {"copy_of": one, **_fields(held, keep_empty=True)},
-                      _slug(one) if shown == one else shown,
-                      "that it is your copy" + (" and its private label" if held else ""), compose_file.parent,
-                      compose_file.name)
-            texts[node] = moves.repoint(edited, here, there, table)
+        texts = _personal_compose_texts(found, copies, table)
 
         def write(root):
-            for node in copies:
-                k, one = node
-                target = root / _rel(k, _slug(one))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if k == "setup":
-                    target.write_text(texts[node], encoding="utf-8")
-                    continue
-                shutil.copytree(paths.ROOT / places[node], target, ignore=_not_copied)
-                for path in target.rglob("*"):   # a catalog's files are read only where they are installed: the copy is the person's
-                    path.chmod(path.stat().st_mode | 0o200)
-                target.chmod(target.stat().st_mode | 0o200)
-                (target / COMPOSE_FILE).write_text(texts[node], encoding="utf-8")
+            _stage_personal_copies(root, copies, places, texts)
         said = swap_in(stage(write), [_rel(k, _slug(one)) for k, one in copies])
         for old, new in table if switches else ():
             renames.follow_file(old, new)
         project.forget()
     return {"copies": [{"kind": k, "id": f"{paths.LOCAL}/{_slug(one)}"} for k, one in copies], "id": f"{paths.LOCAL}/{_slug(uid)}",
             **({"warning": said} if said else {})}
+
+
+
+def _personal_compose_texts(found, copies, table):
+    units, texts = resolve.units(found), {}
+    for node in copies:   # written for its place first: what cannot be stops the copy before anything is written
+        k, one = node
+        file = paths.unit_file(*node)
+        compose_file, here = paths.ROOT / file, posixpath.dirname(file)
+        there = posixpath.dirname(paths.unit_file(k, f"{paths.LOCAL}/{_slug(one)}"))
+        shown = resolve.name_of(units, node)
+        text = compose_file.read_text(encoding="utf-8")   # what it holds says its private catalog, resolved now, and whose copy it is
+        held = origins(text, one, compose_file.parent, shown)   # what it holds is content of
+        # Changed as it is and checked as Compose reads it where it is, then written for its new place
+        edited = _mark(labelled(unmark(text), held, keep_empty=True), one) or text
+        rewritten(text, edited, {"copy_of": one, **_fields(held, keep_empty=True)},
+                  _slug(one) if shown == one else shown,
+                  "that it is your copy" + (" and its private label" if held else ""), compose_file.parent,
+                  compose_file.name)
+        texts[node] = moves.repoint(edited, here, there, table)
+
+    return texts
+
+
+def _stage_personal_copies(root, copies, places, texts):
+    for node in copies:
+        k, one = node
+        target = root / _rel(k, _slug(one))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if k == "setup":
+            target.write_text(texts[node], encoding="utf-8")
+            continue
+        shutil.copytree(paths.ROOT / places[node], target, ignore=_not_copied)
+        for path in target.rglob("*"):   # a catalog's files are read only where they are installed: the copy is the person's
+            path.chmod(path.stat().st_mode | 0o200)
+        target.chmod(target.stat().st_mode | 0o200)
+        (target / COMPOSE_FILE).write_text(texts[node], encoding="utf-8")

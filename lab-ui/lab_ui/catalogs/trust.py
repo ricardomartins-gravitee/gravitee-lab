@@ -489,36 +489,49 @@ class _Lex:
             char, json, self.json = line[i], self.json, False
             if char == "#" and (i == 0 or line[i - 1] in " \t"):
                 break
-            if char in "[{":
-                self.depth, i = self.depth + 1, i + 1
-                self.cut()
-            elif char in "]}":
-                self.depth, i = max(self.depth - 1, 0), i + 1
-                self.cut()
-            elif char == "," or (char in "-?" and (i + 1 >= n or line[i + 1] in " \t")):
-                i += 1
-                self.cut()
-            elif char == ":" and (i + 1 >= n or line[i + 1] in " \t,[]{}" or json):
-                if self.last is not None:
-                    self.tokens[self.last] = ("k", self.tokens[self.last][1])
-                else:
-                    self.odd = True
-                self.last, i = None, i + 1
-            elif char in "\"'":
-                self.quote, self.pieces, i = char, [], i + 1
-            elif char in "|>":
-                self.bad = True
-                break
-            elif char in "&!*":
-                found = _PROPERTY.match(line, i)
-                if char == "*":
-                    self.tokens.append(("a", ""))
-                    self.last = None
-                elif not _SIMPLE_PROPERTY.fullmatch(found.group()):
-                    self.odd = True
-                i = found.end()
-            else:
-                i = self.plain(line, i)
+            i = self._next_token(line, i, n, char, json)
+
+    def _next_token(self, line, i, n, char, json):
+        if char in "[{":
+            return self._collection_edge(i, self.depth + 1)
+        if char in "]}":
+            return self._collection_edge(i, max(self.depth - 1, 0))
+        if char == "," or (char in "-?" and (i + 1 >= n or line[i + 1] in " \t")):
+            self.cut()
+            return i + 1
+        if char == ":" and (i + 1 >= n or line[i + 1] in " \t,[]{}" or json):
+            return self._mark_key(i)
+        if char in "\"'":
+            self.quote, self.pieces = char, []
+            return i + 1
+        if char in "|>":
+            self.bad = True
+            return n
+        if char in "&!*":
+            return self._property(line, i, char)
+        return self.plain(line, i)
+
+    def _collection_edge(self, i, depth):
+        self.depth = depth
+        self.cut()
+        return i + 1
+
+    def _mark_key(self, i):
+        if self.last is None:
+            self.odd = True
+        else:
+            self.tokens[self.last] = ("k", self.tokens[self.last][1])
+        self.last = None
+        return i + 1
+
+    def _property(self, line, i, char):
+        found = _PROPERTY.match(line, i)
+        if char == "*":
+            self.tokens.append(("a", ""))
+            self.last = None
+        elif not _SIMPLE_PROPERTY.fullmatch(found.group()):
+            self.odd = True
+        return found.end()
 
     def plain(self, line, i):
         found = (_STOP_FLOW if self.flow or self.depth else _STOP_BLOCK).search(line, i)
@@ -591,23 +604,30 @@ def _value(lines, number, start, end, spent, flow):
     while index < len(lines) and spent[0] <= SCREEN_CHARS:
         follow = lines[index]
         text = follow.lstrip(" \t")
-        if lex.depth or lex.quote:
-            if index - number > FLOW_LINES:
-                return lex, False
-        elif not text or text.startswith("#"):
+        open_value = lex.depth or lex.quote
+        if open_value and index - number > FLOW_LINES:
+            return lex, False
+        if not open_value and _yaml_gap(text):
             index += 1
             lex.end = index
             continue
-        else:
-            deeper = len(follow) - len(text)
-            if not (deeper > column or deeper == column and lead and re.match(r"-(?:[ \t]|$)", text)):
-                break
+        if not open_value and not _within_value(follow, text, column, lead):
+            break
         follow = follow[:SCREEN_CHARS + 1]
         spent[0] += len(follow)
         lex.feed(follow)
         index += 1
         lex.end = index
     return lex, lex.whole() and spent[0] <= SCREEN_CHARS
+
+
+def _yaml_gap(text):
+    return not text or text.startswith("#")
+
+
+def _within_value(line, text, column, lead):
+    indent = len(line) - len(text)
+    return indent > column or (indent == column and lead and re.match(r"-(?:[ \t]|$)", text))
 
 
 def _quoted_comment(line):
@@ -645,15 +665,11 @@ def _scan(text, file):
 
 def _scan_line(read, number, folded, spent, folder, found):
     include, files = RULES["T19"]["lines"]
-    line = read[number]
-    quoted = _quoted_comment(line)
-    at = {one.start() for one in _KEY.finditer(line)} if folded else ()
-    for match in (_LOOSE if folded else _KEY).finditer(line):
+    for match, uncertain in _scan_candidates(read[number], folded):
         key = match.group(2)
         wanted = include if key == "include" else files
-        if wanted in found or quoted is not None and match.start() < quoted:
+        if wanted in found:
             continue
-        uncertain = quoted is not None or (folded and match.start() not in at)
         if key in ("env_file", "label_file") or uncertain:
             found.add(wanted)   # an escape, a fold or a closing quote can hide where the value starts
             continue
@@ -664,6 +680,15 @@ def _scan_line(read, number, folded, spent, folder, found):
         if _forbidden_value(key, readings, folder):
             found.add(wanted)
     return True
+
+
+def _scan_candidates(line, folded):
+    quoted = _quoted_comment(line)
+    direct = {one.start() for one in _KEY.finditer(line)} if folded else ()
+    for match in (_LOOSE if folded else _KEY).finditer(line):
+        if quoted is not None and match.start() < quoted:
+            continue
+        yield match, quoted is not None or (folded and match.start() not in direct)
 
 
 def _forbidden_value(key, readings, folder):
@@ -752,17 +777,21 @@ def include_targets(text, file):
     found, spent, folder = [], [0], posixpath.dirname(name)
     for number in range(len(lines)):
         values = _include_values(lines, number, spent)
-        if values is None:
+        if values is None or not _add_include_targets(found, values, folder):
             return None
-        for value in values:
-            if not value:
-                continue
-            if not _NAME.fullmatch(value) or _bad_place(value, folder):
-                return None
-            target = posixpath.normpath(posixpath.join(folder or ".", value))
-            if target not in found:
-                found.append(target)
     return found
+
+
+def _add_include_targets(found, values, folder):
+    for value in values:
+        if not value:
+            continue
+        if not _NAME.fullmatch(value) or _bad_place(value, folder):
+            return False
+        target = posixpath.normpath(posixpath.join(folder or ".", value))
+        if target not in found:
+            found.append(target)
+    return True
 
 
 def _folded_include(reads):
@@ -884,14 +913,18 @@ def elevations(service, roots=None, realpath=None, home=None, members=None):
     resolve = _resolver(realpath)
     home = resolve(home).rstrip("/") if home else ""
     reach = _roots(roots, resolve) if roots else None
-    for volume in _volumes(service):
-        source = volume.get("source")
-        if volume.get("type") == "npipe" or volume.get("type") == "bind" and _is_socket(source, resolve):
-            what.append("mounts the Docker socket")
-        elif volume.get("type") == "bind" and source and reach and not _allowed(resolve(source), reach):
-            path = resolve(source) or str(source)
-            what.append(f"mounts {'~' + path[len(home):] if home and paths.under(path, home) else path} of this machine")
+    what.extend(line for volume in _volumes(service) if (line := _mount_elevation(volume, resolve, home, reach)))
     return list(dict.fromkeys(what))
+
+
+def _mount_elevation(volume, resolve, home, reach):
+    source = volume.get("source")
+    if volume.get("type") == "npipe" or volume.get("type") == "bind" and _is_socket(source, resolve):
+        return "mounts the Docker socket"
+    if volume.get("type") == "bind" and source and reach and not _allowed(resolve(source), reach):
+        path = resolve(source) or str(source)
+        return f"mounts {'~' + path[len(home):] if home and paths.under(path, home) else path} of this machine"
+    return None
 
 
 def _shared_namespace_effects(service, members):
@@ -1574,13 +1607,7 @@ class _Run:
             service = self.services[name]
             if service.get("build") is not None:
                 found["builds"].append({"service": name, "source": _clean(_source(service["build"]), SOURCE_CUT)})
-            for port in as_list(service.get("ports")):
-                published = str(as_dict(port).get("published", ""))
-                if published.isdigit():
-                    ports.add(int(published))
-            for volume in _volumes(service):
-                path = self.resolve(volume.get("source")) if volume.get("type") == "bind" else ""
-                plugins.update(posixpath.basename(root) for root in self.roots["plugins"] if paths.under(path, root))
+            self._surface_resources(service, ports, plugins)
             if not self.hits.get(name):
                 continue
             found["uses_machine"].append({
@@ -1594,6 +1621,15 @@ class _Run:
         if self.kind == "playground" and self.seeds():
             found["seed"] = "official" if self.official() else "custom"
         return found
+
+    def _surface_resources(self, service, ports, plugins):
+        for port in as_list(service.get("ports")):
+            published = str(as_dict(port).get("published", ""))
+            if published.isdigit():
+                ports.add(int(published))
+        for volume in _volumes(service):
+            path = self.resolve(volume.get("source")) if volume.get("type") == "bind" else ""
+            plugins.update(posixpath.basename(root) for root in self.roots["plugins"] if paths.under(path, root))
 
     def _surface_reads(self):
         context, reported = self.context, []
