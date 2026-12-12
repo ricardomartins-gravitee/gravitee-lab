@@ -511,14 +511,7 @@ def main(argv, out, err, **seams) -> int:
     root = os.path.abspath(args.path)
     runner, sleep, session = seams.get("runner"), seams.get("sleep") or time.sleep, seams.get("session") or project_session
     loading = load(root, names)
-    problems: List[Problem] = []
-    outcomes: List[Outcome] = []
-    for each in loading.refused:
-        if needs_settings(each):
-            problems.append(problem("SM03", each.file, unit=each.key))
-            outcomes.append(Outcome(each.key, "not_tried", (), 0.0, "it needs settings or a license"))
-        else:
-            problems += refusals([each], "tried")
+    problems, outcomes = _smoke_refusals(loading.refused)
     logs: Dict[str, List[str]] = {}
     ready = False
     for unit in loading.units:
@@ -545,17 +538,34 @@ def main(argv, out, err, **seams) -> int:
             outcomes.append(Outcome(unit.key, "failed", tuple(result.started), spent, "; ".join(bad)))
         else:
             outcomes.append(Outcome(unit.key, "started", tuple(result.started), spent))
+    extra = _report_smoke(out, args.ci, outcomes, logs)
+    return conclude(problems, args, out, "make ci", title="Start what does not need the platform", extra=extra)
+
+
+
+def _smoke_refusals(refused):
+    problems: List[Problem] = []
+    outcomes: List[Outcome] = []
+    for each in refused:
+        if needs_settings(each):
+            problems.append(problem("SM03", each.file, unit=each.key))
+            outcomes.append(Outcome(each.key, "not_tried", (), 0.0, "it needs settings or a license"))
+        else:
+            problems += refusals([each], "tried")
+    return problems, outcomes
+
+
+def _report_smoke(out, ci, outcomes, logs):
     out.write("\n".join(lines_of(outcomes)) + "\n")
     for label, lines in logs.items():
         out.write(f"The last {len(lines)} lines of the log of {report.printable(label)}:\n")
         out.write(report.untrusted_text("\n".join(lines) + "\n"))
     extra = ""
-    if args.ci:
+    if ci:
         extra = "### Units started\n\n" + (table(outcomes) if outcomes else "No unit to start.\n")
         for label, lines in logs.items():
             extra += f"\nThe last {len(lines)} lines of the log of `{label.replace('`', '')}`:\n\n" + fence(lines)
-    return conclude(problems, args, out, "make ci", title="Start what does not need the platform", extra=extra)
-
+    return extra
 
 
 def _run_smoke(root, unit, selection, runner, sleep, session):

@@ -436,25 +436,32 @@ class Worker:
         for ns in waiting:
             if self.stop.is_set():
                 return
-            if registry.entry(ns) is None:
-                continue   # removed while an earlier one downloaded: provision would take it for an Add and bring it back
-            try:
-                provision(ns)
-            except CatalogError as error:
-                if _ending(error):
-                    self.stop.set()
-                    return
-                # Docker missing is no failure of the catalog: it is asked again every minute, not on the slower schedule
-                failed = failed or error.code != "docker_missing"
-            # a fault of this attempt is its failure, said once, and retried
-            except Exception as error:  # noqa: BLE001
-                print(f"Gravitee Lab UI: could not download {ns} ({type(error).__name__}: {error})", file=sys.stderr)
-                failed = True
+            result = self._download_one(ns)
+            if result is None:
+                return
+            failed = failed or result
         if failed:
             self.failures += 1
             self.retry_at = self.clock() + delay(self.failures)
         else:
             self.failures, self.retry_at = 0, None
+
+    def _download_one(self, ns: str) -> Optional[bool]:
+        """Whether this attempt failed, or None when the worker is shutting down."""
+        if registry.entry(ns) is None:
+            return False  # removed while an earlier one downloaded: provision would otherwise add it back
+        try:
+            provision(ns)
+        except CatalogError as error:
+            if _ending(error):
+                self.stop.set()
+                return None
+            # Docker missing is asked again every minute and does not use the slower failure schedule.
+            return error.code != "docker_missing"
+        except Exception as error:  # noqa: BLE001
+            print(f"Gravitee Lab UI: could not download {ns} ({type(error).__name__}: {error})", file=sys.stderr)
+            return True
+        return False
 
     def _check(self) -> None:
         """The background check: first 5 seconds after the start, then every six hours, with up to ten minutes

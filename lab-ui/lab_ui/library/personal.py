@@ -114,14 +114,16 @@ def _chosen(project, kind, ids, ns):
     for uid in ids:
         if uid not in units:
             raise ValueError(f"No such {NOUNS[kind]}: {uid}")
-        if not ns:
-            continue
-        unit = units[uid]
-        if unit["personal"]:
-            raise ValueError(f"{unit['name']} is of this machine: share it first")
-        if paths.origin(uid) not in declared:
-            raise ValueError(f"{unit['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
+        if ns:
+            _require_declared(units[uid], uid, ns, declared)
     return ids
+
+
+def _require_declared(unit, uid, ns, declared):
+    if unit["personal"]:
+        raise ValueError(f"{unit['name']} is of this machine: share it first")
+    if paths.origin(uid) not in declared:
+        raise ValueError(f"{unit['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
 
 
 def _together(project, addons):

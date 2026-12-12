@@ -155,6 +155,22 @@ def _anchor(source, root: str, lab: str) -> Optional[str]:
     return "/".join(parts[:2]) if parts[0] == "plugins" and len(parts) > 1 else parts[0]
 
 
+def _service_items(service, project_root, lab):
+    found = set()
+    labels = as_dict(service.get("labels"))
+    found |= {("label", label_of(str(key))) for key in labels if str(key).startswith("io.gravitee.")}
+    found |= {(LABEL_VALUE_RULE, f"{label_of(str(key))}={value}") for key, value in labels.items()
+              if label_of(str(key)) in LABEL_VALUES and isinstance(value, str)}
+    build = service.get("build")
+    context = build if isinstance(build, str) else as_dict(build).get("context")
+    sources = [context] + [as_dict(volume).get("source") for volume in (service.get("volumes") or [])
+                           if as_dict(volume).get("type", "bind") == "bind"]
+    found |= {("anchor", place) for place in (_anchor(source, project_root, lab) for source in sources) if place}
+    if labels.get("io.gravitee.role") == "seed":
+        found |= {(SEED_SETTING_RULE, str(key)) for key in as_dict(service.get("environment"))}
+    return found
+
+
 def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None, partial: bool = False) -> Set[Item]:
     """The items of the contract that a unit uses, from its compose file as `compose.raw` reads it (what it includes merged in):
     the keys of its x-gravitee block and of its `requires`, its category, the `io.gravitee` labels of its services, the networks
@@ -185,17 +201,7 @@ def items(config: dict, folder=None, kind: str = "", root: Optional[Path] = None
             found.add((CORE_SERVICE_RULE, str(name)))
         named += _names(service.get("depends_on"))
         found |= {(CORE_NETWORK_RULE, net) for net in _names(service.get("networks")) if net not in declared and not partial}
-        labels = as_dict(service.get("labels"))
-        found |= {("label", label_of(str(key))) for key in labels if str(key).startswith("io.gravitee.")}
-        found |= {(LABEL_VALUE_RULE, f"{label_of(str(key))}={value}") for key, value in labels.items()
-                  if label_of(str(key)) in LABEL_VALUES and isinstance(value, str)}
-        build = service.get("build")
-        context = build if isinstance(build, str) else as_dict(build).get("context")
-        sources = [context] + [as_dict(volume).get("source") for volume in (service.get("volumes") or [])
-                               if as_dict(volume).get("type", "bind") == "bind"]
-        found |= {("anchor", place) for place in (_anchor(source, project_root, lab) for source in sources) if place}
-        if labels.get("io.gravitee.role") == "seed":
-            found |= {(SEED_SETTING_RULE, str(key)) for key in as_dict(service.get("environment"))}
+        found |= _service_items(service, project_root, lab)
     found |= {(CORE_SERVICE_RULE, name) for name in named if name not in services and not partial}
     if kind == "playground" and folder is not None:
         found |= seed_names(folder)

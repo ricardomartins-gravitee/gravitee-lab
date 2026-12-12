@@ -247,6 +247,20 @@ def delete_retrying(cluster, path, what):
             pause(3)
 
 
+def _clear_namespace(cluster, namespace):
+    found = []
+    for api_version, kind, plural in operator_kinds(cluster):
+        base = f"{root(api_version)}/namespaces/{namespace}/{plural}"
+        for item in cluster.call("GET", base, expect=(200, 404)).json().get("items") or []:
+            name = item["metadata"]["name"]
+            found.append((rank(kind), kind, f"{base}/{name}", name))
+    deleted = set()
+    for _, kind, path, name in sorted(found, key=lambda x: x[0]):
+        delete_retrying(cluster, path, f"{kind} {namespace}/{name}")
+        deleted.add(path)
+    return deleted
+
+
 def remove(records):
     mine = owned(records, SECTION, ORDER)
     if not mine:
@@ -260,14 +274,7 @@ def remove(records):
         return
     deleted = set()
     for namespace in (x["name"] for x in mine if x["kind"] == "namespace"):
-        found = []
-        for api_version, kind, plural in operator_kinds(cluster):
-            base = f"{root(api_version)}/namespaces/{namespace}/{plural}"
-            for item in cluster.call("GET", base, expect=(200, 404)).json().get("items") or []:
-                found.append((rank(kind), kind, f"{base}/{item['metadata']['name']}", item["metadata"]["name"]))
-        for _, kind, path, name in sorted(found, key=lambda x: x[0]):
-            delete_retrying(cluster, path, f"{kind} {namespace}/{name}")
-            deleted.add(path)
+        deleted.update(_clear_namespace(cluster, namespace))
     resources = [x for x in mine if x["kind"] == "resource"]
     for item in reversed(resources):
         try:

@@ -39,28 +39,35 @@ def inspect(kind, names):
     return json.loads(ask(kind, "inspect", *names)) if names else []
 
 
+def _container_resource(row):
+    labels = row["Config"].get("Labels", {})
+    return {"id": row["Id"], "name": row["Name"].lstrip("/"),
+            "state": "paused" if row["State"].get("Paused") else row["State"]["Status"],
+            "project": labels.get(PROJECT), "directory": labels.get(PROJECT + ".working_dir"),
+            "service": labels.get("com.docker.compose.service"),
+            "ports": sorted({str(port["HostPort"]) for ports in row.get("NetworkSettings", {}).get("Ports", {}).values()
+                             for port in ports or []})}
+
+
+def _network_resource(row):
+    labels = row.get("Labels") or {}
+    return {"id": row["Id"], "name": row["Name"], "project": labels.get(PROJECT),
+            "key": labels.get("com.docker.compose.network"), "containers": sorted(row.get("Containers") or {})}
+
+
+def _volume_resource(row):
+    labels = row.get("Labels") or {}
+    return {"name": row["Name"], "project": labels.get(PROJECT), "key": labels.get("com.docker.compose.volume"),
+            "created": row.get("CreatedAt"), "driver": row.get("Driver"), "options": row.get("Options") or {}}
+
+
 def resources(project):
     found = {}
-    for kind in ("container", "network", "volume"):
-        names = ask(kind, "ls", *( ["-a"] if kind == "container" else []), "-q", "--filter", f"label={PROJECT}={project}").split()
-        rows = inspect(kind, names)
-        if kind == "container":
-            found["containers"] = [{"id": row["Id"], "name": row["Name"].lstrip("/"),
-                "state": "paused" if row["State"].get("Paused") else row["State"]["Status"],
-                "project": row["Config"].get("Labels", {}).get(PROJECT),
-                "directory": row["Config"].get("Labels", {}).get(PROJECT + ".working_dir"),
-                "service": row["Config"].get("Labels", {}).get("com.docker.compose.service"),
-                "ports": sorted({str(port["HostPort"]) for ports in row.get("NetworkSettings", {}).get("Ports", {}).values()
-                                 for port in ports or []})} for row in rows]
-        elif kind == "network":
-            found["networks"] = [{"id": row["Id"], "name": row["Name"], "project": (row.get("Labels") or {}).get(PROJECT),
-                "key": (row.get("Labels") or {}).get("com.docker.compose.network"),
-                "containers": sorted(row.get("Containers") or {})} for row in rows]
-        else:
-            found["volumes"] = [{"name": row["Name"], "project": (row.get("Labels") or {}).get(PROJECT),
-                "key": (row.get("Labels") or {}).get("com.docker.compose.volume"), "created": row.get("CreatedAt"),
-                "driver": row.get("Driver"), "options": row.get("Options") or {}} for row in rows]
-    return {key: sorted(rows, key=lambda row: row["name"]) for key, rows in found.items()}
+    for kind, options, describe in (("container", ("-a",), _container_resource),
+                                    ("network", (), _network_resource), ("volume", (), _volume_resource)):
+        names = ask(kind, "ls", *options, "-q", "--filter", f"label={PROJECT}={project}").split()
+        found[kind + "s"] = sorted((describe(row) for row in inspect(kind, names)), key=lambda row: row["name"])
+    return found
 
 
 def usage(fresh=False):

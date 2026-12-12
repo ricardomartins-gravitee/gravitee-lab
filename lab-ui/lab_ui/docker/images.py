@@ -264,19 +264,28 @@ def _changes(project, values):
         for path in targets[component["id"]]:
             changes.setdefault(path, {})[key] = None if value == default else value
         given[key] = value
+    cleared = _clear_following_defaults(found, targets, given, changes)
+    return changes, {**given, **cleared}
+
+
+def _clear_following_defaults(components, targets, given, changes):
     # A line that follows another component as its default does, ${APIM_REGISTRY}, goes too: the default needs no line,
     # and Compose would read it blank, with a warning, once the variable it follows has no line either
     envs, cleared = {}, {}
-    for component in found:
-        for what in ("version", "registry"):
-            key, default = component[f"{what}_key"], component[f"{what}_default"]
-            if not key or key in given or not default or "${" not in default:
-                continue
+    for component in components:
+        for key, default in _following_defaults(component, given):
             for path in targets[component["id"]]:
                 if envs.setdefault(path, envfiles.read(path)).get(key) == default:
                     changes.setdefault(path, {})[key] = None
                     cleared[key] = default
-    return changes, {**given, **cleared}
+    return cleared
+
+
+def _following_defaults(component, given):
+    for what in ("version", "registry"):
+        key, default = component[f"{what}_key"], component[f"{what}_default"]
+        if key and key not in given and default and "${" in default:
+            yield key, default
 
 
 def save(project, values):

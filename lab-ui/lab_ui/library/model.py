@@ -683,41 +683,15 @@ def _item(c, unit, state, on, is_up, services):
     is on or runs, and does not get Stop, keeps Stop or Turn off in its menu (`secondary`); so does a setup some add-ons
     of which are on. `login`: the registry to log in to, when its last job failed for want of it."""
     kind, uid = unit["kind"], unit["id"]
-    lacking = kind == "addon" and not on and uid in c["state"]["missing"]
-    failure = _failure(c, unit)
-    if failure and failure["verb"] != "stop" and state["key"] == "running":
-        failure = None   # what failed to start runs since
-    retry = bool(failure) and failure["verb"] == "stop" and not on and is_up
-    stuck = on and state["key"] == "issue" and _stuck(c, services)
-    # What a job is stopping is not on, and is not something to start either
-    do = "stop" if state["key"] == "stopping" or retry or stuck or (lacking and is_up) \
-        or (on and state["key"] in ("running", "starting", "partly")) else "start"
+    lacking, failure, do = _item_operation(c, unit, state, on, is_up, services)
     plan = _plan(c, kind, uid, do)
     # Its own note names the settings it lacks (_note, without a plan), and is why its Start waits
     offer = _offer(c, uid, unit, plan)
     note = _note(c, unit, state, on, is_up, None if lacking else plan, failure, services, offer)
-    unset, gateway = c["state"].get("unset", {}).get(uid, []), lacking and _lacks_gateway(c, unit)
-    # Why a start waits, in the order of the note: the policy, a catalog that is not here, the settings, the license
-    blocked = layers.why_not(unit) if do == "start" else None
-    if blocked is None and lacking and do == "start":
-        if gateway:
-            blocked = gateway["note"]
-        elif unset:
-            blocked = f"{SETTINGS}: {', '.join(unset)}"
-        else:
-            blocked = SETTINGS
-    own = layers.unset_settings(unit) if kind == "playground" and do == "start" and blocked is None else []
-    if own:   # a playground's own, which its seed would stop on
-        blocked = f"{SETTINGS}: {', '.join(own)}"
-    if blocked is None and do == "start":   # what would not work without the license is not started
-        blocked = _license_block(c, unit)
+    blocked = _start_block(c, unit, lacking, do)
     members_on = kind == "setup" and any(aid in c["state"]["effective"] for aid in unit["members"])
     offers = do == "start" and (on or is_up or members_on)
-    # Why what is of this machine cannot be deleted now: its menu says it before the click
-    held = None
-    if unit["personal"]:
-        deployed = c["deployed"].get(uid, []) if kind == "playground" else ()
-        held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up, deployed=deployed)}
+    held = _held_item(c, unit, is_up)
     return {"kind": kind, "id": uid, "name": unit["name"], "personal": unit["personal"], "held": held,
             "category": unit["category"], "description": unit["description"],
             "file": unit["file"], "env_file": unit.get("env_file"),
@@ -735,6 +709,50 @@ def _item(c, unit, state, on, is_up, services):
             **note, "links": _links(c, services), "action": _action(c, plan, blocked, offer),
             "secondary": _action(c, _plan(c, kind, uid, "stop")) if offers else None,
             "failed_job": failure["id"] if failure else None, "login": (failure or {}).get("login")}
+
+
+def _item_operation(c, unit, state, on, is_up, services):
+    kind, uid = unit["kind"], unit["id"]
+    lacking = kind == "addon" and not on and uid in c["state"]["missing"]
+    failure = _failure(c, unit)
+    if failure and failure["verb"] != "stop" and state["key"] == "running":
+        failure = None   # what failed to start runs since
+    retry = bool(failure) and failure["verb"] == "stop" and not on and is_up
+    stuck = on and state["key"] == "issue" and _stuck(c, services)
+    # What a job is stopping is not on, and is not something to start either
+    do = "stop" if state["key"] == "stopping" or retry or stuck or (lacking and is_up) \
+        or (on and state["key"] in ("running", "starting", "partly")) else "start"
+    return lacking, failure, do
+
+
+def _start_block(c, unit, lacking, do):
+    kind, uid = unit["kind"], unit["id"]
+    unset, gateway = c["state"].get("unset", {}).get(uid, []), lacking and _lacks_gateway(c, unit)
+    # Why a start waits, in the order of the note: the policy, a catalog that is not here, the settings, the license
+    blocked = layers.why_not(unit) if do == "start" else None
+    if blocked is None and lacking and do == "start":
+        if gateway:
+            blocked = gateway["note"]
+        elif unset:
+            blocked = f"{SETTINGS}: {', '.join(unset)}"
+        else:
+            blocked = SETTINGS
+    own = layers.unset_settings(unit) if kind == "playground" and do == "start" and blocked is None else []
+    if own:   # a playground's own, which its seed would stop on
+        blocked = f"{SETTINGS}: {', '.join(own)}"
+    if blocked is None and do == "start":   # what would not work without the license is not started
+        blocked = _license_block(c, unit)
+    return blocked
+
+
+def _held_item(c, unit, is_up):
+    kind, uid = unit["kind"], unit["id"]
+    # Why what is of this machine cannot be deleted now: its menu says it before the click
+    held = None
+    if unit["personal"]:
+        deployed = c["deployed"].get(uid, []) if kind == "playground" else ()
+        held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up, deployed=deployed)}
+    return held
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1088,6 +1106,29 @@ def git_state(version):
     return {"available": version is not None, "version": ".".join(str(part) for part in version) if version else None}
 
 
+def _progress_job(job, running_job):
+    # The last job, while what it starts or stops is on its way: as it runs, then, once it ended well, until every
+    # container it waits for is ready, or it settled short of that (one is unhealthy, keeps restarting, exited). One
+    # that failed or was canceled measures nothing more
+    settling = job and job["done"] and job["ok"] and not job["settled"] and job["progress"] is not None \
+        and job["progress"] < 1
+    return job if running_job or settling else None
+
+
+def _state_apply(project, state, states, causes, changing, saved):
+    # What an apply makes again and creates (layers.applies), worked out once for the notes, the banner and the Apply;
+    # what runs behind is among what Compose reads, also in an on file with the user's own changes. What it would create
+    # counts as on its way, not created, when it is not known without what is saved, as for the Apply itself
+    # (stack._applies), and when the running job starts it: what depends on it still waits for it
+    on = {*layers.up_services(project, state["playground"], state["effective"]), *causes}
+    applying = layers.applies(project, sorted(on), states, set(causes))
+    skipped = set(applying["creates"]) & (set(changing) if (saved or {}).get("hashes") else on)
+    if skipped:
+        on_way = dict.fromkeys(skipped, {"key": "starting", "running": False})
+        applying = layers.applies(project, sorted(on), {**states, **on_way}, set(causes))
+    return applying
+
+
 def build(project, state, containers, job, failures, license_features, docker, created, saved=None,
           license_status=None, platforms=(), deployed=None, changed=None):
     """The body of /api/state. `state` is layers.current(), `containers` compose.ps() ({} when Docker does not
@@ -1111,27 +1152,13 @@ def build(project, state, containers, job, failures, license_features, docker, c
     readonly = {ns for ns, found in (project.get("catalogs") or {}).items() if found.get("kind") == "git"}
     containers = containers if loaded else {}   # without the core, Compose reads nothing: what runs is not known
     running_job = job if job and not job["done"] else None
-    # The last job, while what it starts or stops is on its way: as it runs, then, once it ended well, until every
-    # container it waits for is ready, or it settled short of that (one is unhealthy, keeps restarting, exited). One
-    # that failed or was canceled measures nothing more
-    settling = job and job["done"] and job["ok"] and not job["settled"] and job["progress"] is not None \
-        and job["progress"] < 1
-    last = job if running_job or settling else None
+    last = _progress_job(job, running_job)
     changing = layers.changing(project, running_job["changes"]) if running_job else {}
     # What runs behind what is saved; what the running job starts or stops is on its way, not behind
     causes = {name: cause for name, cause in lateness(project, containers, saved).items() if name not in changing}
-    # What an apply makes again and creates (layers.applies), worked out once for the notes, the banner and the Apply;
-    # what runs behind is among what Compose reads, also in an on file with the user's own changes. What it would create
-    # counts as on its way, not created, when it is not known without what is saved, as for the Apply itself
-    # (stack._applies), and when the running job starts it: what depends on it still waits for it
     states = {name: service_state(containers.get(name), service["oneshot"], bool(running_job))
               for name, service in project["services"].items()}
-    on = {*layers.up_services(project, state["playground"], state["effective"]), *causes}
-    applying = layers.applies(project, sorted(on), states, set(causes))
-    skipped = set(applying["creates"]) & (set(changing) if (saved or {}).get("hashes") else on)
-    if skipped:
-        on_way = dict.fromkeys(skipped, {"key": "starting", "running": False})
-        applying = layers.applies(project, sorted(on), {**states, **on_way}, set(causes))
+    applying = _state_apply(project, state, states, causes, changing, saved)
     late = {**{name: reasons.why(project["services"][name], containers[name], cause, (changed or {}).get(name, ()))
                for name, cause in causes.items()}, **{name: {"kind": "absent"} for name in applying["creates"]}}
     unlicensed = _unlicensed(license_status)

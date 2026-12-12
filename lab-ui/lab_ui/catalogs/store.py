@@ -213,6 +213,26 @@ class _Download:
                     self.progress(fraction)
 
 
+def _wait_for_fetch_lock(descriptor, deadline, address):
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise fail("timeout", address) from None
+            time.sleep(0.05)
+        except OSError:
+            return False  # a file system without locks: a conflicting fetch fails and is tried again
+
+
+def _lock_file_unchanged(path, descriptor):
+    try:
+        return os.stat(path).st_ino == os.fstat(descriptor).st_ino
+    except OSError:
+        return False
+
+
 def _flock(store, deadline, address):
     """The descriptor of the lock file of a store, with the lock on it (`flock`: released when the descriptor is closed,
     or when this process dies), or None when this file system has no such lock. Waits for the process that holds it until
@@ -224,20 +244,9 @@ def _flock(store, deadline, address):
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         keep = False
         try:
-            while True:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise fail("timeout", address) from None
-                    time.sleep(0.05)
-                except OSError:
-                    return None   # a file system that cannot lock: a fetch that meets another fails, and is tried again
-            try:
-                keep = os.stat(path).st_ino == os.fstat(descriptor).st_ino
-            except OSError:
-                keep = False
+            if not _wait_for_fetch_lock(descriptor, deadline, address):
+                return None
+            keep = _lock_file_unchanged(path, descriptor)
             if keep:
                 return descriptor
         finally:

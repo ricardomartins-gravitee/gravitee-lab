@@ -339,31 +339,7 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
     kept: Dict[str, bytes] = {}
 
     def drain(name: str, stream) -> None:
-        half = max(limit // 2, 1)
-        head, tail_parts, tail_size, clipped = bytearray(), collections.deque(), 0, False
-        descriptor = stream.fileno()
-        while True:
-            try:
-                chunk = os.read(descriptor, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            if len(head) < half:
-                take = chunk[:half - len(head)]
-                head += take
-                chunk = chunk[len(take):]
-            if not chunk:
-                continue
-            tail_parts.append(chunk)
-            tail_size += len(chunk)
-            while tail_size - len(tail_parts[0]) >= half:
-                tail_size -= len(tail_parts.popleft())
-                clipped = True
-        text = b"".join(tail_parts)
-        if len(text) > half:
-            text, clipped = text[-half:], True
-        kept[name] = bytes(head) + (b"\n[... the middle of the output is gone ...]\n" if clipped else b"") + text
+        kept[name] = _bounded_output(stream, limit)
 
     readers = [threading.Thread(target=drain, args=(name, stream), daemon=True)
                for name, stream in (("out", process.stdout), ("err", process.stderr))]
@@ -387,6 +363,35 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
     if code == 124 and not (err or "").strip():
         err = f"{cmd[0]} did not answer within {int(timeout)} s"
     return code, out, err
+
+
+def _bounded_output(stream, limit):
+    """Keep the beginning and the tail of a pipe, with a marker when the middle was omitted."""
+    half = max(limit // 2, 1)
+    head, tail_parts, tail_size, clipped = bytearray(), collections.deque(), 0, False
+    descriptor = stream.fileno()
+    while True:
+        try:
+            chunk = os.read(descriptor, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        if len(head) < half:
+            take = chunk[:half - len(head)]
+            head += take
+            chunk = chunk[len(take):]
+        if not chunk:
+            continue
+        tail_parts.append(chunk)
+        tail_size += len(chunk)
+        while tail_size - len(tail_parts[0]) >= half:
+            tail_size -= len(tail_parts.popleft())
+            clipped = True
+    text = b"".join(tail_parts)
+    if len(text) > half:
+        text, clipped = text[-half:], True
+    return bytes(head) + (b"\n[... the middle of the output is gone ...]\n" if clipped else b"") + text
 
 
 def _stop(process) -> None:
@@ -675,38 +680,42 @@ def lab_loader(folder: str, names: List[Tuple[str, str]], hidden: Iterable[Tuple
         with check.temporary_link(folder, ns, needs) as linked, check.scrubbed(), hidden_units(ns, hidden):
             built, inputs = check.loaded()
             for kind, name in names:
-                file = paths.in_catalog(kind, name)
-                item = paths.unit_of(paths.CATALOG_FILES[kind].format(ns=ns, name=name))
-                unit = built[f"{kind}s"].get(item[1]) if item else None
-                if unit is None or unit.get("catalog") != ns:
-                    refused.append(Refused(kind, name, file, ("the Lab did not read it as a unit of this catalog",)))
-                    continue
-                if unit.get("blocked"):
-                    refused.append(Refused(kind, name, file, blocked_reasons(unit), _code_of(unit)))
-                    continue
-                try:
-                    config = compose.config_json(compose.all_files([unit["file"]]), timeout=90, environ={**scrubbed, **ALL_PROFILES})
-                except (compose.ComposeError, ValueError) as error:
-                    if compose.missing(str(error)):
-                        raise Unavailable(COMPOSE_GONE) from None
-                    refused.append(Refused(kind, name, file, (f"Cannot be read: {report.printable(str(error))[:200]}",)))
-                    continue
-                profiled = gated(config)
-                if profiled:   # (read with every profile on, so that nothing of the unit is left unjudged)
-                    refused.append(gated_refusal(kind, name, file, profiled))
-                    continue
-                where = os.path.realpath(os.path.join(real, *file.split("/")))
-                folder_here = "" if kind == "setup" else os.path.dirname(where)
-                # (the gateway as the file says it: the project clears one that N04 does not offer, and the unit still wants its token)
-                found.append(Loaded(kind, name, file, folder_here, _realized(config, linked),
-                                    tuple(sorted(unit.get("services") or ())), tuple(unit.get("tested") or ()),
-                                    frozenset(engine.image_variables(built)), _resolver(folder, ns, needs, unit["file"], scrubbed),
-                                    bool((unit.get("requires") or {}).get("license")
-                                         or check._meta(inputs["raw"][unit["file"]]).get("gateway")
-                                         or any(setting["required"] for setting in unit.get("settings") or ()))))
+                result = _load_catalog_unit(kind, name, built, inputs, ns, linked, real, folder, needs, scrubbed)
+                if isinstance(result, Refused):
+                    refused.append(result)
+                else:
+                    found.append(result)
     except check.ComposeGone:
         raise Unavailable(COMPOSE_GONE) from None
     return Loading(found, refused)
+
+
+def _load_catalog_unit(kind, name, built, inputs, ns, linked, real, folder, needs, scrubbed):
+    file = paths.in_catalog(kind, name)
+    item = paths.unit_of(paths.CATALOG_FILES[kind].format(ns=ns, name=name))
+    unit = built[f"{kind}s"].get(item[1]) if item else None
+    if unit is None or unit.get("catalog") != ns:
+        return Refused(kind, name, file, ("the Lab did not read it as a unit of this catalog",))
+    if unit.get("blocked"):
+        return Refused(kind, name, file, blocked_reasons(unit), _code_of(unit))
+    try:
+        config = compose.config_json(compose.all_files([unit["file"]]), timeout=90, environ={**scrubbed, **ALL_PROFILES})
+    except (compose.ComposeError, ValueError) as error:
+        if compose.missing(str(error)):
+            raise Unavailable(COMPOSE_GONE) from None
+        return Refused(kind, name, file, (f"Cannot be read: {report.printable(str(error))[:200]}",))
+    profiled = gated(config)
+    if profiled:   # (read with every profile on, so that nothing of the unit is left unjudged)
+        return gated_refusal(kind, name, file, profiled)
+    where = os.path.realpath(os.path.join(real, *file.split("/")))
+    folder_here = "" if kind == "setup" else os.path.dirname(where)
+    # (the gateway as the file says it: the project clears one that N04 does not offer, and the unit still wants its token)
+    return Loaded(kind, name, file, folder_here, _realized(config, linked),
+                        tuple(sorted(unit.get("services") or ())), tuple(unit.get("tested") or ()),
+                        frozenset(engine.image_variables(built)), _resolver(folder, ns, needs, unit["file"], scrubbed),
+                        bool((unit.get("requires") or {}).get("license")
+                             or check._meta(inputs["raw"][unit["file"]]).get("gateway")
+                             or any(setting["required"] for setting in unit.get("settings") or ())))
 
 
 def _code_of(unit: dict) -> str:

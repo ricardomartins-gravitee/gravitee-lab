@@ -173,11 +173,7 @@ def _reseed_action(running, reason):
 def _runtime_actions(body, item, project, pid, value, rows, runtime):
     running, active = runtime["running"], runtime["on"]
     states = _states(rows, value, body.get("job")) if value else {}
-    changing = body.get("job") or {}
-    verb = changing.get("verb") if changing.get("key") == f"playground:{pid}" and not changing.get("done") else None
-    folded = [state for key, state in states.items() if not (value and value.get("initialized")
-              and key in value["oneshots"] and state["key"] == "absent")]
-    state = model.fold(folded, active, verb)
+    state = _runtime_state(body.get("job"), pid, value, states, active)
     unit = project["playgrounds"][pid]
     reason = _start_hold(body.get("wait"), value, unit)
     has_seed = unit.get("seed")
@@ -203,6 +199,14 @@ def _runtime_actions(body, item, project, pid, value, rows, runtime):
         item.update(links=[], tabs=[], services=[], apps=[])
         if item.get("terminal"):
             item["terminal"]["up"] = False
+
+
+def _runtime_state(job, pid, value, states, active):
+    changing = job or {}
+    verb = changing.get("verb") if changing.get("key") == f"playground:{pid}" and not changing.get("done") else None
+    folded = [state for key, state in states.items() if not (value and value.get("initialized")
+              and key in value["oneshots"] and state["key"] == "absent")]
+    return model.fold(folded, active, verb)
 
 
 def _runtime_links(body, item, project, pid, value, rows, states):

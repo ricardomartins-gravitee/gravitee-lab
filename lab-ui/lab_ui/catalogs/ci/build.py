@@ -169,6 +169,16 @@ def _build_parameters(build):
     return args, labels, target, ""
 
 
+def _build_paths_valid(context, build):
+    return isinstance(context, str) and "\x00" not in context and "\x00" not in str(build.get("dockerfile") or "")
+
+
+def _build_image(unit, name, image, local, nameless):
+    if local and nameless:
+        return local_tag(unit.key, name)
+    return image if isinstance(image, str) and IMAGE_NAME.fullmatch(image) else None
+
+
 def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeders: Tuple[Tuple[str, ...], str],
         known: Dict[str, str], local: bool = False) -> Tuple[Optional[Spec], List[Problem], Optional[Row]]:
     """(the spec, the findings, the row of what was left out) of a service of a unit that has a `build`. `local`: a service with no
@@ -177,19 +187,16 @@ def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeder
     build = service.get("build")
     image = service.get("image")
     context = build.get("context") or ""
-    seeder_images, seeder_dir = seeders
-    if not isinstance(context, str) or "\x00" in context or "\x00" in str(build.get("dockerfile") or ""):
+    if not _build_paths_valid(context, build):
         return None, [t18(where, name, 0)], Row(unit.key, name, str(image or ""), "refused", note="its context or Dockerfile is not a path")
     nameless = image is None or image == ""
-    if os.path.isabs(context) and os.path.realpath(context) == seeder_dir \
-            and ((isinstance(image, str) and repository(image) in seeder_images) or (local and nameless)):
+    if _lab_seed_build(context, image, seeders, local, nameless):
         return None, [], Row(unit.key, name, image if isinstance(image, str) else "", "skipped", note=SEEDER)   # the Lab's own code
     found: List[Problem] = [problem("BD02", where, 0, service=name, key=key) for key in trust.build_extras(build)]
     if found:
         return None, found, Row(unit.key, name, str(image or ""), "refused", note="a build key that is not accepted")
-    if local and nameless:
-        image = local_tag(unit.key, name)
-    elif not isinstance(image, str) or not IMAGE_NAME.fullmatch(image):
+    image = _build_image(unit, name, image, local, nameless)
+    if image is None:
         return None, [], Row(unit.key, name, "", "skipped", note="no image name to give the build")
     context, dockerfile, issue, refusal = _build_source(context, build, root)
     if refusal:
@@ -204,6 +211,12 @@ def one(unit: Loaded, name: str, service: dict, platform: str, root: str, seeder
     return Spec(unit.key, name, image, command, where, context, dockerfile, args, target, labels), [], None
 
 
+def _lab_seed_build(context, image, seeders, local, nameless):
+    seeder_images, seeder_dir = seeders
+    return (os.path.isabs(context) and os.path.realpath(context) == seeder_dir
+            and ((isinstance(image, str) and repository(image) in seeder_images) or (local and nameless)))
+
+
 def specs_of(units: Sequence[Loaded], platform: str, root: str, lab=None, only: Optional[str] = None,
              local: bool = False) -> Tuple[List[Spec], List[Problem], List[Row]]:
     """(the images to build, the findings of those that cannot be, the rows of those left out) for these units, on one platform.
@@ -215,21 +228,26 @@ def specs_of(units: Sequence[Loaded], platform: str, root: str, lab=None, only: 
     problems: List[Problem] = []
     rows: List[Row] = []
     known: Dict[str, str] = {}
+    for unit, name, service in _unit_builds(units):
+        spec, more, row = one(unit, name, service, platform, real, seeders, known, local)
+        problems += more
+        if row is not None:
+            rows.append(row)
+        if spec is not None and (only is None or app_of(spec.context) == only):
+            found.append(spec)
+        elif spec is not None:
+            rows.append(Row(spec.unit, spec.service, spec.image, "skipped", note=f"not the app {only}"))
+    return found, problems, rows
+
+
+def _unit_builds(units):
     for unit in units:
         services = unit.config.get("services") if isinstance(unit.config, dict) else None
         for name in unit.own:
             service = (services or {}).get(name)
             if not isinstance(service, dict) or not service.get("build"):
                 continue
-            spec, more, row = one(unit, name, service, platform, real, seeders, known, local)
-            problems += more
-            if row is not None:
-                rows.append(row)
-            if spec is not None and (only is None or app_of(spec.context) == only):
-                found.append(spec)
-            elif spec is not None:
-                rows.append(Row(spec.unit, spec.service, spec.image, "skipped", note=f"not the app {only}"))
-    return found, problems, rows
+            yield unit, name, service
 
 
 def app_of(context: str) -> str:

@@ -124,6 +124,17 @@ def _newer(versions, than, keys):
     return [order(versions[key]) for key in keys] > [order(than[key]) for key in keys]
 
 
+def _common_versions(keys, tags):
+    """The newest releases on each shared minor line, plus a pre-release when every image is on that line."""
+    lines = {key: newest(tags(key)) for key in keys}
+    common = set.intersection(*(set(releases) for releases, _ in lines.values()))
+    chosen = [{key: lines[key][0][line] for key in keys} for line in sorted(common)[-MINORS:]]
+    pres = [lines[key][1] for key in keys]
+    if all(pres) and len({pre[0][:2] for pre in pres}) == 1:
+        chosen.append(dict(zip(keys, pres)))
+    return chosen
+
+
 def candidates(unit, tags, follow=None):
     """The sets of versions to try a playground on: [{variable: version}], oldest first. `tags(variable)` gives the tag names of
     the image a version variable says; `follow`, the variables of Gravitee's images (None: every one)."""
@@ -133,21 +144,9 @@ def candidates(unit, tags, follow=None):
     asked = (unit.get("requires") or {}).get("images") or {}
     if any(key in asked and not _numbered(asked[key]) for key in keys):
         return []   # it asks a build of its own: only that build runs it
-    lines = {key: newest(tags(key)) for key in keys}
-    common = set.intersection(*(set(releases) for releases, _ in lines.values()))
-    chosen = [{key: lines[key][0][line] for key in keys} for line in sorted(common)[-MINORS:]]
-    pres = [lines[key][1] for key in keys]
-    if all(pres) and len({pre[0][:2] for pre in pres}) == 1:
-        chosen.append(dict(zip(keys, pres)))
+    chosen = _common_versions(keys, tags)
     numeric = _numeric(unit, set(keys))
-    have = {}
-    for found in numeric:
-        versions = _versions(found, set(keys))
-        if not all(key in versions for key in keys):
-            continue
-        line = _line_of(versions, keys)
-        if line not in have or _newer(versions, have[line], keys):
-            have[line] = versions
+    have = _tested_release_lines(numeric, keys)
     latest = numeric[-1] if numeric else {}
     carried = {key: str(value) for key, value in latest.items()
                if key not in keys and key[:-len("_REGISTRY")] + "_VERSION" not in keys}
@@ -161,6 +160,18 @@ def candidates(unit, tags, follow=None):
             continue
         sets.append({**{key: written(version) for key, version in versions.items()}, **extra, **carried})
     return sets
+
+
+def _tested_release_lines(numeric, keys):
+    have = {}
+    for found in numeric:
+        versions = _versions(found, set(keys))
+        if not all(key in versions for key in keys):
+            continue
+        line = _line_of(versions, keys)
+        if line not in have or _newer(versions, have[line], keys):
+            have[line] = versions
+    return have
 
 
 def followed(built):
@@ -191,16 +202,7 @@ def plan(built, ns=None, tags=None, warn=None, night=0, failed=None):
               if not paths.personal(uid) and (ns is None or unit.get("catalog") == ns)]
     turn = night % len(shared) if shared else 0
     for uid, unit in shared[turn:] + shared[:turn]:
-        hub = registries(unit, variables(unit, follow))
-
-        def listed(key, hub=hub):
-            return tags(built, key, hub.get(key[:-len("_VERSION")] + "_REGISTRY", "graviteeio"))
-        try:
-            found = candidates(unit, listed, follow)
-        except (OSError, ValueError, LookupError, RuntimeError) as error:
-            if warn:
-                warn(f"{unit['name']}: its versions could not be read ({' '.join(str(error).split())[:120]}): next night")
-            continue
+        found = _night_candidates(built, unit, tags, follow, warn)
         for versions in found:
             label = said(unit, versions, follow)
             if failed and failed(uid, label):
@@ -210,6 +212,19 @@ def plan(built, ns=None, tags=None, warn=None, night=0, failed=None):
     if len(jobs) > MAX_JOBS and warn:
         warn(f"{len(jobs)} sets to try: {MAX_JOBS} tonight, the rest the next nights")
     return jobs[:MAX_JOBS]
+
+
+def _night_candidates(built, unit, tags, follow, warn):
+    hub = registries(unit, variables(unit, follow))
+
+    def listed(key, hub=hub):
+        return tags(built, key, hub.get(key[:-len("_VERSION")] + "_REGISTRY", "graviteeio"))
+    try:
+        return candidates(unit, listed, follow)
+    except (OSError, ValueError, LookupError, RuntimeError) as error:
+        if warn:
+            warn(f"{unit['name']}: its versions could not be read ({' '.join(str(error).split())[:120]}): next night")
+        return []
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -313,6 +328,11 @@ def write(text, sets):
         raise ValueError("the keys of its x-gravitee are not indented by two spaces")
     if not body.endswith("\n"):
         body += "\n"
+    body = _tested_lines(body, sets)
+    return text[:start.end()] + body + text[end:]
+
+
+def _tested_lines(body, sets):
     found = TESTED.search(body)
     if found:
         block = found.group(0)
@@ -329,4 +349,4 @@ def write(text, sets):
         place = next((key.start() for key in keys if after and key.start() > after.start()), None)
         place = place if place is not None else len(body.rstrip("\n")) + 1
         body = body[:place] + _block(sets) + body[place:]
-    return text[:start.end()] + body + text[end:]
+    return body

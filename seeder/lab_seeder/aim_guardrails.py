@@ -89,6 +89,20 @@ def specs(quiet=True):
     return found.values()
 
 
+def _api_export_types():
+    apis = {}
+    for path in files("apim", "apis", suffixes=(".json",)):
+        export = load(path)
+        if not isinstance(export, dict) or not isinstance(export.get("api"), dict):
+            raise SeedError(f"{path.name}: an API export needs an api object")
+        api = export["api"]
+        name = api.get("name", path.name)
+        if not name_of(name):
+            raise SeedError(f"{path.name}: an API export needs a text name")
+        apis.setdefault(name, []).append(api.get("type"))
+    return apis
+
+
 def check():
     """Resolve proxy names from the same API exports APIM will seed, before any module writes."""
     wanted = specs()
@@ -96,17 +110,7 @@ def check():
         return
     if versions.variant("secure-guardrails") != "served":
         raise SeedError(f"Guardrails need {versions.where('secure-guardrails', 'served')}")
-    apis = {}
-    if any(proxies for _, _, proxies in wanted):
-        for path in files("apim", "apis", suffixes=(".json",)):
-            export = load(path)
-            if not isinstance(export, dict) or not isinstance(export.get("api"), dict):
-                raise SeedError(f"{path.name}: an API export needs an api object")
-            api = export["api"]
-            name = api.get("name", path.name)
-            if not name_of(name):
-                raise SeedError(f"{path.name}: an API export needs a text name")
-            apis.setdefault(name, []).append(api.get("type"))
+    apis = _api_export_types() if any(proxies for _, _, proxies in wanted) else {}
     for path, _, proxies in wanted:
         for name in proxies:
             if apis.get(name) != ["LLM_PROXY"]:

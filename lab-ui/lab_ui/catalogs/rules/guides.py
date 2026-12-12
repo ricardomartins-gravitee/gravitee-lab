@@ -88,6 +88,19 @@ def _raw_end(line: str) -> Tuple[bool, Optional["re.Pattern"]]:
     return False, None
 
 
+def _mask_markdown_line(line):
+    """Mask code in a Markdown line and identify the block it starts."""
+    fence = _starts_fence(line)
+    if fence:
+        return " " * len(line), fence, False, None
+    raw_html, until = _raw_end(line)
+    if raw_html:
+        return line, None, False, until
+    if _BLOCK.match(line):
+        return line, None, True, None
+    return (_blank_spans(line) if "`" in line else line), None, False, None
+
+
 def mask(text: str) -> str:
     """The text with fenced code and inline code replaced by blanks (line feeds kept), so that what is left is what a renderer
     reads as Markdown and HTML. A fence opens on a line of at most three blanks, three or more backticks or tildes (a backtick
@@ -114,17 +127,11 @@ def mask(text: str) -> str:
             in_html = False
             out.append(line)
             continue
-        if not in_html:
-            if opened := _starts_fence(line):
-                fence = opened
-                out.append(" " * len(line))
-                continue
-            started, until = _raw_end(line)
-            if started:
-                out.append(line)   # raw HTML: nothing in it is code
-                continue
-            in_html = bool(_BLOCK.match(line))
-        out.append(_blank_spans(line) if "`" in line and not in_html else line)
+        if in_html:
+            out.append(line)
+            continue
+        masked, fence, in_html, until = _mask_markdown_line(line)
+        out.append(masked)
     return "\n".join(out)
 
 
@@ -404,6 +411,15 @@ def _inline_findings(masked, judge):
             yield match.start(), code, fields
 
 
+def _scan_findings(masked, judge):
+    for kind, offset, value in scan(masked):
+        if kind == "html":
+            yield offset, "GD03", {"what": value}
+            continue
+        for code, fields in judge(kind, value):
+            yield offset, code, fields
+
+
 def check_markdown(path: str, text: str, files: Set[str], folders: Set[str]) -> List[Problem]:
     """GD01 to GD05 for one Markdown file. The inline links are judged one target at a time, and only those with something to
     say are found again to give their line, so a file with half a million links takes the time of reading it."""
@@ -431,12 +447,8 @@ def check_markdown(path: str, text: str, files: Set[str], folders: Set[str]) -> 
 
     for offset, code, fields in _inline_findings(masked, judge):
         add(code, 0 if code == "GD05" else line_of(offsets, offset), fields)
-    for kind, offset, value in scan(masked):
-        if kind == "html":
-            add("GD03", line_of(offsets, offset), {"what": value})
-            continue
-        for code, fields in judge(kind, value):
-            add(code, 0 if code == "GD05" else line_of(offsets, offset), fields)
+    for offset, code, fields in _scan_findings(masked, judge):
+        add(code, 0 if code == "GD05" else line_of(offsets, offset), fields)
     return sorted(found, key=lambda each: (each.line, each.code, each.message))
 
 

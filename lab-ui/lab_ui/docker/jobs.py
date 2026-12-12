@@ -287,21 +287,24 @@ class Job:
             for stage in self._stages:
                 if stage.began is None or stage.began > asked:
                     continue
-                for unit, how in stage.how.items():
-                    if unit[0] != "Container":
-                        continue
-                    step = steps.get(unit[1], "absent")
-                    if how == "stop":
-                        live = 1 if step in GONE else 0
-                    elif min(stage.ran.get(unit, NEVER), stage.ended or NEVER) <= asked:
-                        live = LIVE.get(step, 0)
-                    else:
-                        continue
-                    stage.done[unit] = max(stage.done[unit], live)
+                self._observe_stage(stage, steps, asked)
             self._measure()
             if self.ok and not self.settled and asked >= self._finished:
                 self.settled = not any(unit[0] == "Container" and done < 1 and steps.get(unit[1]) in ON_ITS_WAY
                                        for stage in self._stages for unit, done in stage.done.items())
+
+    def _observe_stage(self, stage, steps, asked):
+        for unit, how in stage.how.items():
+            if unit[0] != "Container":
+                continue
+            step = steps.get(unit[1], "absent")
+            if how == "stop":
+                live = 1 if step in GONE else 0
+            elif min(stage.ran.get(unit, NEVER), stage.ended or NEVER) <= asked:
+                live = LIVE.get(step, 0)
+            else:
+                continue
+            stage.done[unit] = max(stage.done[unit], live)
 
     def _stuck(self, steps, asked):
         """Ends the command that runs when a container that Compose waits for is in an issue STUCK seconds after it went
@@ -481,18 +484,24 @@ class Job:
         over, refused, buildable = threading.Event(), [], set()
         threading.Thread(target=self._watch, args=(process, over), daemon=True).start()
         try:
-            for line in process.stdout:
-                self._heard = time.monotonic()
-                event = _event(line) if pull else None
-                if event is not None:
-                    self._pulled(event, lenient, refused, buildable)
-                elif not (lenient or LAYER_PROGRESS.match(line)):
-                    self._printed(line)   # first: a line in the output is one the job took in
-                    self.lines.append(line.rstrip("\n"))
+            self._read_command_lines(process, pull, lenient, refused, buildable)
             code = compose.wait(process)
         finally:
             over.set()
             compose.release(process)
+        self._check_command_result(process, code, start, lenient, refused, buildable)
+
+    def _read_command_lines(self, process, pull, lenient, refused, buildable):
+        for line in process.stdout:
+            self._heard = time.monotonic()
+            event = _event(line) if pull else None
+            if event is not None:
+                self._pulled(event, lenient, refused, buildable)
+            elif not (lenient or LAYER_PROGRESS.match(line)):
+                self._printed(line)   # first: a line in the output is one the job took in
+                self.lines.append(line.rstrip("\n"))
+
+    def _check_command_result(self, process, code, start, lenient, refused, buildable):
         why = self._why
         if why and why[0] is process and not self._canceled:
             raise JobFailed(why[1])
@@ -627,12 +636,16 @@ class Jobs:
                     return None
                 login = None if job.canceled else job.login()
                 return {"id": job.id, "verb": job.verb, "error": job.error(), "login": login}
-            if job.done and job.ok is False and job.verb == "stop" and (job.key or "").split(":")[0] in paths.KINDS \
-                    and [kind, uid] in job.changes["stop"]:
+            if _failed_related_stop(job, kind, uid):
                 return {"id": job.id, "verb": "stop", "error": job.error(), "login": None}
             if job.ok and [kind, uid] in job.changes["start"] + job.changes["stop"]:
                 return None
         return None
+
+
+def _failed_related_stop(job, kind, uid):
+    return job.done and job.ok is False and job.verb == "stop" and (job.key or "").split(":")[0] in paths.KINDS \
+            and [kind, uid] in job.changes["stop"]
 
 
 JOBS = Jobs()

@@ -277,35 +277,39 @@ def _license(text: str, spdx: str) -> bool:
     return all(phrase in folded for phrase in FINGERPRINTS[spdx.lower()])
 
 
+def _text_problems(path: str, data: bytes) -> List[Problem]:
+    found: List[Problem] = []
+    text = text_of(data)
+    binary = is_binary(data)
+    name = basename(path)
+    if not text.isascii() and not (binary and garbled(text)):
+        hit = INVISIBLE.search(text, 1 if text.startswith("\U0000feff") else 0)
+        if hit:
+            found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
+    if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
+        found.append(problem(RULES, "ST12", path))
+    if name == ".gitattributes":
+        lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
+        if lfs:
+            found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
+    return found
+
+
 def _contents(tree, entries, ctx: Context) -> List[Problem]:
     """The rules that read a file's content: ST11, ST12, ST16, ST18 and ST19."""
     found: List[Problem] = []
     for entry in entries:
         if entry.mode not in REGULAR:
             continue
-        path, name = entry.path, basename(entry.path)
+        path = entry.path
         small = entry.size <= read_limit(path)
         data = tree.read(path, read_limit(path) if small else HEAD)
         if data is None:
             continue
         if program(data[:HEAD]):
             found.append(problem(RULES, "ST16", path))
-            continue
-        if not small:
-            continue
-        text = text_of(data)
-        binary = is_binary(data)
-        if not text.isascii() and not (binary and garbled(text)):
-            hit = INVISIBLE.search(text, 1 if text.startswith("\U0000feff") else 0)
-            if hit:
-                found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
-        if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
-            found.append(problem(RULES, "ST12", path))
-        if name != ".gitattributes":
-            continue
-        lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
-        if lfs:
-            found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
+        elif small:
+            found.extend(_text_problems(path, data))
     spdx = ctx.meta("license")
     if spdx and spdx.lower() in FINGERPRINTS and tree.exists("LICENSE"):
         data = tree.read("LICENSE", 256 * 1024)
@@ -355,6 +359,20 @@ def _x_gravitee_name(text: str) -> Optional[Tuple[str, int]]:
     return scalar(value), line
 
 
+def _name_problem(path, kind, folder, data):
+    named = _x_gravitee_name(text_of(data)) if data is not None else None
+    if named is None:
+        return None
+    name, line = named
+    wanted = paths.slug(name)
+    if not wanted or wanted == folder:
+        return None
+    shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
+    place = path if kind == "setup" else f"{kind}s/{folder}"
+    return problem(RULES, "ST23", path, line, template=MORE["ST23"][0] if kind == "setup" else None,
+                   name=shown, folder=place, slug=wanted)
+
+
 def _named(tree, entries) -> List[Problem]:
     """ST23: the folder of an add-on or a playground, or the file of a setup, is its `x-gravitee.name` as `paths.slug` writes it
     (lower case, every run of characters other than a-z and 0-9 one dash, no dash at either end). A unit whose
@@ -369,18 +387,8 @@ def _named(tree, entries) -> List[Problem]:
             continue
         if not _UNIT_NAME.fullmatch(folder):
             continue
-        data = tree.read(entry.path, TEXT_LIMIT)
-        named = _x_gravitee_name(text_of(data)) if data is not None else None
-        if named is None:
-            continue
-        name, line = named
-        wanted = paths.slug(name)   # the one rule the Lab UI also names a new item by
-        if not (wanted and wanted != folder):
-            continue
-        shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
-        place = entry.path if kind == "setup" else f"{kind}s/{folder}"
-        found.append(problem(RULES, "ST23", entry.path, line, template=MORE["ST23"][0] if kind == "setup" else None,
-                             name=shown, folder=place, slug=wanted))
+        if finding := _name_problem(entry.path, kind, folder, tree.read(entry.path, TEXT_LIMIT)):
+            found.append(finding)
     return found
 
 

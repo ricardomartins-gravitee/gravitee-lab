@@ -82,45 +82,49 @@ class _Elsewhere(Exception):
     """A redirect to an origin that is neither the declared one nor on this machine: it is not asked."""
 
 
+def _response_headers(url):
+    """Read the status and headers of one request, always closing the connection."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as error:   # a port out of range, a bracket left open
+        raise OSError(NOWHERE) from error
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise OSError(NOWHERE)
+    connect = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = connect(parts.hostname, port, timeout=TIMEOUT)
+    try:
+        connection.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
+                           headers={"Accept": "text/html", "User-Agent": "GraviteeLabUI"})
+        response = connection.getresponse()
+        return response.status, response.msg
+    except http.client.HTTPException as error:   # what is not HTTP at all: not a UI that answers
+        raise OSError(str(error)) from error
+    # A host name that is none, as in "a..b". Not every ValueError: an untrusted certificate is one, and look() reads it
+    except UnicodeError as error:
+        raise OSError(NOWHERE) from error
+    finally:
+        connection.close()
+
+
 def _get(url):
     """(status, the address that answered, its headers) of a GET, at most REDIRECTS redirects followed; a UI that sends
     the page further does not answer, and one to another origin that is not on this machine (trust.local_address) raises
     _Elsewhere. The body is never read. What cannot be asked, or does not answer in time, raises OSError."""
     declared, hops = frames.origin(url), 0
     while True:
+        status, headers = _response_headers(url)
+        if status not in MOVED or not headers.get("Location"):
+            return status, url, headers
+        if hops == REDIRECTS:
+            raise OSError(TOO_FAR)
         try:
-            parts = urlsplit(url)
-            port = parts.port
-        except ValueError as error:   # a port out of range, a bracket left open
+            url = urljoin(url, headers["Location"])
+        except ValueError as error:   # an address that is none: a bracket left open
             raise OSError(NOWHERE) from error
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise OSError(NOWHERE)
-        connect = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        connection = connect(parts.hostname, port, timeout=TIMEOUT)
-        try:
-            connection.request("GET", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""),
-                               headers={"Accept": "text/html", "User-Agent": "GraviteeLabUI"})
-            response = connection.getresponse()
-            status, headers = response.status, response.msg
-        except http.client.HTTPException as error:   # what is not HTTP at all: not a UI that answers
-            raise OSError(str(error)) from error
-        # A host name that is none, as in "a..b". Not every ValueError: an untrusted certificate is one, and look() reads it
-        except UnicodeError as error:
-            raise OSError(NOWHERE) from error
-        finally:
-            connection.close()
-        if status in MOVED and headers.get("Location"):
-            if hops == REDIRECTS:
-                raise OSError(TOO_FAR)
-            try:
-                url = urljoin(url, headers["Location"])
-            except ValueError as error:   # an address that is none: a bracket left open
-                raise OSError(NOWHERE) from error
-            if frames.origin(url) not in (None, declared) and not trust.local_address(url):   # None: NOWHERE, above
-                raise _Elsewhere
-            hops += 1
-            continue
-        return status, url, headers
+        if frames.origin(url) not in (None, declared) and not trust.local_address(url):   # None: NOWHERE in _response_headers
+            raise _Elsewhere
+        hops += 1
 
 
 def _why(error):

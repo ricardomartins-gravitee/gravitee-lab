@@ -158,11 +158,14 @@ class Fetcher:
             return 0, None, Answer(0, "no answer: the name does not resolve")
         if not found or not all(is_public(each) for each in found):
             return 0, None, Answer(0, "the address is not on the public network", False)
+        return self._request(parts, name, port, found[0], method)
+
+    def _request(self, parts, name, port, address, method):
         # Encoded as a browser does: http.client refuses a request line that is not ASCII. An escape already there stays
         path = quote((parts.path or "/") + (f"?{parts.query}" if parts.query else ""), safe="/%:@!$&'()*+,;=?")
         sock = None
         try:
-            sock = self.connect((found[0], port), self.timeout)
+            sock = self.connect((address, port), self.timeout)
             if parts.scheme == "https":
                 sock = self.wrap(sock, name)
             sock.settimeout(self.timeout)

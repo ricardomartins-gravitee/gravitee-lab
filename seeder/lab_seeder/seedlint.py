@@ -641,17 +641,20 @@ def _portal_assets(folder, given, rendered, says):
                 says(theme, f"assets.{_brief(what)} {_brief(asset)} weighs more than {SMALL // 1024} KB")
 
 
-def says_about_subscription(path, where, sub, plan, says):
-    """What the platform refuses of a subscription to this plan, from its file."""
-    pushes = plan.get("mode") == "PUSH"
-    configuration = sub.get("consumerConfiguration")
+def _consumer_problems(configuration, pushes):
     if pushes and not configuration:
-        says(path, f"{where}: a push plan needs a consumerConfiguration")
+        yield "a push plan needs a consumerConfiguration"
     if configuration and not pushes:
-        says(path, f"{where}: only a push plan takes a consumerConfiguration")
+        yield "only a push plan takes a consumerConfiguration"
     token = ((configuration or {}).get("entrypointConfiguration") or {}).get("auth", {}).get("token")
     if token is not None and not (isinstance(token, dict) and token.get("value")):
-        says(path, f"{where}: the token of a webhook is an object, token: {{value: ...}}")
+        yield "the token of a webhook is an object, token: {value: ...}"
+
+
+def says_about_subscription(path, where, sub, plan, says):
+    """What the platform refuses of a subscription to this plan, from its file."""
+    for why in _consumer_problems(sub.get("consumerConfiguration"), plan.get("mode") == "PUSH"):
+        says(path, f"{where}: {why}")
     if sub.get("pending") and plan.get("validation") != "MANUAL":
         says(path, f"{where}: a subscription stays pending only on a plan that validates by hand")
     if sub.get("pending") and sub.get("apiKey"):
@@ -667,14 +670,7 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
-def studio_problems(spec):
-    """What the seed or the platform refuses of a studio's file (seed/aim/studios), read as the seed reads it: its protocol
-    versions (aim_proxies.protocol_versions), its primary owner, its upstream authentication, the shape of its `categories`,
-    its custom `flows`, its `authorization` and its `subscriptions`: what aim_proxies.read_subscriptions refuses, then the
-    plan each names, which its file holds: the `plan` of a studio made in one go, or the plan of the agents (JWT) of one
-    built in steps (`access`), whose registration plan is closed."""
-    if not isinstance(spec, dict):
-        return []
+def _studio_definition_problems(spec):
     given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
     found = [] if len(given) == 1 else [f"it gives {' or '.join(aim_proxies.VERSION_KEYS)}, one of the two"]
     if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
@@ -700,27 +696,26 @@ def studio_problems(spec):
         aim_proxies.read_authorization(spec, spec.get("name"))
     except common.SeedError as e:
         found.append(str(e))
-    listed = spec.get("subscriptions")
-    if listed is None:   # no `subscriptions`, or `subscriptions:` with nothing under it, which the seed reads as none
-        return found
-    if not isinstance(listed, list) or not all(isinstance(sub, dict) for sub in listed):
-        return [*found, "subscriptions is a list of {application, plan, apiKey}"]
-    for sub in listed:
-        unknown = sorted(set(sub) - set(aim_proxies.SUBSCRIPTION_KEYS), key=str)
-        if unknown:
-            found.append(f"subscriptions: {_brief(', '.join(map(str, unknown)))} is not a key of a subscription "
-                         f"({', '.join(aim_proxies.SUBSCRIPTION_KEYS)})")
-        if not (isinstance(sub.get("application"), str) and sub["application"]):
-            found.append("subscriptions: each names its application")
-        elif "plan" in sub and not (isinstance(sub["plan"], str) and sub["plan"]):
-            found.append(f"subscriptions: the plan of {_brief(sub['application'])} is the name of a plan of the studio")
-        elif "apiKey" in sub and not isinstance(sub["apiKey"], str):
-            found.append(f"subscriptions: the apiKey of {_brief(sub['application'])} is read as {type(sub['apiKey']).__name__}, "
-                         "not as text: quote the variable in the file, '${NAME}'")
-        elif "apiKey" in sub and not sub["apiKey"]:
-            found.append(f"subscriptions: the apiKey of {_brief(sub['application'])} is empty")
-    if found:
-        return found
+    return found
+
+
+def _studio_subscription_problems(sub):
+    unknown = sorted(set(sub) - set(aim_proxies.SUBSCRIPTION_KEYS), key=str)
+    if unknown:
+        yield (f"subscriptions: {_brief(', '.join(map(str, unknown)))} is not a key of a subscription "
+               f"({', '.join(aim_proxies.SUBSCRIPTION_KEYS)})")
+    if not (isinstance(sub.get("application"), str) and sub["application"]):
+        yield "subscriptions: each names its application"
+    elif "plan" in sub and not (isinstance(sub["plan"], str) and sub["plan"]):
+        yield f"subscriptions: the plan of {_brief(sub['application'])} is the name of a plan of the studio"
+    elif "apiKey" in sub and not isinstance(sub["apiKey"], str):
+        yield (f"subscriptions: the apiKey of {_brief(sub['application'])} is read as {type(sub['apiKey']).__name__}, "
+               "not as text: quote the variable in the file, '${NAME}'")
+    elif "apiKey" in sub and not sub["apiKey"]:
+        yield f"subscriptions: the apiKey of {_brief(sub['application'])} is empty"
+
+
+def _studio_plan_problems(spec, listed):
     if "access" in spec:
         plan_name, security = _mapping(_mapping(spec["access"]).get("agents")).get("name"), "JWT"
     else:
@@ -728,17 +723,36 @@ def studio_problems(spec):
         plan_name, security = plan.get("name"), _mapping(plan.get("security")).get("type")
     if not isinstance(plan_name, str) or not plan_name.strip():
         return ["subscriptions: the plan must have a name"]
-    plans = {plan_name: security}
+    found = []
     for sub in listed:
         where = f"subscriptions: {_brief(sub['application'])}"
-        name = sub.get("plan", next(iter(plans)))
-        if name not in plans:
+        name = sub.get("plan", plan_name)
+        if name != plan_name:
             found.append(f"{where}: {_brief(name, quoted=True)} is no plan of the studio that takes subscriptions")
-        elif plans[name] in ("KEYLESS", "KEY_LESS"):   # a studio's plan says KEYLESS (Agent Management), an API's KEY_LESS
+        elif security in ("KEYLESS", "KEY_LESS"):   # a studio's plan says KEYLESS (Agent Management), an API's KEY_LESS
             found.append(f"{where}: a keyless plan takes no subscription")
-        elif sub.get("apiKey") and plans[name] != "API_KEY":
+        elif sub.get("apiKey") and security != "API_KEY":
             found.append(f"{where}: an apiKey needs a plan with API keys")
     return found
+
+
+def studio_problems(spec):
+    """What the seed or the platform refuses of a studio's file (seed/aim/studios), read as the seed reads it: its protocol
+    versions (aim_proxies.protocol_versions), its primary owner, its upstream authentication, the shape of its `categories`,
+    its custom `flows`, its `authorization` and its `subscriptions`: what aim_proxies.read_subscriptions refuses, then the
+    plan each names, which its file holds: the `plan` of a studio made in one go, or the plan of the agents (JWT) of one
+    built in steps (`access`), whose registration plan is closed."""
+    if not isinstance(spec, dict):
+        return []
+    found = _studio_definition_problems(spec)
+    listed = spec.get("subscriptions")
+    if listed is None:   # no `subscriptions`, or `subscriptions:` with nothing under it, which the seed reads as none
+        return found
+    if not isinstance(listed, list) or not all(isinstance(sub, dict) for sub in listed):
+        return [*found, "subscriptions is a list of {application, plan, apiKey}"]
+    for sub in listed:
+        found.extend(_studio_subscription_problems(sub))
+    return found or _studio_plan_problems(spec, listed)
 
 
 # --- One playground, and a folder of them -----------------------------------------------

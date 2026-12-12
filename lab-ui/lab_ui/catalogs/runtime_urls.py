@@ -43,6 +43,29 @@ def _mount(kind, source, target, readonly=False):
     return ["--mount", value.getvalue()]
 
 
+def _relocation_mounts(service, project, root):
+    mounts = []
+    for mount in service.get("volumes", []):
+        kind = mount["type"]
+        source = mount.get("source", "")
+        if kind == "volume":
+            source = project + "_" + source
+            spec = storage.inspect("volume", [source])[0]
+            if (spec.get("Labels") or {}).get(storage.PROJECT) != project:
+                raise ValueError("URL relocation requires the clone's own storage")
+        elif kind == "bind":
+            if not Path(source).resolve().is_relative_to(root):
+                raise ValueError("URL relocation requires the clone's own files")
+        elif kind == "tmpfs":
+            mounts += ["--tmpfs", mount["target"]]
+            continue
+        else:
+            raise ValueError("This storage cannot be used for URL relocation")
+        mounts += _mount(kind, source, mount["target"], mount.get("read_only", False))
+    mounts += _mount("bind", str(paths.ROOT / "lab-ui/clone"), "/gravitee-lab-clone", True)
+    return mounts
+
+
 def relocate(config, target, mapping, execute):
     """Run declared hooks after source writers resume, on copied mounts only."""
     root, project = independent.folder(target).resolve(), independent.name(target)
@@ -52,25 +75,7 @@ def relocate(config, target, mapping, execute):
         if hook is None:
             continue
         hook = command(hook)
-        mounts = []
-        for mount in service.get("volumes", []):
-            kind = mount["type"]
-            source = mount.get("source", "")
-            if kind == "volume":
-                source = project + "_" + source
-                spec = storage.inspect("volume", [source])[0]
-                if (spec.get("Labels") or {}).get(storage.PROJECT) != project:
-                    raise ValueError("URL relocation requires the clone's own storage")
-            elif kind == "bind":
-                if not Path(source).resolve().is_relative_to(root):
-                    raise ValueError("URL relocation requires the clone's own files")
-            elif kind == "tmpfs":
-                mounts += ["--tmpfs", mount["target"]]
-                continue
-            else:
-                raise ValueError("This storage cannot be used for URL relocation")
-            mounts += _mount(kind, source, mount["target"], mount.get("read_only", False))
-        mounts += _mount("bind", str(paths.ROOT / "lab-ui/clone"), "/gravitee-lab-clone", True)
+        mounts = _relocation_mounts(service, project, root)
         environment = [word for name, value in service.get("environment", {}).items() if value is not None
                        for word in ("--env", name + "=" + str(value))]
         args = ["docker", "create", "--network", "none", "--security-opt", "no-new-privileges", "--pull", "never",

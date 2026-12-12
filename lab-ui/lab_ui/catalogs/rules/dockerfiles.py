@@ -275,6 +275,19 @@ def _keyword_of(item):
     return item.keyword, item.rest
 
 
+def _check_stage_instruction(keyword, rest, line, stages, users, variables, add):
+    if keyword == "ADD":
+        _check_add(rest, line, variables, add)
+    elif keyword == "RUN":
+        _check_run(rest, line, add)
+    elif keyword in ("ENV", "ARG"):
+        _check_variables(keyword, rest, line, variables, add)
+    elif keyword == "COPY":
+        _check_copy(rest, line, stages, add)
+    elif keyword == "USER" and users:
+        users[-1] = _user(rest)
+
+
 def check_text(path: str, text: str) -> List[Problem]:
     """DF01 to DF05 and DF21 to DF24 for the text of one Dockerfile."""
     found: List[Problem] = []
@@ -302,16 +315,8 @@ def check_text(path: str, text: str) -> List[Problem]:
             started = True
             if _stage_base(rest, line, stages, users, args, add):
                 last = line
-        elif keyword == "ADD":
-            _check_add(rest, line, variables, add)
-        elif keyword == "RUN":
-            _check_run(rest, line, add)
-        elif keyword in ("ENV", "ARG"):
-            _check_variables(keyword, rest, line, variables, add)
-        elif keyword == "COPY":
-            _check_copy(rest, line, stages, add)
-        elif keyword == "USER" and users:
-            users[-1] = _user(rest)
+            continue
+        _check_stage_instruction(keyword, rest, line, stages, users, variables, add)
     if users and users[-1] in ("", *_ROOT):
         found.append(problem(RULES, "DF23", path, last))
     return found

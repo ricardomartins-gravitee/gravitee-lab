@@ -215,24 +215,25 @@ def render(problems: Sequence[Problem], fmt: str = "text", checked: Iterable[str
     return as_text(problems, checked, skipped, verbose, header)
 
 
+def _summary_intro(found, command, skipped):
+    command = printable(command).replace("`", "")
+    said = [plural(found[severity], singular) for severity, singular in ((ERROR, "problem"), (WARNING, "warning"))
+            if found[severity]]
+    if said:
+        return f"{' and '.join(said)} to look at. To see them on your machine, run `{command}`."
+    if skipped:
+        return (f"Nothing is wrong, but {plural(len(skipped), 'check')} did not run. To run them on your machine, "
+                f"run `{command}`.")
+    return "All good."
+
+
 def summary(problems: Sequence[Problem], command: str, skipped: Sequence[str] = (), title: str = "") -> str:
     """The Markdown of `$GITHUB_STEP_SUMMARY`. The first line says how many things are wrong and the one command that
     reproduces them; then a table of every finding up to SUMMARY_ROWS (the log has the rest); then what was not checked."""
     shown = ordered(problems, False)
     found = counts(shown)
-    wrong = found[ERROR] + found[WARNING]
     heading = f"### {_cell(title)}\n\n" if title else ""
-    if wrong:
-        said = [plural(found[ERROR], "problem")] if found[ERROR] else []
-        if found[WARNING]:
-            said.append(plural(found[WARNING], "warning"))
-        first = f"{' and '.join(said)} to look at. To see them on your machine, run `{printable(command).replace('`', '')}`."
-    elif skipped:
-        first = f"Nothing is wrong, but {plural(len(skipped), 'check')} did not run. To run them on your machine, " \
-                f"run `{printable(command).replace('`', '')}`."
-    else:
-        first = "All good."
-    lines = [heading + first]
+    lines = [heading + _summary_intro(found, command, skipped)]
     if shown:
         lines += ["", "| | Where | Code | What to change |", "|---|---|---|---|"]
         for problem in shown[:SUMMARY_ROWS]:

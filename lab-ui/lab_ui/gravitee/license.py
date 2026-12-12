@@ -104,6 +104,21 @@ def decode(text):
     return features, _signed(features, blobs)
 
 
+def _model_entry(body, indent, entries, entry, items, anchors):
+    if body.startswith("- "):
+        if items is not None:
+            value = body[2:].strip()
+            items.extend(anchors.get(value[1:], []) if value.startswith("*") else [value])
+    elif indent <= 4 and body.endswith(":"):
+        entry = body[:-1]
+    elif entry and ":" in body:
+        anchor = body.partition(":")[2].strip()
+        items = entries.setdefault(entry, [])
+        if anchor.startswith("&"):
+            anchors[anchor[1:]] = items
+    return entry, items
+
+
 def parse_model(text):
     """license-model.yml: {"packs": {pack: [features]}, "tiers": {tier: [packs]}}, with its &anchors and *aliases."""
     model, anchors, section, entry, items = {"packs": {}, "tiers": {}}, {}, None, None, None
@@ -114,17 +129,8 @@ def parse_model(text):
         indent, body = len(code) - len(code.lstrip()), code.strip()
         if indent == 0:
             section = body.rstrip(":") if body.rstrip(":") in model else None
-        elif section and body.startswith("- "):
-            value = body[2:].strip()
-            if items is not None:
-                items.extend(anchors.get(value[1:], []) if value.startswith("*") else [value])
-        elif section and body.endswith(":") and indent <= 4:
-            entry = body[:-1]
-        elif section and entry and ":" in body:
-            anchor = body.partition(":")[2].strip()
-            items = model[section].setdefault(entry, [])
-            if anchor.startswith("&"):
-                anchors[anchor[1:]] = items
+        elif section:
+            entry, items = _model_entry(body, indent, model[section], entry, items, anchors)
     return model
 
 

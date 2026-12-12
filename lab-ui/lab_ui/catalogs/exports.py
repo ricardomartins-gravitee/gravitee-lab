@@ -573,13 +573,10 @@ def _reuse(folder: Path, top):
     item when its catalog has it under the same name. Answers [{name, catalog}] of the items reused."""
     table, gone, needed, reused = [], [], {}, []
     for one in _said_origins(folder):
-        kind, item, ns = one.get("kind"), one.get("item"), one.get("catalog")
-        if kind not in ("addon", "setup", "playground") or not paths.is_default(item) or not (isinstance(ns, str) and NS.fullmatch(ns)):
+        source = _reusable_origin(folder, one)
+        if source is None:
             continue
-        entry, rel = registry.entry(ns), _rel(kind, item)
-        url = _address(ns) if entry and entry.get("kind") == "git" else None
-        if url is None or item not in registry.units_of(ns).get(kind, ()) or not (folder / rel).exists():
-            continue
+        _, item, ns, rel, url = source
         held = registry.lock_of(ns)
         needed[ns] = (ns, str(held.get("name") or ns), url, _least(held.get("version")))
         table.append((f"{paths.CATALOGS_DIR}/{top}/{rel}", f"{paths.CATALOGS_DIR}/{ns}/{rel}"))
@@ -595,6 +592,17 @@ def _reuse(folder: Path, top):
         root = next((one for one, rel in zip(reused, gone) if rel.startswith("playgrounds/")), reused[0])
         raise CatalogError("already_here", f"{root['name']} is already in this Lab, from {root['catalog']}.", 409)
     return reused
+
+
+def _reusable_origin(folder, one):
+    kind, item, ns = one.get("kind"), one.get("item"), one.get("catalog")
+    if kind not in ("addon", "setup", "playground") or not paths.is_default(item) or not (isinstance(ns, str) and NS.fullmatch(ns)):
+        return None
+    entry, rel = registry.entry(ns), _rel(kind, item)
+    url = _address(ns) if entry and entry.get("kind") == "git" else None
+    if url is None or item not in registry.units_of(ns).get(kind, ()) or not (folder / rel).exists():
+        return None
+    return kind, item, ns, rel, url
 
 
 def _repoint_reused(folder, top, gone, table):

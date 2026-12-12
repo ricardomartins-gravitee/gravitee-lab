@@ -241,16 +241,21 @@ def _bundled(project, target):
     for service, (found, failed) in zip(target["services"], answers):
         if found is None:
             if error is None:
-                (rc, err), image = failed, services[service]["image"]
-                lines = [line.removeprefix("docker: ").strip() for line in err.splitlines()
-                         if line.strip() and not line.lstrip().startswith(("Run 'docker", "See 'docker"))]   # not hints
-                plain = compose.unread(image, err)
-                error = plain or "Bundled plugins unknown: " + (lines[-1] if lines else f"exit code {rc}")
-                pull = image if plain == f"{image} is not pulled" else None
+                error, pull = _bundled_failure(failed, services[service]["image"])
             continue
         for name, info in found.items():
             bundled.setdefault(name, {})[service] = info
     return bundled, error, pull
+
+
+def _bundled_failure(failed, image):
+    rc, err = failed
+    lines = [line.removeprefix("docker: ").strip() for line in err.splitlines()
+             if line.strip() and not line.lstrip().startswith(("Run 'docker", "See 'docker"))]   # not hints
+    plain = compose.unread(image, err)
+    error = plain or "Bundled plugins unknown: " + (lines[-1] if lines else f"exit code {rc}")
+    pull = image if plain == f"{image} is not pulled" else None
+    return error, pull
 
 
 def _installed(project, target):
@@ -335,8 +340,7 @@ def _download(job, folder, plugin, version):
             break
         except BaseException as error:
             part.unlink(missing_ok=True)
-            said = error if isinstance(error, JobFailed) or not isinstance(error, Exception) else \
-                JobFailed(f"{version['file']}: {_unsaved(error, folder) or web_error(error, SITE)}")
+            said = _download_failure(error, version, folder)
             if job.canceled or attempt == DOWNLOAD_TRIES or not _transient(error):
                 if said is error:
                     raise
@@ -345,6 +349,11 @@ def _download(job, folder, plugin, version):
             time.sleep(2 ** attempt)
     job.lines.append("  SHA-1 verified" if expected else "  No published checksum")
     return part
+
+
+def _download_failure(error, version, folder):
+    return error if isinstance(error, JobFailed) or not isinstance(error, Exception) else \
+        JobFailed(f"{version['file']}: {_unsaved(error, folder) or web_error(error, SITE)}")
 
 
 def _unsaved(error, folder):
@@ -562,13 +571,7 @@ def install_steps(project, product, names):
     waits.update(awaited(services, images=[services[name]["image"] for name in pulls]))
 
     def install(job):
-        found = present
-        if found["bundled_error"]:   # an answer without them was not kept: read again once pulled
-            if pulls:
-                job.exec([*COMPOSE, "pull", *pulls])
-            found = installed(project, product, here)
-            if found["bundled_error"]:
-                raise JobFailed(found["bundled_error"])
+        found = _inspect_for_install(job, project, product, here, present, pulls)
         missing = _missing(found, names)
         for name in sorted(set(maybe) - set(missing)):   # the images bring it
             job.unit(("Download", name), 1)
@@ -586,6 +589,17 @@ def install_steps(project, product, names):
         _change(job, ROOT / target["folder"], picked, then=[unload])
 
     return [install], stopped, waits
+
+
+def _inspect_for_install(job, project, product, here, present, pulls):
+    found = present
+    if found["bundled_error"]:   # an answer without them was not kept: read again once pulled
+        if pulls:
+            job.exec([*COMPOSE, "pull", *pulls])
+        found = installed(project, product, here)
+        if found["bundled_error"]:
+            raise JobFailed(found["bundled_error"])
+    return found
 
 
 def _required_versions(project, product, missing):

@@ -104,6 +104,10 @@ def relay(handler, method, api_for=None):
         return
     finally:
         connection.close()
+    _send_response(handler, persona, api, response, data)
+
+
+def _send_response(handler, persona, api, response, data):
     handler.send_response(response.status)
     for key, value in response.getheaders():
         if key.lower() in HOP or key.lower() in {name.lower() for name in GUARDED}:

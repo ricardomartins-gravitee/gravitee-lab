@@ -187,18 +187,7 @@ def record_matrix(folder, built, planned, results, err, lab):
         unit = built["playgrounds"].get(uid)
         if kind != "playground" or unit is None or code == 2:
             continue
-        local = _local(uid)
-        label = job["name"][len(unit["name"]) + len(" on "):]
-        entry = matrix["playgrounds"].setdefault(local, {"name": unit["name"], "results": {}})
-        entry["name"] = unit["name"]
-        entry["results"][label] = {"passed": code == 0, "date": today, "files": fingerprint(folder / "playgrounds" / local),
-                                   "lab": lab, **({"run": run} if run and code else {})}
-        title = f"{unit['name']} does not work on Gravitee {_line(label)}"
-        if code:
-            said.append(f"{unit['name']}: does not work on {label}")
-            failing[title] = {"title": title, "body": f"{unit['name']} does not work on {label}" + (f": {run}" if run else "")}
-        else:
-            fixed.setdefault(title, {"title": title, "body": f"{unit['name']} works on {label}" + (f": {run}" if run else "")})
+        _record_outcome(folder, matrix, unit, uid, job, code, today, lab, run, said, failing, fixed)
     fixed = {title: issue for title, issue in fixed.items() if title not in failing}
     if said or fixed:
         (folder / MATRIX).parent.mkdir(exist_ok=True)
@@ -207,6 +196,21 @@ def record_matrix(folder, built, planned, results, err, lab):
     missing = [job["name"] for job in planned if (job["item"], job["versions"]) not in ran]
     err.write("".join(f"No result: {name}\n" for name in missing))
     return said, list(failing.values()), list(fixed.values()), len(missing)
+
+
+def _record_outcome(folder, matrix, unit, uid, job, code, today, lab, run, said, failing, fixed):
+    local = _local(uid)
+    label = job["name"][len(unit["name"]) + len(" on "):]
+    entry = matrix["playgrounds"].setdefault(local, {"name": unit["name"], "results": {}})
+    entry["name"] = unit["name"]
+    entry["results"][label] = {"passed": code == 0, "date": today, "files": fingerprint(folder / "playgrounds" / local),
+                               "lab": lab, **({"run": run} if run and code else {})}
+    title = f"{unit['name']} does not work on Gravitee {_line(label)}"
+    if code:
+        said.append(f"{unit['name']}: does not work on {label}")
+        failing[title] = {"title": title, "body": f"{unit['name']} does not work on {label}" + (f": {run}" if run else "")}
+    else:
+        fixed.setdefault(title, {"title": title, "body": f"{unit['name']} works on {label}" + (f": {run}" if run else "")})
 
 
 def _plain(sets):
@@ -232,31 +236,7 @@ def record_main(argv, out, err, **seams) -> int:
     written, said, meant, left_out = {}, [], {}, 0
     try:
         for item, sets in sorted(passed(planned, results, err).items()):
-            kind, uid = e2e.parse(item)
-            unit = built["playgrounds"].get(uid)
-            if kind != "playground" or unit is None or unit.get("catalog") != ns:
-                continue
-            local = _local(uid)
-            path = (folder / "playgrounds" / local / "compose.yml").resolve()
-            if folder not in path.parents:
-                continue
-            tested = compat.merged(unit.get("tested") or [], sets, compat.variables(unit, follow) or None)
-            if _plain(tested) == _plain(unit.get("tested")):
-                continue
-            text = path.read_bytes().decode("utf-8")   # as it is: read_text would make CRLF line ends LF unseen
-            try:
-                changed = compat.write(text, tested)
-            except ValueError as error:
-                err.write(f"{unit['name']}: {path.relative_to(folder)} is left out: {error}. Write it as the other playgrounds do\n")
-                left_out += 1
-                continue
-            written[path] = text
-            paths.write_atomic(path, changed, path.stat().st_mode & 0o777)
-            meant[uid] = (unit, tested)
-            kept = [one for one in sets if one in tested]
-            keys = compat.variables(unit, follow) or sorted(key for one in kept for key in one if compat.VERSION_KEY.fullmatch(key))
-            said.append(f"{unit['name']}: tested on " + "; ".join(", ".join(f"{key} {one[key]}" for key in dict.fromkeys(keys) if key in one)
-                                                                         for one in kept))
+            left_out += _record_tested(folder, ns, built, follow, item, sets, written, meant, said, err)
         if written:
             _check(meant, seams.get("reload") or _reload)
     except RuntimeError as error:
@@ -267,10 +247,46 @@ def record_main(argv, out, err, **seams) -> int:
     lines, failing, fixed, missing = record_matrix(folder, built, planned, results, err, seams.get("lab", lab_commit()))
     out.write("".join(f"{line}\n" for line in [*said, *lines]))
     if os.environ.get("GITHUB_OUTPUT"):
-        write_outputs({**({"left_out": str(left_out)} if left_out else {}), **({"missing": str(missing)} if missing else {}),
-                       **({"tested": "true"} if said else {}),
-                       **({"failing": json_line(failing)} if failing else {}), **({"fixed": json_line(fixed)} if fixed else {})})
+        _write_record_outputs(left_out, missing, said, failing, fixed)
     return 0
+
+
+def _write_record_outputs(left_out, missing, said, failing, fixed):
+    counts = {"left_out": left_out, "missing": missing}
+    values = {key: str(value) for key, value in counts.items() if value}
+    if said:
+        values["tested"] = "true"
+    outcomes = {"failing": failing, "fixed": fixed}
+    values.update({key: json_line(value) for key, value in outcomes.items() if value})
+    write_outputs(values)
+
+
+def _record_tested(folder, ns, built, follow, item, sets, written, meant, said, err):
+    kind, uid = e2e.parse(item)
+    unit = built["playgrounds"].get(uid)
+    if kind != "playground" or unit is None or unit.get("catalog") != ns:
+        return False
+    local = _local(uid)
+    path = (folder / "playgrounds" / local / "compose.yml").resolve()
+    if folder not in path.parents:
+        return False
+    tested = compat.merged(unit.get("tested") or [], sets, compat.variables(unit, follow) or None)
+    if _plain(tested) == _plain(unit.get("tested")):
+        return False
+    text = path.read_bytes().decode("utf-8")   # as it is: read_text would make CRLF line ends LF unseen
+    try:
+        changed = compat.write(text, tested)
+    except ValueError as error:
+        err.write(f"{unit['name']}: {path.relative_to(folder)} is left out: {error}. Write it as the other playgrounds do\n")
+        return True
+    written[path] = text
+    paths.write_atomic(path, changed, path.stat().st_mode & 0o777)
+    meant[uid] = (unit, tested)
+    kept = [one for one in sets if one in tested]
+    keys = compat.variables(unit, follow) or sorted(key for one in kept for key in one if compat.VERSION_KEY.fullmatch(key))
+    said.append(f"{unit['name']}: tested on " + "; ".join(", ".join(f"{key} {one[key]}" for key in dict.fromkeys(keys) if key in one)
+                                                                 for one in kept))
+    return False
 
 
 def _reload():

@@ -709,23 +709,32 @@ def _readable(path, skip=(), text=None):
     with tempfile.TemporaryDirectory(dir=scratch()) as folder:
         copies = {file: Path(folder) / f"{number}.yml" for number, file in enumerate(texts)}
         for file, text in changed.items():
-            written = text.split("\n")
-            lines = list(written)
-            for number, _, target in _include_items(text, file, copied=True):
-                if lines[number] is None:   # a line of an item left out
-                    continue
-                if target in skip:   # left out whole, so that the line numbers of the others hold
-                    for dropped in range(number, number + _extent(written, number)):
-                        lines[dropped] = None
-                elif target in copies:
-                    indent = lines[number][:len(lines[number]) - len(lines[number].lstrip())]
-                    named = any(DIRECTORY.match(line) for line in written[number + 1:number + _extent(written, number)])
-                    lines[number] = (f"{indent}- path: {json.dumps(str(copies[target]))}" if named else
-                                     f"{indent}- path: {json.dumps(str(copies[target]))}\n"
-                                     f"{indent}  project_directory: {json.dumps(str((ROOT / target).parent))}")
-            copies[file].write_text("\n".join(line for line in lines if line is not None), encoding="utf-8")
+            copied = _readable_copy(text, file, skip, copies)
+            copies[file].write_text(copied, encoding="utf-8")
         yield (["--project-directory", str((ROOT / path).parent), "-f", str(copies[path])],
                {str(copy): str(ROOT / file) for file, copy in copies.items()})
+
+
+def _readable_copy(text, file, skip, copies):
+    written = text.split("\n")
+    lines = list(written)
+    for number, _, target in _include_items(text, file, copied=True):
+        if lines[number] is None:   # a line of an item left out
+            continue
+        if target in skip:   # left out whole, so that the line numbers of the others hold
+            for dropped in range(number, number + _extent(written, number)):
+                lines[dropped] = None
+        elif target in copies:
+            lines[number] = _copied_include(lines, written, number, target, copies)
+    return "\n".join(line for line in lines if line is not None)
+
+
+def _copied_include(lines, written, number, target, copies):
+    indent = lines[number][:len(lines[number]) - len(lines[number].lstrip())]
+    named = any(DIRECTORY.match(line) for line in written[number + 1:number + _extent(written, number)])
+    return (f"{indent}- path: {json.dumps(str(copies[target]))}" if named else
+                     f"{indent}- path: {json.dumps(str(copies[target]))}\n"
+                     f"{indent}  project_directory: {json.dumps(str((ROOT / target).parent))}")
 
 
 def raw(path, skip=(), timeout=120):

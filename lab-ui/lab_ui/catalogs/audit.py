@@ -117,22 +117,28 @@ def _fresh(root, options: Options, folder: bool, skipped: List[str]):
     history = options.commits
     base, lost = options.base or "", ""
     if history is None and folder and trees.is_repository(root) and trees.resolve(root, "HEAD"):
-        if options.history:
-            history, base = trees.History(root, None), ""
-        else:
-            if base:
-                resolved = trees.resolve(root, base)
-                if resolved is None:
-                    lost = base
-                    skipped.append(f"the commits since the base: {printable(base)[:60]} is not a commit of this repository, so "
-                                   "they could not be read")
-                base = resolved or ""
-            else:
-                base = trees.default_base(root) or ""
-            history = trees.History(root, base) if base else None
+        history, base, lost = _folder_history(root, base, options.history, skipped)
     elif history is not None:
         base = getattr(history, "base", None) or base
     return tree, history, base, lost
+
+
+def _folder_history(root, base, all_commits, skipped):
+    lost = ""
+    if all_commits:
+        history, base = trees.History(root, None), ""
+    else:
+        if base:
+            resolved = trees.resolve(root, base)
+            if resolved is None:
+                lost = base
+                skipped.append(f"the commits since the base: {printable(base)[:60]} is not a commit of this repository, so "
+                               "they could not be read")
+            base = resolved or ""
+        else:
+            base = trees.default_base(root) or ""
+        history = trees.History(root, base) if base else None
+    return history, base, lost
 
 
 def _context(tree, root, options: Options, history) -> Context:
@@ -242,13 +248,9 @@ def _against_base(found: List[Problem], root, options: Options, base: str, ctx: 
     cannot be read, that is said and the errors stay errors."""
     if not base or not any(each.severity == ERROR and family(each.code) in HYGIENE for each in found):
         return found
-    before = options.base_tree
-    if before is None and options.tree is None and root is not None and trees.is_repository(root):
-        sha = base if re.fullmatch(r"[0-9a-f]{40}", base) else trees.resolve(root, base)
-        if sha and trees.resolve(root, "HEAD") == sha:
-            return found
-        git_dir = trees.git_dir_of(root) if sha else None
-        before = trees.GitTree(git_dir, sha) if git_dir else None
+    before, same = _hygiene_base(root, options, base)
+    if same:
+        return found
     try:
         if before is None:
             raise trees.TreeError("")
@@ -260,3 +262,14 @@ def _against_base(found: List[Problem], root, options: Options, base: str, ctx: 
                     repository=ctx.repository, ci=ctx.ci, online=ctx.online)
     earlier = _run_families(before, quiet, [code for code in FAMILIES if code in HYGIENE])
     return subtract(found, promote(earlier, options.error))
+
+
+def _hygiene_base(root, options, base):
+    before = options.base_tree
+    if before is None and options.tree is None and root is not None and trees.is_repository(root):
+        sha = base if re.fullmatch(r"[0-9a-f]{40}", base) else trees.resolve(root, base)
+        if sha and trees.resolve(root, "HEAD") == sha:
+            return None, True
+        git_dir = trees.git_dir_of(root) if sha else None
+        before = trees.GitTree(git_dir, sha) if git_dir else None
+    return before, False

@@ -239,6 +239,12 @@ def _flow_pair(item, mapping, pairs, work):
         pairs.append((name, value))
 
 
+def _secret_value(name, value, account, literal_anchors):
+    if not (names_a_secret(name) or (account and name.lower() == "key")):
+        return False
+    return value[1:] in literal_anchors if value.startswith("*") else is_literal(value)
+
+
 def compose_literals(text: str) -> List[Tuple[int, str]]:
     """[(line, name)] of the entries of a Compose file that write a secret themselves: a key whose name says it is a secret and
     whose value is a text that names no setting (written after the colon, on the next line, or inside a flow collection such as
@@ -250,12 +256,7 @@ def compose_literals(text: str) -> List[Tuple[int, str]]:
     found = []
 
     def judge(line: int, name: str, value: str, account: bool) -> None:
-        if not (names_a_secret(name) or (account and name.lower() == "key")):
-            return
-        if value.startswith("*"):
-            if value[1:] in literal_anchors:
-                found.append((line, name))
-        elif is_literal(value):
+        if _secret_value(name, value, account, literal_anchors):
             found.append((line, name))
 
     for node, path in walk(parsed.root):
@@ -263,15 +264,18 @@ def compose_literals(text: str) -> List[Tuple[int, str]]:
             continue
         value = _literal_node_value(node)
         flow = value[:1] in ("[", "{")
-        # The accounts of x-gravitee hold secrets; `accounts: [{...}]` holds them in the key that names the list
-        account = _account(path[:-1]) if node.key is not None else _account(path)
-        account = account or (flow and node.key is not None and _account(path))
-        if path[:1] == ("x-gravitee",) and not account:
-            continue
-        if not value:
+        account = _literal_account(node, flow, path)
+        if not value or (path[:1] == ("x-gravitee",) and not account):
             continue
         _collect_literals(node, value, flow, account, judge, found)
     return found
+
+
+def _literal_account(node, flow, path):
+    # The accounts of x-gravitee hold secrets; `accounts: [{...}]` holds them in the key that names the list
+    account = _account(path[:-1]) if node.key is not None else _account(path)
+    account = account or (flow and node.key is not None and _account(path))
+    return account
 
 
 def _literal_node_value(node):
@@ -381,16 +385,20 @@ def scan_added(added: Iterable, tree) -> List[Problem]:
         hits = _historical_hits(line.path, text, now)
         if not hits or still_there(line.path, text):
             continue
-        for code, kind, name in hits:
-            marker = (code, line.path, line.line, line.sha)
-            if marker in reported or count.get((code, line.sha), 0) >= PER_FILE:
-                continue
-            reported.add(marker)
-            count[(code, line.sha)] = count.get((code, line.sha), 0) + 1
-            severity = _severity_url(line.path) if code == "SE05" else None
-            made = problem(RULES, code, line.path, line.line, severity, kind=kind, name=name)
-            found.append(made._replace(message=_commit_message(made.message, line.sha)))
+        found.extend(_new_historical_findings(line, hits, count, reported))
     return found
+
+
+def _new_historical_findings(line, hits, count, reported):
+    for code, kind, name in hits:
+        marker = (code, line.path, line.line, line.sha)
+        if marker in reported or count.get((code, line.sha), 0) >= PER_FILE:
+            continue
+        reported.add(marker)
+        count[(code, line.sha)] = count.get((code, line.sha), 0) + 1
+        severity = _severity_url(line.path) if code == "SE05" else None
+        made = problem(RULES, code, line.path, line.line, severity, kind=kind, name=name)
+        yield made._replace(message=_commit_message(made.message, line.sha))
 
 
 def _historical_hits(path, text, now):

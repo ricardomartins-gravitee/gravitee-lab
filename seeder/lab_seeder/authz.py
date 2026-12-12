@@ -657,6 +657,18 @@ def _policy_identity(spec, name):
     return kind, policy_type, status
 
 
+def _set_policy_status(api, current, status):
+    # An enforced policy can be disabled. The platform has no way to return it to a draft.
+    if status == "DEPLOYED" and current["status"] != "DEPLOYED":
+        api.post(f"/policies/{current['id']}/deploy")
+        controls.touched()
+        log(SECTION, "  ✓ Deployed")
+    elif status != "DEPLOYED" and current["status"] == "DEPLOYED":
+        api.post(f"/policies/{current['id']}/disable")
+        controls.touched()
+        log(SECTION, "  ✓ Taken out of service: the console shows it Disabled")
+
+
 def policy(api, spec, slug, policies, groups=None):
     name = spec["name"]
     kind, policy_type, status = _policy_identity(spec, name)
@@ -693,16 +705,7 @@ def policy(api, spec, slug, policies, groups=None):
         log(SECTION, f"✓ Policy '{name}' put back")
     else:
         log(SECTION, f"Policy '{name}' exists")
-    # A draft is not enforced: one that was deployed is taken out of service again, and the console then shows it Disabled:
-    # there is no way back to a draft
-    if status == "DEPLOYED" and current["status"] != "DEPLOYED":
-        api.post(f"/policies/{current['id']}/deploy")
-        controls.touched()
-        log(SECTION, "  ✓ Deployed")
-    elif status != "DEPLOYED" and current["status"] == "DEPLOYED":
-        api.post(f"/policies/{current['id']}/disable")
-        controls.touched()
-        log(SECTION, "  ✓ Taken out of service: the console shows it Disabled")
+    _set_policy_status(api, current, status)
 
 
 # --- Schemas --------------------------------------------------------------------------------

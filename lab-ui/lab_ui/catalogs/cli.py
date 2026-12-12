@@ -306,12 +306,16 @@ def _plan_lines(plan):
         lines.append(f"  Breaks: {one.get('name')} (needs {one.get('needs')})")
     for one in plan.get("changes") or []:
         lines.append(f"  Changes: {one.get('name')} ({one.get('fact')} {one.get('value')})")
-    for one in plan.get("blocked") or []:
-        lines.append(f"  Cannot run: {one.get('name')} ({'; '.join(one.get('reasons') or [])})")
+    lines.extend(_plan_blocked_lines(plan))
     lines += [f"  New: {subject}" for subject in plan.get("whatsnew") or []]
     if plan.get("held"):
         lines.append(f"  Held: {plan['held']}")
     return lines
+
+
+def _plan_blocked_lines(plan):
+    for one in plan.get("blocked") or []:
+        yield f"  Cannot run: {one.get('name')} ({'; '.join(one.get('reasons') or [])})"
 
 
 def _plan_version(plan):
@@ -858,21 +862,7 @@ def run_check(args):
     why = check.compose_missing()
     installed = target.kind == "catalog" and (registry.entry(target.ns) or {}).get("kind") == "git"
     with contextlib.ExitStack() as stack:
-        pulled = _pull(args.pr, target, stack, notes) if args.pr is not None else None
-        folder = pulled.folder if pulled else target.path
-        items = Items([], [], None, [])
-        if why is None and pulled is not None and not os.listdir(folder):
-            notes.append("the items: this pull request holds nothing the Lab installs")
-        elif why is None:
-            items = _items(target, folder, check.folder_summary(folder), args, notes)
-        has_seeder = pulled.has_seeder if pulled else os.path.lexists(Path(target.path) / "seeder")
-        base, history = _base_asked(args)
-        how = {"base": base, "error": error, "online": args.online, "history": history, "ci": args.ci,
-               "units": items.units, "seeder_paths": ("../../../seeder",) if has_seeder else ("../../../seeder", "seeder")}
-        how.update(pulled.options if pulled else {})
-        options = audit.Options(**how)
-        result = audit.run(Path(target.path), options)
-        pins = _pin_problems(options.tree or trees.FolderTree(target.path), notes) if args.online else []
+        options, result, items, pins = _run_audit(args, target, error, why, notes, stack)
     # An installed copy holds what the Lab installs and not the repository it came from: the files a repository has are not asked of
     # it. The Lab keeps its machine files beside what it installs (`.env`, `.state/`), and never installs one of a catalog
     kept = [one for one in result.problems if not (installed and (one.code == "ST17" or install.machine_name(one.path)))]
@@ -882,6 +872,25 @@ def run_check(args):
     result = result._replace(problems=problems, skipped=skipped)
     _write_check_result(problems, items.files, skipped, fmt, args, result.header)
     return audit.status(result, options)
+
+
+def _run_audit(args, target, error, why, notes, stack):
+    pulled = _pull(args.pr, target, stack, notes) if args.pr is not None else None
+    folder = pulled.folder if pulled else target.path
+    items = Items([], [], None, [])
+    if why is None and pulled is not None and not os.listdir(folder):
+        notes.append("the items: this pull request holds nothing the Lab installs")
+    elif why is None:
+        items = _items(target, folder, check.folder_summary(folder), args, notes)
+    has_seeder = pulled.has_seeder if pulled else os.path.lexists(Path(target.path) / "seeder")
+    base, history = _base_asked(args)
+    how = {"base": base, "error": error, "online": args.online, "history": history, "ci": args.ci,
+           "units": items.units, "seeder_paths": ("../../../seeder",) if has_seeder else ("../../../seeder", "seeder")}
+    how.update(pulled.options if pulled else {})
+    options = audit.Options(**how)
+    result = audit.run(Path(target.path), options)
+    pins = _pin_problems(options.tree or trees.FolderTree(target.path), notes) if args.online else []
+    return options, result, items, pins
 
 
 def _check_audit_flags(args):

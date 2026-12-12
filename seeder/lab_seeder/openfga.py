@@ -55,6 +55,32 @@ def canonical(model):
     return json.dumps(clean({"types": types, "conditions": model.get("conditions") or {}}), sort_keys=True)
 
 
+def _store(api, name):
+    store = next((s for s in api.get(STORES_PATH).json().get("stores", []) if s["name"] == name), None)
+    if store:
+        adopted(SECTION, "store", name, store["id"])
+        log(SECTION, f"Store '{name}' exists")
+        return store["id"]
+    with making(SECTION, "store", "OpenFGA stores", name, missing=True):
+        store = api.post(STORES_PATH, json={"name": name}).json()
+        record(SECTION, "store", "OpenFGA stores", name, store["id"])
+    log(SECTION, f"✓ Store '{name}' created")
+    return store["id"]
+
+
+def _model(api, store_id, model):
+    path = f"/stores/{store_id}/authorization-models"
+    latest = api.get(path, params={"page_size": 1}).json()
+    latest = (latest.get("authorization_models") or [None])[0]
+    if latest and canonical(latest) == canonical(model):
+        model_id = latest["id"]
+        log(SECTION, "  Model unchanged")
+        return model_id
+    model_id = api.post(path, json=model).json()["authorization_model_id"]
+    log(SECTION, "  ✓ Model written")
+    return model_id
+
+
 def seed():
     """Returns {store name: {"id", "model_id"}} for the AM authorization engines that use them."""
     paths = files("openfga")
@@ -70,34 +96,18 @@ def seed():
         name = spec.get("name") or path.stem
         model = to_json(spec["model"])
 
-        store = next((s for s in api.get(STORES_PATH).json().get("stores", []) if s["name"] == name), None)
-        if store:
-            adopted(SECTION, "store", name, store["id"])
-            log(SECTION, f"Store '{name}' exists")
-        else:
-            with making(SECTION, "store", "OpenFGA stores", name, missing=True):
-                store = api.post(STORES_PATH, json={"name": name}).json()
-                record(SECTION, "store", "OpenFGA stores", name, store["id"])
-            log(SECTION, f"✓ Store '{name}' created")
-
-        latest = api.get(f"/stores/{store['id']}/authorization-models", params={"page_size": 1}).json()
-        latest = (latest.get("authorization_models") or [None])[0]
-        if latest and canonical(latest) == canonical(model):
-            model_id = latest["id"]
-            log(SECTION, "  Model unchanged")
-        else:
-            model_id = api.post(f"/stores/{store['id']}/authorization-models", json=model).json()["authorization_model_id"]
-            log(SECTION, "  ✓ Model written")
+        store_id = _store(api, name)
+        model_id = _model(api, store_id, model)
 
         tuples = [{"user": t["user"], "relation": t["relation"], "object": t["object"]} for t in spec.get("tuples", [])]
         for i in range(0, len(tuples), 100):   # the API takes at most 100 tuples per write
-            api.post(f"/stores/{store['id']}/write", json={
+            api.post(f"/stores/{store_id}/write", json={
                 "writes": {"tuple_keys": tuples[i:i + 100], "on_duplicate": "ignore"},
                 "authorization_model_id": model_id,
             })
         if tuples:
             log(SECTION, f"  ✓ {len(tuples)} tuples")
-        stores[name] = {"id": store["id"], "model_id": model_id}
+        stores[name] = {"id": store_id, "model_id": model_id}
     return stores
 
 

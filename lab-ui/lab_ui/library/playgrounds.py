@@ -244,19 +244,21 @@ def _plugin_checks(project, requires, up=None, fresh=True):
             checks += [_line(name, "warn", "Could not be checked") for name in names]
             continue
         for name in names:
-            if name in present["bundled"] or name in present["ext"]:
-                checks.append(dict(_line(name, "ok", "Installed"), plugin=name))
-                continue
-            if not fresh:
-                checks.append(dict(_line(name, "warn", present["bundled_error"] or "Not installed"), plugin=name))
-                continue
-            if present["bundled_error"]:   # what the images bring is not known: the start pulls them, then sees
-                checks.append(dict(_line(name, "auto", "Checked at start"), plugin=name))
-            else:
-                checks.append(dict(_line(name, "auto", "Installed at start"), plugin=name))
-            loading = (project["products"].get(product) or {}).get("services") or {}
-            restarts |= set(loading) & (up or {}).get("services", set())
+            state, detail = _plugin_status(name, present, fresh)
+            checks.append(dict(_line(name, state, detail), plugin=name))
+            if state == "auto":
+                loading = (project["products"].get(product) or {}).get("services") or {}
+                restarts |= set(loading) & (up or {}).get("services", set())
     return checks, restarts
+
+
+def _plugin_status(name, present, fresh):
+    if name in present["bundled"] or name in present["ext"]:
+        return "ok", "Installed"
+    if not fresh:
+        return "warn", present["bundled_error"] or "Not installed"
+    # A start pulls the images before checking again if their bundled plugins are unknown.
+    return "auto", "Checked at start" if present["bundled_error"] else "Installed at start"
 
 
 def _features(project, playground):

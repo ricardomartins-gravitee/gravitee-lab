@@ -112,6 +112,22 @@ def fetch(what: dict, scratch: Path, runner: Runner, into: Path) -> Optional[str
     return None
 
 
+def _scratch_credentials(scratch, secret, private, total):
+    if private:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(scratch / "key", flags, 0o600), "w", encoding="utf-8") as handle:
+            handle.write(secret.rstrip("\n") + "\n")
+    if len(private) < total:
+        (scratch / "home").mkdir(mode=0o700)
+
+
+def _fetch_and_link(what, scratch, into, runner, linker):
+    shutil.rmtree(into, ignore_errors=True)
+    into.mkdir(parents=True)
+    why = fetch(what, scratch, runner, into)
+    return linker(into) if why is None else why
+
+
 @entry
 def main(argv, out, err, **seams) -> int:
     """`ci needs`. Exit 1 when a needed catalog cannot be fetched or linked, 2 when the stage cannot run."""
@@ -133,19 +149,9 @@ def main(argv, out, err, **seams) -> int:
     where = Path(seams.get("into") or paths.ROOT / ".needs")
     with tempfile.TemporaryDirectory(prefix="needs-") as folder:
         scratch = Path(folder)
-        if private:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-            with os.fdopen(os.open(scratch / "key", flags, 0o600), "w", encoding="utf-8") as handle:
-                handle.write(secret.rstrip("\n") + "\n")
-        if len(private) < len(needs):
-            (scratch / "home").mkdir(mode=0o700)
+        _scratch_credentials(scratch, secret, private, len(needs))
         for name in sorted(needs):
-            into = where / name
-            shutil.rmtree(into, ignore_errors=True)
-            into.mkdir(parents=True)
-            why = fetch(needs[name], scratch, runner, into)
-            if why is None:
-                why = linker(into)
+            why = _fetch_and_link(needs[name], scratch, where / name, runner, linker)
             if why is not None:
                 problems.append(problem("ND02", ".github/standard.json", name=name, repository=needs[name]["repository"], why=why))
             else:

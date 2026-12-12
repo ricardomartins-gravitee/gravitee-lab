@@ -233,22 +233,26 @@ def _volumes(config, inspected, resources):
         for mount in container.get("Mounts", []):
             if mount["Type"] != "volume":
                 continue
-            declared = next((entry for entry in config["services"][key].get("volumes", []) if entry["target"] == mount["Destination"]), None)
-            if mount["Name"] not in volumes:
-                if declared:
-                    raise ValueError("A declared volume is outside this sandbox's ownership; cloning is held")
-                spec = storage.inspect("volume", [mount["Name"]])[0]
-                users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + mount["Name"]).split())
-                if spec.get("Driver") != "local" or spec.get("Options") or not users <= ids:
-                    raise ValueError("An anonymous volume is not exclusive local storage; cloning is held")
-                volumes[mount["Name"]] = "clone-" + key + "-" + hashlib.sha256(mount["Destination"].encode()).hexdigest()[:8]
-            if declared:
-                continue
-            volume = volumes[mount["Name"]]
-            config.setdefault("volumes", {})[volume] = {}
-            config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
-                "target": mount["Destination"], "read_only": not mount["RW"]})
+            _clone_volume_mount(config, volumes, ids, key, mount)
     return volumes
+
+
+def _clone_volume_mount(config, volumes, ids, key, mount):
+    declared = next((entry for entry in config["services"][key].get("volumes", []) if entry["target"] == mount["Destination"]), None)
+    if mount["Name"] not in volumes:
+        if declared:
+            raise ValueError("A declared volume is outside this sandbox's ownership; cloning is held")
+        spec = storage.inspect("volume", [mount["Name"]])[0]
+        users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + mount["Name"]).split())
+        if spec.get("Driver") != "local" or spec.get("Options") or not users <= ids:
+            raise ValueError("An anonymous volume is not exclusive local storage; cloning is held")
+        volumes[mount["Name"]] = "clone-" + key + "-" + hashlib.sha256(mount["Destination"].encode()).hexdigest()[:8]
+    if declared:
+        return
+    volume = volumes[mount["Name"]]
+    config.setdefault("volumes", {})[volume] = {}
+    config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
+        "target": mount["Destination"], "read_only": not mount["RW"]})
 
 
 def _same_paused_resources(before, after):
@@ -422,15 +426,7 @@ def _snapshot(job, project, source, target, config):
     independent._write(new / "compose.json", config)
 
     def transfer():
-        _check_canceled(job)
-        # No queued operation or changed ownership can widen the copy after the preview.
-        again = storage.resources(source_config["name"])
-        if private:
-            runtime_storage._owned(source, again)
-        if not _same_paused_resources(rows, again):
-            raise ValueError("The source changed while preparing its clone")
-        if _configuration(source) != source_config:
-            raise ValueError("The source configuration changed while preparing its clone")
+        _check_snapshot_source(job, source, source_config, rows, private)
         files = _snapshot_files(private, root, new, value["binds"], config, source_config)
         _copy_snapshot_files(files)
         for volume, key in volumes.items():
@@ -444,6 +440,18 @@ def _snapshot(job, project, source, target, config):
     job.step("Update local URLs in the clone's copied data")
     runtime_urls.relocate(config, target, runtime_urls.ports(source_config, config, inspected, {**ports, **translate}), _execute)
     return value
+
+
+def _check_snapshot_source(job, source, source_config, rows, private):
+    _check_canceled(job)
+    # No queued operation or changed ownership can widen the copy after the preview.
+    again = storage.resources(source_config["name"])
+    if private:
+        runtime_storage._owned(source, again)
+    if not _same_paused_resources(rows, again):
+        raise ValueError("The source changed while preparing its clone")
+    if _configuration(source) != source_config:
+        raise ValueError("The source configuration changed while preparing its clone")
 
 
 def create(project, source, target):

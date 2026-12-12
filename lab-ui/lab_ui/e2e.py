@@ -124,18 +124,23 @@ def versions(unit, index, known=None, given=None):
     elif index is None:
         return {}
     else:
-        sets = [tested for tested in unit.get("tested") or [] if tested]
-        if not sets:
-            raise ValueError(f"{unit['name']} says no versions it was tested with: it has no set {index}")
-        if not 0 <= index < len(sets):
-            raise ValueError(f"{unit['name']} was tested with {len(sets)} set{'s' if len(sets) != 1 else ''} of versions: "
-                             f"choose from 0 to {len(sets) - 1}")
-        chosen = {str(key): str(value) for key, value in sets[index].items()}
+        chosen = _tested_versions(unit, index)
     for key in chosen:
         if not SETTING.fullmatch(key) or PROCESS.fullmatch(key) or (known is not None and key not in known):
             raise ValueError(f"{unit['name']} sets {shortened(key)} in its versions, which is not the version or the "
                              "registry of an image: a run takes nothing else")
     return chosen
+
+
+def _tested_versions(unit, index):
+    sets = [tested for tested in unit.get("tested") or [] if tested]
+    if not sets:
+        raise ValueError(f"{unit['name']} says no versions it was tested with: it has no set {index}")
+    if not 0 <= index < len(sets):
+        raise ValueError(f"{unit['name']} was tested with {len(sets)} set{'s' if len(sets) != 1 else ''} of versions: "
+                         f"choose from 0 to {len(sets) - 1}")
+    return {str(key): str(value) for key, value in sets[index].items()}
+
 
 
 def keep_on_file():

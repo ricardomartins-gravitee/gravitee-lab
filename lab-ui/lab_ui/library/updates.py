@@ -343,16 +343,20 @@ def update(version):
         # What `make ui` makes before it starts the Lab UI, which a new version may add to; the Lab UI that starts says what is missing
         # when it fails, and it starts on the new code either way
         job.step("Start the Lab UI again")
-        if shutil.which("make"):
-            try:
-                job.exec(["make", "--no-print-directory", "init"])
-            except jobs.JobFailed as error:
-                job.lines.append(f"make init failed: {error}")
+        _init_update(job)
         # The Lab UI that starts downloads what the new version lists and moves what it moved, as at every start
         job.lines.append(f"Gravitee Lab {version}: the page reloads once the Lab UI answers")
         threading.Timer(1.5, restart).start()
     return jobs.JOBS.start(f"Update Gravitee Lab to {version}", [move], key="lab", verb="update",
                       phases=[f"Move to {version}", "Start the Lab UI again"])
+
+
+def _init_update(job):
+    if shutil.which("make"):
+        try:
+            job.exec(["make", "--no-print-directory", "init"])
+        except jobs.JobFailed as error:
+            job.lines.append(f"make init failed: {error}")
 
 
 def _loads():

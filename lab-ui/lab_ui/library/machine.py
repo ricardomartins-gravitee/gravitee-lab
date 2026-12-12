@@ -197,30 +197,42 @@ def _docker():
     """The Docker row, and what Docker says of itself when it answers"""
     title = "Docker"
     if _windows_docker() or compose.run(["docker", "--version"], timeout=10)[0] == 127:
-        if system() == "wsl":
-            return _desktop(title), None
-        app = docker_app()
-        if app:
-            if _opening(app):
-                return _check("docker", "working", title, f"{app[1]} is starting"), None
-            return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
-                          [_action("open-docker", f"Open {app[1]}", True)]), None
-        return _check("docker", "error", title, "Docker is not installed", _install_docker()), None
+        return _docker_missing(title), None
     info = _info()
     if info is None and desktop_cli():
         return _desktop(title), None
     if info is None:
-        app = docker_app()
-        name = app[1] if app else "Docker"
-        if app and _opening(app):
-            return _check("docker", "working", title, f"{name} is starting"), None
-        if app:
-            actions = [_action("open-docker", f"Open {name}", True)]
-        elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
-            actions = [_action("start-docker", COPY_COMMAND, True, copy="sudo systemctl start docker")]
-        else:
-            actions = []
-        return _check("docker", "error", title, f"{name} is not running", actions), None
+        return _docker_stopped(title), None
+    return _docker_ready(title, info), info
+
+
+def _docker_missing(title):
+    if system() == "wsl":
+        return _desktop(title)
+    app = docker_app()
+    if app:
+        if _opening(app):
+            return _check("docker", "working", title, f"{app[1]} is starting")
+        return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
+                      [_action("open-docker", f"Open {app[1]}", True)])
+    return _check("docker", "error", title, "Docker is not installed", _install_docker())
+
+
+def _docker_stopped(title):
+    app = docker_app()
+    name = app[1] if app else "Docker"
+    if app and _opening(app):
+        return _check("docker", "working", title, f"{name} is starting")
+    if app:
+        actions = [_action("open-docker", f"Open {name}", True)]
+    elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
+        actions = [_action("start-docker", COPY_COMMAND, True, copy="sudo systemctl start docker")]
+    else:
+        actions = []
+    return _check("docker", "error", title, f"{name} is not running", actions)
+
+
+def _docker_ready(title, info):
     try:
         text = compose.compose_version()
     except compose.ComposeError:
@@ -233,14 +245,14 @@ def _docker():
         engine = "OrbStack"
     if found is None and Path(BREW_COMPOSE).is_file():
         return _check("docker", "error", title, "Compose is installed, and Docker does not find it",
-                      [_action("link-compose", COPY_COMMAND, True, copy=LINK_COMPOSE)]), info
+                      [_action("link-compose", COPY_COMMAND, True, copy=LINK_COMPOSE)])
     if found is None or compose.too_old(text):
         app = docker_app()
         said = f"Compose {_dotted(found)} is too old" if found else "Compose is missing"
         actions = [_action("open-docker", f"Open {app[1]}", True)] if app else \
             [_action("docker-engine", "Update Docker", True, href=DOCKER_ENGINE)]
-        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions), info
-    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}"), info
+        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions)
+    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}")
 
 
 def _memory(info):
@@ -433,22 +445,28 @@ def start_docker():
     app, cli = docker_app(), desktop_cli()
     if not (app or cli) or os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
         return
-    if not _windows_docker():
-        try:
-            compose.docker_info()
-            return
-        except compose.ComposeError as error:
-            if "permission denied" in str(error).lower():
-                return
-        rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
-        local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
-        # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
-        if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
-            return
+    if not _windows_docker() and not _local_engine_down(app):
+        return
     if app and not _opening(app):
         _docker_action("open-docker", cli, app)
     elif cli and not _waiting("docker") and _desktop_status(cli) == "stopped":
         _docker_action("start-desktop", cli, app)
+
+
+
+def _local_engine_down(app):
+    try:
+        compose.docker_info()
+        return False
+    except compose.ComposeError as error:
+        if "permission denied" in str(error).lower():
+            return False
+    rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
+    local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
+    # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
+    if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
+        return False
+    return True
 
 
 def start_docker_background():

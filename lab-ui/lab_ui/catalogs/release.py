@@ -164,7 +164,7 @@ def _branch(root) -> str:
     return _out(result)
 
 
-def _prepare(root: Path, version: str, tip: str, pr: bool, gh: Callable) -> List[str]:
+def _release_branch(root: Path, tip: str) -> str:
     status = _run(root, "status", "--porcelain", "-z")
     if status.code != 0:
         raise _fail(status, "git could not read the tree")
@@ -177,10 +177,10 @@ def _prepare(root: Path, version: str, tip: str, pr: bool, gh: Callable) -> List
                                "then run again.")
     elif _run(root, "merge-base", "--is-ancestor", tip, "HEAD").code != 0:
         raise ReleaseError(f"The branch {printable(here)[:80]} is behind origin/main. Fix: git merge origin/main, then run again.")
-    _check_version(root, version)
-    name = f"release/{version}"
-    if _run(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").code == 0:
-        raise ReleaseError(f"The branch {name} exists already. Fix: delete it (git branch -D {name}) or choose the next version.")
+    return here
+
+
+def _release_manifest(root: Path, version: str):
     file = root / CATALOG
     original = file.read_bytes()
     try:
@@ -193,6 +193,35 @@ def _prepare(root: Path, version: str, tip: str, pr: bool, gh: Callable) -> List
     if numbers(version) < numbers(old):
         raise ReleaseError(f"catalog.yml says {old} already, which is greater than {version}. Fix: tag {old} "
                            f"(make release VERSION={old} TAG=1), or choose a version above it.")
+    return file, original, text
+
+
+def _push_release(root, name, version, command, lines, gh):
+    # The release branch alone: no tag follows it, whatever the person's git says (push.followTags)
+    pushed = _run(root, "push", "--quiet", "--no-follow-tags", "--set-upstream", "origin", f"refs/heads/{name}:refs/heads/{name}")
+    if pushed.code != 0:
+        return lines + ["", f"git push did not work: {printable(pushed.err).strip()[:SHOWN] or 'it said nothing'}",
+                        "The branch is ready here: push it and open the pull request with the lines above."]
+    code, out, err = gh(command, root)
+    if code == 127:
+        lines += ["", "gh is not installed: run the lines above yourself."]
+    elif code != 0:
+        lines += ["", "gh pr create did not work: " + (printable(err).strip() or "it said nothing")[:SHOWN],
+                  f"The branch {name} is on origin: open the pull request with the line above."]
+    else:
+        # Pushed and opened: what is left is the second step
+        lines = [f"Prepared {name}: catalog.yml says {version} (one commit), pushed, and its pull request opened:",
+                 printable(out).strip()[:SHOWN], "", "Next", f"  after it is merged: make release VERSION={version} TAG=1"]
+    return lines
+
+
+def _prepare(root: Path, version: str, tip: str, pr: bool, gh: Callable) -> List[str]:
+    here = _release_branch(root, tip)
+    _check_version(root, version)
+    name = f"release/{version}"
+    if _run(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").code == 0:
+        raise ReleaseError(f"The branch {name} exists already. Fix: delete it (git branch -D {name}) or choose the next version.")
+    file, original, text = _release_manifest(root, version)
     made = _run(root, "switch", "--quiet", "-c", name)
     if made.code != 0:
         raise _fail(made, "The branch could not be made")
@@ -217,23 +246,7 @@ def _prepare(root: Path, version: str, tip: str, pr: bool, gh: Callable) -> List
     line = f'gh pr create --base main --head {name} --title "Release {version}" --body ""'
     lines = [f"Prepared {name}: catalog.yml says {version} (one commit).", "", "Next", f"  git push -u origin {name}", f"  {line}",
              f"  after it is merged: make release VERSION={version} TAG=1"]
-    if pr:
-        # The release branch alone: no tag follows it, whatever the person's git says (push.followTags)
-        pushed = _run(root, "push", "--quiet", "--no-follow-tags", "--set-upstream", "origin", f"refs/heads/{name}:refs/heads/{name}")
-        if pushed.code != 0:
-            return lines + ["", f"git push did not work: {printable(pushed.err).strip()[:SHOWN] or 'it said nothing'}",
-                            "The branch is ready here: push it and open the pull request with the lines above."]
-        code, out, err = gh(command, root)
-        if code == 127:
-            lines += ["", "gh is not installed: run the lines above yourself."]
-        elif code != 0:
-            lines += ["", "gh pr create did not work: " + (printable(err).strip() or "it said nothing")[:SHOWN],
-                      f"The branch {name} is on origin: open the pull request with the line above."]
-        else:
-            # Pushed and opened: what is left is the second step
-            lines = [f"Prepared {name}: catalog.yml says {version} (one commit), pushed, and its pull request opened:",
-                     printable(out).strip()[:SHOWN], "", "Next", f"  after it is merged: make release VERSION={version} TAG=1"]
-    return lines
+    return _push_release(root, name, version, command, lines, gh) if pr else lines
 
 
 def _tag(root: Path, version: str, tip: str) -> List[str]:
