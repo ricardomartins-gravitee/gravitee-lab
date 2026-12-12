@@ -432,6 +432,15 @@ async function allowAddedCatalog(id) {
   }
 }
 
+function showAddError(err, active, imported) {
+  if (!active) toast(err.message, true);
+  else if (expired(err)) {
+    if (imported) fileScreen();
+    else addressScreen(asked.text);
+    problem(err.message);
+  } else problem(err.message);
+}
+
 // Adds the catalog the preview showed; with the choice made to allow, then the allowance. The dialog may be closed while the request is at
 // work: the catalog is added all the same and that is said, but the allowance the person chose is not given once they walked away from the
 // dialog that asked for it, and the page does not move under whatever they have opened since.
@@ -450,12 +459,7 @@ async function add() {
     if (stay && imported) openImported(id);
     else if (stay) reveal(id);
   } catch (err) {
-    if (!live()) toast(err.message, true);
-    else if (expired(err)) {
-      if (preview.imported) fileScreen();
-      else addressScreen(asked.text);
-      problem(err.message);
-    } else problem(err.message);
+    showAddError(err, live(), preview.imported);
     store.refresh();
   } finally {
     if (live()) sending = false;   // an attempt that was left is no longer the one that is sending

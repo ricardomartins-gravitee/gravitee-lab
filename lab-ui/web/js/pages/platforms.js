@@ -601,23 +601,26 @@ function init(el) {
       || e.target.closest(".plat-card")?.dataset.key));
     if ("new" in data) connectAccount(load);
     else if ("reload" in data) load();
-    else if (!p) return;
-    else if ("accountMore" in data) openMenu(button, accountMenu(p));
-    else if ("connection" in data) openConnection(p);
-    else if ("recheck" in data) check(p.id, true);
-    else if ("account" in data) openReplaceToken({ platform: p, done: () => check(p.id, false, true) });
-    else if ("show" in data) {
-      if (!wide.delete(p.id)) wide.add(p.id);
-      draw();
-    } else if ("envMore" in data) openMenu(button, menuOf(p, byId(checks.get(p.id).environments, data.envMore)));
-    else if ("gateways" in data) showGateways(p.id);
-    else if ("gwDo" in data) gatewayDo(p, data.gw, data.gwDo);
-    else if ("gwMore" in data) {
-      const g = byId(gatewayList(p, checks.get(p.id)), data.gwMore);
-      if (g) openMenu(button, gatewayMenu(p, g));
-    }
-    else if ("do" in data) perform(p, byId(checks.get(p.id).environments, data.env), data.do);
+    else if (p) platformAction(button, data, p);
   });
+}
+
+function platformAction(button, data, p) {
+  if ("accountMore" in data) openMenu(button, accountMenu(p));
+  else if ("connection" in data) openConnection(p);
+  else if ("recheck" in data) check(p.id, true);
+  else if ("account" in data) openReplaceToken({ platform: p, done: () => check(p.id, false, true) });
+  else if ("show" in data) {
+    if (!wide.delete(p.id)) wide.add(p.id);
+    draw();
+  } else if ("envMore" in data) openMenu(button, menuOf(p, byId(checks.get(p.id).environments, data.envMore)));
+  else if ("gateways" in data) showGateways(p.id);
+  else if ("gwDo" in data) gatewayDo(p, data.gw, data.gwDo);
+  else if ("gwMore" in data) {
+    const g = byId(gatewayList(p, checks.get(p.id)), data.gwMore);
+    if (g) openMenu(button, gatewayMenu(p, g));
+  }
+  else if ("do" in data) perform(p, byId(checks.get(p.id).environments, data.env), data.do);
 }
 
 // The page reads every platform as it opens, and again the ones that wait for a gateway to connect. An address that names a platform

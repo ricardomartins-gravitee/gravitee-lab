@@ -73,20 +73,7 @@ def main(argv, out, err, **seams) -> int:
     platform = host_platform()
     steps: List[Step] = []
 
-    # plan: the CI's own function, on this machine's architecture
-    tree = trees.FolderTree(root)
-    repo = trees.is_repository(root)
-    base, reason = (trees.default_base(root) or "") if repo else "", ""
-    changed = None
-    if not args.all:
-        if not base:
-            reason = "there is no origin/main to measure the change from" if repo else "this is not a git repository"
-        else:
-            changed = planning.changed_files(root, base, None)
-            if changed is None:
-                reason = "git could not say what changed"
-    event = "workflow_dispatch" if args.all else "pull_request"
-    plan = planning.compute(tree, event, changed, base, [platform], reason)
+    base, plan = _local_plan(root, platform, args.all)
     print("== plan", file=out)
     out.write("\n".join(planning.lines_of(plan)) + "\n")
     if plan.problems:
@@ -94,19 +81,11 @@ def main(argv, out, err, **seams) -> int:
         steps.append(Step("plan", "failed"))
         return finish(steps, out)
     steps.append(Step("plan", "passed", f"{len(plan.units)} units"))
-    loading = None
-    wanted: List[str] = []
-    if plan.units:
-        # the units are read once, by the Lab's own screen and policy, and every stage is given what was read
-        names = [(each.partition(":")[0], each.partition(":")[2]) for each in plan.units]
-        loading = load(root, names)
-        if loading.refused:
-            out.write(report.render(refusals(loading.refused, "tried"), "text"))
-            steps.append(Step("units", "failed", "the trust policy refuses a unit: make check says why"))
-            return finish(steps, out)
-        wanted = [unit.key for unit in loading.units]
-        if args.app:
-            wanted = units_with_app(loading.units, root, args.app, seams.get("lab"))
+    loading, wanted = _load_local_units(plan, root, args.app, seams.get("lab"))
+    if loading is not None and loading.refused:
+        out.write(report.render(refusals(loading.refused, "tried"), "text"))
+        steps.append(Step("units", "failed", "the trust policy refuses a unit: make check says why"))
+        return finish(steps, out)
     if args.app and not wanted:
         raise Usage(f"no app named {report.printable(args.app)[:60]} in the units that changed (use --all for every unit)")
     if not plan.units:
@@ -130,38 +109,83 @@ def main(argv, out, err, **seams) -> int:
     if loading is not None:
         package.LOADER = given
     try:
-        built = True
-        for name in ORDER:
-            if name != "gitleaks" and not plan.units:
-                steps.append(Step(name, "absent", "no unit changed"))
-                continue
-            if name in ("build", "test", "scan") and not plan.compile:
-                steps.append(Step(name, "absent", "the change builds nothing (a README alone, or no app)"))
-                continue
-            if name in ("test", "scan") and not built:
-                steps.append(Step(name, "skipped", "the build did not end well, so there is no image to "
-                                  + ("test" if name == "test" else "scan")))
-                continue
-            function = stage_function(name, stages)
-            print(f"== {name}", file=out)
-            said = io.StringIO() if name in SCANS else err   # (what a scan says it could not do is read, then shown)
-            code = function(asked[name], out, said, **seams)
-            if name == "build" and code != 0:
-                built = False
-            why = not_here(said.getvalue()) if name in SCANS and code == 2 else None
-            if said is not err and why is None:
-                err.write(said.getvalue())
-            if code == 0:
-                steps.append(Step(name, "passed"))
-            elif code == 1:
-                steps.append(Step(name, "failed"))
-            elif why:
-                steps.append(Step(name, "skipped", why))
-            else:
-                steps.append(Step(name, "error", "this machine cannot run it"))
+        steps.extend(_run_stages(plan, asked, out, err, stages, seams))
     finally:
         package.LOADER = before
     return finish(steps, out)
+
+
+def _local_plan(root, platform, all_units):
+    """Apply CI planning to the machine and its local change."""
+    # plan: the CI's own function, on this machine's architecture
+    tree = trees.FolderTree(root)
+    repo = trees.is_repository(root)
+    base = (trees.default_base(root) or "") if repo else ""
+    reason = ""
+    changed = None
+    if not all_units:
+        if not base:
+            reason = "there is no origin/main to measure the change from" if repo else "this is not a git repository"
+        else:
+            changed = planning.changed_files(root, base, None)
+            if changed is None:
+                reason = "git could not say what changed"
+    event = "workflow_dispatch" if all_units else "pull_request"
+    return base, planning.compute(tree, event, changed, base, [platform], reason)
+
+
+def _load_local_units(plan, root, app, lab):
+    """Read the selected units once and apply the trust policy before opening any stage."""
+    if not plan.units:
+        return None, []
+    names = [(kind, name) for kind, _, name in (key.partition(":") for key in plan.units)]
+    loading = load(root, names)
+    if loading.refused:
+        return loading, []
+    wanted = units_with_app(loading.units, root, app, lab) if app else [unit.key for unit in loading.units]
+    return loading, wanted
+
+
+def _stage_skip(name, plan, built):
+    if name != "gitleaks" and not plan.units:
+        return Step(name, "absent", "no unit changed")
+    if name in ("build", "test", "scan") and not plan.compile:
+        return Step(name, "absent", "the change builds nothing (a README alone, or no app)")
+    if name in ("test", "scan") and not built:
+        action = "test" if name == "test" else "scan"
+        return Step(name, "skipped", f"the build did not end well, so there is no image to {action}")
+    return None
+
+
+def _run_stages(plan, asked, out, err, stages, seams):
+    """Run the applicable stages in CI order, carrying the outcome of the build."""
+    built = True
+    for name in ORDER:
+        skip = _stage_skip(name, plan, built)
+        if skip:
+            yield skip
+            continue
+        result = _run_stage(name, asked[name], out, err, stages, seams)
+        if name == "build":
+            built = result.state == "passed"
+        yield result
+
+
+def _run_stage(name, arguments, out, err, stages, seams):
+    function = stage_function(name, stages)
+    print(f"== {name}", file=out)
+    said = io.StringIO() if name in SCANS else err
+    code = function(arguments, out, said, **seams)
+    why = not_here(said.getvalue()) if name in SCANS and code == 2 else None
+    if said is not err and why is None:
+        err.write(said.getvalue())
+    if code == 0:
+        return Step(name, "passed")
+    if code == 1:
+        return Step(name, "failed")
+    if why:
+        return Step(name, "skipped", why)
+    return Step(name, "error", "this machine cannot run it")
 
 
 def not_here(said: str) -> Optional[str]:

@@ -317,19 +317,22 @@ export function paintHead(root, { platform }) {
   const runs = cloud ? core.stop.needed : platform.restart.needed, starts = cloud ? core.start.needed : platform.start.needed;
   const lead = headLead(platform, cloud, runs, starts);
   const buttons = $$("[data-stack]", root), kept = (button) => showing("platform", button.dataset.actVerb);
-  let offered = { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
-  if (lean) {
-    let action = starts ? "start" : "";
-    if (runs) action = "stop";
-    if (lead === "start") action = "start";
-    offered = buttons.some(kept) ? {} : { [action]: true };
-  }
+  const offered = lean
+    ? leanActions(buttons, kept, runs, starts, lead)
+    : { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
   for (const button of buttons) {
     const verb = button.dataset.stack;
     button.hidden = !kept(button) && !offered[verb];
     if (!kept(button)) button.classList.toggle("primary", verb === lead);
     if (lean && verb === "start" && (cloud || button._core)) cloudStart(button, cloud, core);
   }
+}
+
+function leanActions(buttons, kept, runs, starts, lead) {
+  if (buttons.some(kept)) return {};
+  if (lead === "start") return { start: true };
+  if (runs) return { stop: true };
+  return { [starts ? "start" : ""]: true };
 }
 
 function cloudStart(button, cloud, core) {

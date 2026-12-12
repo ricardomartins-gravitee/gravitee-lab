@@ -761,38 +761,90 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         return refuse("catalog.yml is missing: this folder is not a catalog.")
     meta = catalog_meta(meta_raw.decode("utf-8", "replace"))
     plan["name"] = printable(meta.get("name", ""))[:60]
+    reason = _upgrade_state_problem(state, adopt)
+    if reason:
+        return refuse(reason)
+    old = (state.data or {}).get("lab", {})
+    repo, ref, reason = _upgrade_pin(old, options)
+    if reason:
+        return refuse(reason)
+    extra = tuple(options.get("with") or ())
+    if any(word not in MODULES for word in extra):
+        return refuse(f"--with takes {', '.join(MODULES)}.")
+    data = manifest()
+    extra, files, owned = _upgrade_managed(tree, bool(meta.get("images")), data, state.level, extra)
+    plan["owned"] = owned
+    files.append(_upgrade_declaration(state, repo, ref))
+    legacy = _upgrade_legacy(meta_raw.decode("utf-8", "replace"), options)
+    if legacy is not None:
+        files.append(legacy)
+    problem = _adopt(tree, meta, options, repo, ref, files, extra) if adopt else ""
+    if problem:
+        return refuse(problem)
+    plan["files"] = files
+    plan["pending"] = any(each["action"] in (ADD, UPDATE) for each in files)
+    plan["notes"] = [{"level": number, **data["notes"][str(number)]} for number in range((state.level or 0) + 1, LEVEL + 1)]
+    plan["lab"] = _upgrade_lab(old, repo, ref, bool(options.get("lab_ref")))
+    return plan
+
+
+def _upgrade_lab(old: dict, repo: str, ref: str, requested: bool) -> dict:
+    """Describe a requested change to the Lab pin."""
+    moved = requested and old.get("ref") not in (None, ref)
+    return {"repository": repo, "old": old.get("ref") or "", "new": ref if moved else "",
+                   "compare": f"https://github.com/{repo}/compare/{old['ref']}...{ref}" if moved else ""}
+
+
+def _upgrade_legacy(text: str, options: dict) -> Optional[dict]:
+    """Plan updates to metadata read by earlier Lab releases."""
+    if "legacy_lab" not in options:
+        return None
+    legacy = with_legacy(text, options["legacy_lab"])
+    if legacy == text:
+        return None
+    return _entry(CATALOG_MANIFEST, UPDATE, "seeded", "the lines older Gravitee Labs read", legacy.encode("utf-8"))
+
+
+def _upgrade_state_problem(state: Declared, adopt: bool) -> str:
+    """Why the current declaration cannot be upgraded."""
     if state.present and (state.data is None or any(severity == ERROR for severity, _ in state.problems)):
         problem = state.problems[0][1] if state.problems else "it cannot be read"
-        return refuse(f".github/standard.json is not usable ({problem}). Fix: correct it, or restore it with git checkout.")
+        return f".github/standard.json is not usable ({problem}). Fix: correct it, or restore it with git checkout."
     if not state.present and not adopt:
-        return refuse("There is no .github/standard.json: this repository was not made from the template. "
-                      "Fix: catalog.py upgrade --adopt.")
+        return ("There is no .github/standard.json: this repository was not made from the template. "
+                "Fix: catalog.py upgrade --adopt.")
     if state.level is not None and state.level > LEVEL:
-        return refuse(say(RULES["SD05"].message, n=state.level, m=LEVEL))
+        return say(RULES["SD05"].message, n=state.level, m=LEVEL)
+    return ""
+
+
+def _upgrade_pin(old: dict, options: dict) -> Tuple[str, str, str]:
+    """The requested Lab repository, ref and any problem that prevents adopting the pin."""
     ref_new = options.get("lab_ref") or ""
     if ref_new and not _COMMIT.fullmatch(ref_new):
-        return refuse("--lab-ref takes the full commit of the Lab: 40 hexadecimal characters.")
+        return "", "", "--lab-ref takes the full commit of the Lab: 40 hexadecimal characters."
     lab_checkout = options.get("lab")
     if ref_new and lab_checkout is not None and release_state(lab_checkout, ref_new) != "yes":
-        return refuse(say(RULES["SD11"].message, sha7=ref_new[:7]))
-    old = (state.data or {}).get("lab", {})
+        return "", "", say(RULES["SD11"].message, sha7=ref_new[:7])
     ref = ref_new or old.get("ref") or ""
     if lab_checkout is not None and _COMMIT.fullmatch(ref):
         problem = pin_problem(lab_checkout, ref, LEVEL)
         if problem:
-            return refuse(problem)
+            return "", "", problem
     repo = options.get("lab_repository") or old.get("repository") or ""
     if not lab_repository_ok(repo) or not _COMMIT.fullmatch(ref):
-        return refuse("The Lab address could not be read. Give --lab-repo OWNER/REPO" + (" and --lab-ref COMMIT." if not ref else "."))
-    extra = tuple(options.get("with") or ())
-    if any(word not in MODULES for word in extra):
-        return refuse(f"--with takes {', '.join(MODULES)}.")
-    images = bool(meta.get("images"))
-    data = manifest()
+        return "", "", ("The Lab address could not be read. Give --lab-repo OWNER/REPO"
+                        + (" and --lab-ref COMMIT." if not ref else "."))
+    return repo, ref, ""
+
+
+def _upgrade_managed(tree, images: bool, data: dict, level: Optional[int], extra: tuple) -> Tuple[tuple, List[dict], List[str]]:
+    """Resolve installed modules and plan the files the standard manages."""
     # A module the catalog has, by any of its files: a file the new standard adds to that module comes with the upgrade
     extra = tuple(dict.fromkeys((*extra, *(entry["when"][len(SEED_MODULE_PREFIX):] for entry in data["files"]
                                            if entry["when"].startswith(SEED_MODULE_PREFIX) and _file(tree, entry["path"])[0] != "missing"))))
     files: List[dict] = []
+    owned: List[str] = []
     for entry, kind, text in _managed(tree, images, extra):
         path = entry["path"]
         want = _source("managed", path)
@@ -801,41 +853,27 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         elif kind == "odd":
             files.append(_entry(path, UPDATE, "managed", "it is not a file", want.encode("utf-8")))
         elif kind == "owned":
-            plan["owned"].append(path)
+            owned.append(path)
             files.append(_entry(path, OWNED, "managed", "the catalog removed the marker"))
         elif kind == "current":
             files.append(_entry(path, CURRENT, "managed"))
         else:
-            files.append(_entry(path, UPDATE, "managed", "behind" if (state.level or LEVEL) < LEVEL else "differs",
+            files.append(_entry(path, UPDATE, "managed", "behind" if (level or LEVEL) < LEVEL else "differs",
                                 carry_pins(want, text).encode("utf-8")))
-    # standard.json: the level goes up, the pin moves when asked; every other key stays as the catalog wrote it
+    return extra, files, owned
+
+
+def _upgrade_declaration(state: Declared, repo: str, ref: str) -> dict:
+    """Raise the standard level and move the pin while preserving the catalog settings."""
     new = copy.deepcopy(state.data) if state.data else {"platforms": [LINUX_AMD64]}
     new.update({"standard": LEVEL, "form": "inline"})
     new["lab"] = {**(new.get("lab") if isinstance(new.get("lab"), dict) else {}), "repository": repo, "ref": ref}
     if not state.present:
-        files.append(_entry(STANDARD, ADD, "seeded", "missing", dump_standard(new).encode("utf-8")))
-    elif new != state.data:
-        files.append(_entry(STANDARD, UPDATE, "seeded", "level" if new.get("standard") != state.data.get("standard") else "pin",
-                            dump_standard(new).encode("utf-8")))
-    else:
-        files.append(_entry(STANDARD, CURRENT, "seeded"))
-    if "legacy_lab" in options:   # what `catalog.py check` names as the fix of a `lab` that is not true
-        text = meta_raw.decode("utf-8", "replace")
-        legacy = with_legacy(text, options["legacy_lab"])
-        if legacy != text:
-            files.append(_entry(CATALOG_MANIFEST, UPDATE, "seeded", "the lines older Gravitee Labs read",
-                                legacy.encode("utf-8")))
-    if adopt:
-        problem = _adopt(tree, meta, options, repo, ref, files, extra)
-        if problem:
-            return refuse(problem)
-    plan["files"] = files
-    plan["pending"] = any(each["action"] in (ADD, UPDATE) for each in files)
-    plan["notes"] = [{"level": number, **data["notes"][str(number)]} for number in range((state.level or 0) + 1, LEVEL + 1)]
-    moved = bool(ref_new) and old.get("ref") not in (None, ref_new)
-    plan["lab"] = {"repository": repo, "old": old.get("ref") or "", "new": ref if moved else "",
-                   "compare": f"https://github.com/{repo}/compare/{old['ref']}...{ref}" if moved else ""}
-    return plan
+        return _entry(STANDARD, ADD, "seeded", "missing", dump_standard(new).encode("utf-8"))
+    if new != state.data:
+        return _entry(STANDARD, UPDATE, "seeded", "level" if new.get("standard") != state.data.get("standard") else "pin",
+                            dump_standard(new).encode("utf-8"))
+    return _entry(STANDARD, CURRENT, "seeded")
 
 
 def _adopt(tree, meta: dict, options: dict, repo: str, ref: str, files: List[dict], extra: tuple) -> str:

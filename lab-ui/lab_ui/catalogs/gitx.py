@@ -528,6 +528,95 @@ def _close(*pipes):
                 pass
 
 
+class _GitPipes:
+    """Transfer the command's input and buffer its two outputs independently."""
+
+    def __init__(self, process, selector, data, started, limit, on_stderr):
+        self.process, self.selector = process, selector
+        self.pending = memoryview(data) if data else None
+        self.last = started
+        self.limit, self.on_stderr = limit, on_stderr
+        self.out, self.tail = bytearray(), bytearray()
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def register(self):
+        if self.pending is not None:
+            os.set_blocking(self.process.stdin.fileno(), False)
+            self.selector.register(self.process.stdin, selectors.EVENT_WRITE, "in")
+        for name, pipe in (("out", self.process.stdout), ("err", self.process.stderr)):
+            os.set_blocking(pipe.fileno(), False)
+            self.selector.register(pipe, selectors.EVENT_READ, name)
+
+    def _write(self):
+        pipe = self.process.stdin
+        try:
+            sent = os.write(pipe.fileno(), self.pending[:65536])
+        except BlockingIOError:
+            return
+        except BrokenPipeError:
+            sent = len(self.pending)
+        self.pending = self.pending[sent:]
+        if not self.pending:
+            self.selector.unregister(pipe)
+            pipe.close()
+
+    def transfer(self, key):
+        if key.data == "in":
+            self._write()
+            return
+        try:
+            chunk = os.read(key.fileobj.fileno(), 65536)
+        except BlockingIOError:
+            return
+        if not chunk:
+            self.selector.unregister(key.fileobj)
+            key.fileobj.close()
+            return
+        self.last = time.monotonic()
+        if key.data == "out":
+            self.out += chunk
+            if self.limit and len(self.out) > self.limit:
+                raise OutputLimit(f"git printed more than {self.limit} bytes")
+            return
+        self.tail += chunk
+        del self.tail[:-STDERR_TAIL]
+        if self.on_stderr:
+            self.on_stderr(self.decoder.decode(chunk))
+
+
+def _git_deadline(started, last, timeout, stall):
+    """The seconds to the first active deadline and its failure message."""
+    now = time.monotonic()
+    deadlines = [(started + timeout - now, f"no answer within {timeout:g} s")] if timeout else []
+    if stall:
+        deadlines.append((last + stall - now, f"no byte for {stall:g} s"))
+    return min(deadlines) if deadlines else (None, None)
+
+
+def _git_poll_timeout(wait, ended, last):
+    if ended is None:
+        return POLL if wait is None else min(wait, POLL)
+    quiet = max(ended, last) + EXIT_GRACE - time.monotonic()
+    return quiet if wait is None else min(wait, quiet)
+
+
+def _drain_git(pipes, selector, observed, started, timeout, stall):
+    """Drain the pipes up to the deadline or until an exited group leaves silent descendants."""
+    ended = None
+    while selector.get_map():
+        wait, why = _git_deadline(started, pipes.last, timeout, stall)
+        if wait is not None and wait <= 0:
+            return why, False
+        if ended is None and observed.wait(0):
+            ended = time.monotonic()
+        wait = _git_poll_timeout(wait, ended, pipes.last)
+        if wait <= 0:
+            return None, True
+        for key, _ in selector.select(wait):
+            pipes.transfer(key)
+    return None, False
+
+
 def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
     """Runs `argv` and answers a Result. The command gets `data` on its input (or none), runs in a session of its own
     and is killed with its group when: `timeout` seconds passed, `stall` seconds passed with no byte on either output, its output went over `limit` (OutputLimit), or the caller was interrupted or `on_stderr`
@@ -541,79 +630,16 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
         process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if data else subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
         _LIVE.add(process)
-    out, tail = bytearray(), bytearray()
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     selector = selectors.DefaultSelector()
-    reason, finished, stray, observed = None, False, False, None
+    finished, observed = False, None
     try:
+        pipes = _GitPipes(process, selector, data, started, limit, on_stderr)
         observed = ProcessExit(process)
-        pending = memoryview(data) if data else None
-        if pending is not None:
-            os.set_blocking(process.stdin.fileno(), False)
-            selector.register(process.stdin, selectors.EVENT_WRITE, "in")
-        for name, pipe in (("out", process.stdout), ("err", process.stderr)):
-            os.set_blocking(pipe.fileno(), False)
-            selector.register(pipe, selectors.EVENT_READ, name)
-        last, ended = started, None
-
-        def remaining():
-            """The seconds before the first deadline, and what that deadline is."""
-            now = time.monotonic()
-            due = [(started + timeout - now, f"no answer within {timeout:g} s")] if timeout else []
-            if stall:
-                due.append((last + stall - now, f"no byte for {stall:g} s"))
-            return min(due) if due else (None, None)
-
-        if _ending:   # the Lab UI began to exit while this started: stop_running did not see it
-            reason = ENDING
-        while reason is None and selector.get_map():
-            wait, why = remaining()
-            if wait is not None and wait <= 0:
-                reason = why
-                break
-            if ended is None and observed.wait(0):
-                ended = time.monotonic()
-            if ended is not None:
-                left = max(ended, last) + EXIT_GRACE - time.monotonic()
-                if left <= 0:
-                    stray = True   # it ended and something it started holds the pipes, silent
-                    break
-                wait = left if wait is None else min(wait, left)
-            elif wait is None or wait > POLL:
-                wait = POLL
-            for key, _ in selector.select(wait):
-                if key.data == "in":
-                    try:
-                        sent = os.write(process.stdin.fileno(), pending[:65536])
-                    except BlockingIOError:
-                        continue
-                    except BrokenPipeError:
-                        sent = len(pending)
-                    pending = pending[sent:]
-                    if not pending:
-                        selector.unregister(process.stdin)
-                        process.stdin.close()
-                    continue
-                try:
-                    chunk = os.read(key.fileobj.fileno(), 65536)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    key.fileobj.close()
-                    continue
-                last = time.monotonic()
-                if key.data == "out":
-                    out += chunk
-                    if limit and len(out) > limit:
-                        raise OutputLimit(f"git printed more than {limit} bytes")
-                    continue
-                tail += chunk
-                del tail[:-STDERR_TAIL]
-                if on_stderr:
-                    on_stderr(decoder.decode(chunk))
+        pipes.register()
+        # The Lab UI may have begun to exit while Git started.
+        reason, stray = (ENDING, False) if _ending else _drain_git(pipes, selector, observed, started, timeout, stall)
         if reason is None and not stray:
-            wait, why = remaining()
+            wait, why = _git_deadline(started, pipes.last, timeout, stall)
             if not observed.wait(None if wait is None else max(wait, 0.05)):
                 reason = why
         finished = reason is None and not stray
@@ -631,12 +657,16 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
             if observed is not None:
                 observed.close()
             _close(process.stdin, process.stdout, process.stderr)
-    err = bytes(tail).decode("utf-8", "replace")
+    return _git_result(process, pipes, reason)
+
+
+def _git_result(process, pipes, reason):
+    err = bytes(pipes.tail).decode("utf-8", "replace")
     if reason == ENDING:
-        return Result(130, bytes(out), ENDING)
+        return Result(130, bytes(pipes.out), ENDING)
     if reason is not None:
-        return Result(124, bytes(out), f"{err.rstrip()}\n{TIMEOUT_MARK} ({reason})".lstrip())
-    return Result(process.returncode, bytes(out), err)
+        return Result(124, bytes(pipes.out), f"{err.rstrip()}\n{TIMEOUT_MARK} ({reason})".lstrip())
+    return Result(process.returncode, bytes(pipes.out), err)
 
 
 def _go(args, cwd, env, data, timeout, stall, limit, on_stderr):

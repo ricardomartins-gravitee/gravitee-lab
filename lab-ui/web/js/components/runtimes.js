@@ -104,6 +104,41 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     return statusHtml(row.running ? "running" : "stopped", row.state);
   }
 
+  function renderRows() {
+    const groups = new Map();
+    (model.runtimes || []).forEach((saved, index) => {
+      const parent = saved.playground || saved.id;
+      if (!saved.id || playground && parent !== playground) return;
+      const row = withStorage(saved);
+      if (!groups.has(parent)) groups.set(parent, { row, index, rows: [] });
+      const total = row.volume_bytes === null ? null : row.volume_bytes + (row.local_bytes || 0);
+      const status = rowStatus(row);
+      const active = row.running || row.active;
+      const verb = active ? "stop" : "start";
+      const button = actionButton({ key: `playground:${row.id}`, verb,
+        label: active ? "Stop" : "Start", cls: "btn", attrs: `data-runtime-act="${verb}" data-busy` });
+      const open = row.source ? `<a class="btn" href="#/playgrounds/${esc(row.id)}" aria-label="Open sandbox ${esc(row.name)}" data-tip="Guide and consoles">Open sandbox</a>` : "";
+      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${row.source ? "" : '<span class="sub">Source unavailable</span>'}</div></td>
+        <td>${status}</td>
+        <td><button class="btn" data-runtime-details aria-label="Storage of ${esc(row.name)}" data-tip="Storage details">${size(total)}</button></td>
+        <td><div class="page-actions"><a class="btn" href="#/containers/${encodeURIComponent(row.id)}" aria-label="Containers of ${esc(row.name)}">Containers</a>${open}${button}<span class="row-icons"><button class="icon-btn" data-runtime-menu aria-haspopup="true" aria-label="Manage ${esc(row.name)}" data-tip="More">${icon("more")}</button></span></div></td></tr>`);
+    });
+    const rows = [...groups.values()].map((group) => playground ? `<tbody>${group.rows.join("")}</tbody>` : playgroundGroup(group)).join("");
+    const browse = playground ? "" : '<a class="btn" href="#/playgrounds">Choose a playground</a>';
+    setHTML(table, columns + (rows || empty(`<span>No sandboxes yet</span>${browse}`)));
+  }
+
+  function updateRowControls() {
+    for (const el of root.querySelectorAll("[data-runtime-act], [data-runtime-menu]")) {
+      const row = withStorage(model.runtimes[Number(el.closest("[data-runtime-row]").dataset.runtimeRow)]);
+      const action = el.dataset.runtimeAct;
+      let reason = "";
+      if (deleting(row)) reason = "Cleanup in progress";
+      else if (action !== undefined) reason = wait() || (action === "start" ? cannot(row) : row.problem);
+      holdOff(el, !!reason, reason || "");
+    }
+  }
+
   function render() {
     const summary = [...(measured?.shared_storage || []).map((part) => `${part.kind}: ${size(part.bytes)} (machine-wide)`),
       ...new Set([...(model?.problems || []), ...(measured?.problems || [])].map((p) => p.message)),
@@ -126,35 +161,8 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       setHTML(table, columns + empty(failure ? "Sandbox information unavailable" : loading("Reading sandboxes")));
       return;
     }
-    const groups = new Map();
-    (model.runtimes || []).forEach((saved, index) => {
-      const parent = saved.playground || saved.id;
-      if (!saved.id || playground && parent !== playground) return;
-      const row = withStorage(saved);
-      if (!groups.has(parent)) groups.set(parent, { row, index, rows: [] });
-      const total = row.volume_bytes === null ? null : row.volume_bytes + (row.local_bytes || 0);
-      const status = rowStatus(row);
-      const active = row.running || row.active;
-      const verb = active ? "stop" : "start";
-      const button = actionButton({ key: `playground:${row.id}`, verb,
-        label: active ? "Stop" : "Start", cls: "btn", attrs: `data-runtime-act="${verb}" data-busy` });
-      const open = row.source ? `<a class="btn" href="#/playgrounds/${esc(row.id)}" aria-label="Open sandbox ${esc(row.name)}" data-tip="Guide and consoles">Open sandbox</a>` : "";
-      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${row.source ? "" : '<span class="sub">Source unavailable</span>'}</div></td>
-        <td>${status}</td>
-        <td><button class="btn" data-runtime-details aria-label="Storage of ${esc(row.name)}" data-tip="Storage details">${size(total)}</button></td>
-        <td><div class="page-actions"><a class="btn" href="#/containers/${encodeURIComponent(row.id)}" aria-label="Containers of ${esc(row.name)}">Containers</a>${open}${button}<span class="row-icons"><button class="icon-btn" data-runtime-menu aria-haspopup="true" aria-label="Manage ${esc(row.name)}" data-tip="More">${icon("more")}</button></span></div></td></tr>`);
-    });
-    const rows = [...groups.values()].map((group) => playground ? `<tbody>${group.rows.join("")}</tbody>` : playgroundGroup(group)).join("");
-    const browse = playground ? "" : '<a class="btn" href="#/playgrounds">Choose a playground</a>';
-    setHTML(table, columns + (rows || empty(`<span>No sandboxes yet</span>${browse}`)));
-    for (const el of root.querySelectorAll("[data-runtime-act], [data-runtime-menu]")) {
-      const row = withStorage(model.runtimes[Number(el.closest("[data-runtime-row]").dataset.runtimeRow)]);
-      const action = el.dataset.runtimeAct;
-      let reason = "";
-      if (deleting(row)) reason = "Cleanup in progress";
-      else if (action !== undefined) reason = wait() || (action === "start" ? cannot(row) : row.problem);
-      holdOff(el, !!reason, reason || "");
-    }
+    renderRows();
+    updateRowControls();
     for (const button of root.querySelectorAll("[data-runtime-create], [data-runtime-create-for]")) holdOff(button, !!wait(), wait());
     paintActions(root);
   }

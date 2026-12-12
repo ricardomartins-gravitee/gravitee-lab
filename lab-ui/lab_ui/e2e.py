@@ -166,38 +166,54 @@ def clean_machine(files=None, environ=None):
             return (f"This machine already has {what} of the lab ({name}): a run starts from nothing and removes what it made, "
                     "so that it does not touch yours. Run it in CI, or remove the lab first (make reset)")
     if files is not None:
-        try:
-            resolved = compose.config_json(compose.all_files(files), environ=environ)
-        except compose.ComposeError as error:
-            return "The test's Compose files could not be checked: " + str(error)
-        if resolved.get("name", name) != name:
-            return "The test project name does not match the Lab; nothing was started or removed"
-        for kind in ("volumes", "networks"):
-            for row in resolved.get(kind, {}).values():
-                if row.get("external") or row.get("driver_opts"):
-                    return "An end-to-end test cannot use external or host-backed volumes or networks"
-        for service in resolved.get("services", {}).values():
-            if service.get("privileged") or service.get("network_mode") == "host" or service.get("volumes_from"):
-                return "An end-to-end test cannot share host or foreign container access"
-            for mount in service.get("volumes", []):
-                if not (mount.get("type") == "bind" and not mount.get("read_only")):
-                    continue
-                source = Path(mount["source"])
-                if source.exists() and (not source.is_dir() or any(source.iterdir())):
-                    return "An end-to-end test cannot use existing data in a writable host mount"
-        # Explicit names can belong to another project or have no Compose labels at all.
-        expected = {"volume": {row["name"] for row in resolved.get("volumes", {}).values()},
-                    "network": {row["name"] for row in resolved.get("networks", {}).values()},
-                    "container": {row["container_name"] for row in resolved.get("services", {}).values() if row.get("container_name")}}
-        for kind, names in expected.items():
-            if not names:
+        return _check_e2e_compose(name, files, environ)
+    return None
+
+
+def _check_e2e_compose(name, files, environ):
+    """Resolve the test project before checking its host and Docker resources."""
+    try:
+        resolved = compose.config_json(compose.all_files(files), environ=environ)
+    except compose.ComposeError as error:
+        return "The test's Compose files could not be checked: " + str(error)
+    if resolved.get("name", name) != name:
+        return "The test project name does not match the Lab; nothing was started or removed"
+    for kind in ("volumes", "networks"):
+        for row in resolved.get(kind, {}).values():
+            if row.get("external") or row.get("driver_opts"):
+                return "An end-to-end test cannot use external or host-backed volumes or networks"
+    return _check_e2e_mounts(resolved) or _check_e2e_names(resolved)
+
+
+def _check_e2e_mounts(resolved):
+    """Refuse resources that depend on or hold existing host data."""
+    for service in resolved.get("services", {}).values():
+        if service.get("privileged") or service.get("network_mode") == "host" or service.get("volumes_from"):
+            return "An end-to-end test cannot share host or foreign container access"
+        for mount in service.get("volumes", []):
+            if mount.get("type") != "bind" or mount.get("read_only"):
                 continue
-            rc, out, err = compose.run(["docker", kind, "ls", *(["-a"] if kind == "container" else []),
-                                       "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"], timeout=30)
-            if rc:
-                return "Docker could not check existing " + kind + " names: " + (err or out).strip()
-            if names & set(out.split()):
-                return "An end-to-end test would reuse an existing " + kind + "; nothing was started or removed"
+            source = Path(mount["source"])
+            if source.exists() and (not source.is_dir() or any(source.iterdir())):
+                return "An end-to-end test cannot use existing data in a writable host mount"
+    return None
+
+
+def _check_e2e_names(resolved):
+    """Refuse collisions with objects that may have a different owner."""
+    # Explicit names can belong to another project or have no Compose labels at all.
+    expected = {"volume": {row["name"] for row in resolved.get("volumes", {}).values()},
+                "network": {row["name"] for row in resolved.get("networks", {}).values()},
+                "container": {row["container_name"] for row in resolved.get("services", {}).values() if row.get("container_name")}}
+    for kind, names in expected.items():
+        if not names:
+            continue
+        rc, out, err = compose.run(["docker", kind, "ls", *(["-a"] if kind == "container" else []),
+                                   "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"], timeout=30)
+        if rc:
+            return "Docker could not check existing " + kind + " names: " + (err or out).strip()
+        if names & set(out.split()):
+            return "An end-to-end test would reuse an existing " + kind + "; nothing was started or removed"
     return None
 
 

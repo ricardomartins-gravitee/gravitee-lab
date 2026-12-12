@@ -1044,46 +1044,79 @@ def _include_items(text, file, copied=False):
     copy writes again in its place, each a line of the list: not those of a list on one line nor the files an item lists under
     its `path:`, which are read where they are."""
     base = ROOT if file == ON_FILE else (ROOT / file).parent
-    inside, column, key = False, None, None   # the column of the dashes of the items, the last key opened without a value
+    for number, written, is_copy in _include_lines(text, copied):
+        if is_copy:
+            path = _original(written)
+        else:
+            absolute = Path(os.path.normpath(base / written))
+            path = absolute.relative_to(ROOT).as_posix() if absolute.is_relative_to(ROOT) else None
+        yield number, written, path
+
+
+def _one_line_paths(body):
+    for item in body.split(","):
+        written = item.strip().strip("\"'")
+        if written and not re.search(r"[{}:#\s]", written):
+            yield written
+
+
+def _include_lines(text, copied):
+    """Yield each include path, its line, and whether it uses a generated copy."""
+    for number, body, block in _include_sections(text, copied):
+        if body is not None:
+            yield from ((number, written, False) for written in _one_line_paths(body))
+        else:
+            yield from _block_include_paths(block, copied)
+
+
+def _include_sections(text, copied):
+    """Split the file into top-level include sections without reading other sections."""
+    block = None
     for number, line in enumerate(text.split("\n")):
-        indent = len(line) - len(line.lstrip())
         one_line = None if copied else FLOW_INCLUDE.match(line)
-        if one_line:   # the list on one line: its plain items
-            for written in (item.strip().strip("\"'") for item in one_line.group(1).split(",")):
-                if not (written and not re.search(r"[{}:#\s]", written)):
-                    continue
-                path = Path(os.path.normpath(base / written))
-                yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
-            inside = False
-            continue
-        if re.match(r"include:\s*(#.*)?$", line):
-            inside, column, key = True, None, None
-            continue
-        if re.match(r"[^\s#-]", line):
-            inside = False
-        if not inside:
-            continue
+        if one_line or re.match(r"[^\s#-]", line):
+            if block is not None:
+                yield None, None, block
+                block = None
+            if one_line:
+                yield number, one_line.group(1), None
+            elif re.match(r"include:\s*(#.*)?$", line):
+                block = []
+        elif block is not None:
+            block.append((number, line))
+    if block is not None:
+        yield None, None, block
+
+
+def _block_include_paths(block, copied):
+    column, key = None, None
+    for number, line in block:
+        indent = len(line) - len(line.lstrip())
         opened = KEY.fullmatch(line)
-        if opened:   # `- path:` starts an item whose files are listed below, `env_file:` opens a list of something else
-            dash, name = opened.groups()
-            column = indent if dash and column is None else column
-            key = name if not dash or indent <= column else None
+        if opened:
+            column, key = _open_include_key(opened, column, indent)
             continue
         target = TARGET_ITEM.fullmatch(line)
         item = target or INCLUDE_ITEM.fullmatch(line)
         if not item:
             continue
         column = indent if column is None else column
-        if indent <= column:   # an item of the list; deeper, a line of the list of a key of the item above
+        if indent <= column:
             key = None
         elif copied or key != "path":
             continue
-        if target:
-            yield number, target.group(1), _original(target.group(1))
-        else:
-            written = next(filter(None, item.groups()))
-            path = Path(os.path.normpath(base / written))
-            yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
+        yield number, _include_path(item, target), bool(target)
+
+
+def _open_include_key(opened, column, indent):
+    dash, name = opened.groups()
+    if dash and column is None:
+        column = indent
+    return column, name if not dash or indent <= column else None
+
+
+def _include_path(item, target):
+    return target.group(1) if target else next(filter(None, item.groups()))
 
 
 def includes(path):

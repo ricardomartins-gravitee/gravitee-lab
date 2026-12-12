@@ -281,40 +281,46 @@ async function check(row) {
   toast(said || state.label, !!said);
 }
 
+function gitChecks(row, hold) {
+  const gitWait = noGit() ? NO_GIT : "";
+  const checkEntry = installed(row)
+    ? { label: "Check again", ...hold(gitWait), onSelect: () => check(row) }
+    : { label: "Try again", ...hold(downloading(row) ? "Downloading" : gitWait), onSelect: () => tryAgain(row.id) };
+  const on = row.auto !== false;
+  return [checkEntry, { label: on ? "Stop checking automatically" : "Check automatically", ...hold(""),
+    onSelect: () => request(row, "auto", `/api/catalogs/${row.id}/auto`, { enabled: !on }) }];
+}
+
+function undoEntry(row, undo, hold) {
+  const unavailable = "No previous version";
+  const reason = undo === unavailable ? "" : undo;
+  return { label: "Go back to previous version", ...hold(row.has_previous ? reason : unavailable), onSelect: () => openGoBack(row) };
+}
+
+function addressEntries(row) {
+  // Where the Lab keeps an imported playground is its own business: no repository to open, no address to copy
+  if (row.imported) return [];
+  const items = [];
+  const web = /^https:\/\//i.test(row.web_url || "") ? row.web_url : "";
+  if (web) items.push({ label: "Open repository", href: web });
+  items.push({ label: "Copy address", onSelect: () => copyAddress(row.url || row.address) });
+  return items;
+}
+
 function menu(row) {
   if (!["git", "folder"].includes(row.kind)) return [];
   const git = row.kind === "git", wait = offline(), held = row.held || {}, items = [], doing = working(row);
   // An entry that asks something of the Lab waits while the Lab is offline or a request is at work on the row, and says which
   const hold = (why) => ({ disabled: !!(wait || doing || why), reason: wait || doing || why });
-  if (git) {
-    const gitWait = noGit() ? NO_GIT : "";
-    if (installed(row)) {
-      items.push({ label: "Check again", ...hold(gitWait), onSelect: () => check(row) });
-    } else {
-      const retryWait = downloading(row) ? "Downloading" : gitWait;
-      items.push({ label: "Try again", ...hold(retryWait), onSelect: () => tryAgain(row.id) });
-    }
-  }
-  if (git) {
-    const on = row.auto !== false;
-    items.push({ label: on ? "Stop checking automatically" : "Check automatically", ...hold(""),
-      onSelect: () => request(row, "auto", `/api/catalogs/${row.id}/auto`, { enabled: !on }) });
-  }
+  if (git) items.push(...gitChecks(row, hold));
   // The allowance of items that use this machine is the person's for a catalog that is not listed (a listed one has it by being listed)
   if (!row.listed && (row.uses_machine || []).length) {
     const allowed = row.host === "allowed";
     items.push({ label: allowed ? "Stop allowing use of this machine" : "Allow use of this machine", ...hold(allowed ? allowHeld(row) : ""),
       onSelect: () => openAllow(row, !allowed) });
   }
-  const web = /^https:\/\//i.test(row.web_url || "") ? row.web_url : "";
-  // Where the Lab keeps an imported playground is its own business: no repository to open, no address to copy
-  if (web && !row.imported) items.push({ label: "Open repository", href: web });
-  if (!row.imported) items.push({ label: "Copy address", onSelect: () => copyAddress(row.url || row.address) });
-  if (git) {
-    const unavailable = "No previous version";
-    const reason = held.undo === unavailable ? "" : held.undo;
-    items.push({ label: "Go back to previous version", ...hold(row.has_previous ? reason : unavailable), onSelect: () => openGoBack(row) });
-  }
+  items.push(...addressEntries(row));
+  if (git) items.push(undoEntry(row, held.undo, hold));
   if (row.state?.key === "damaged") items.push({ label: "Repair", ...hold(""), onSelect: () => repair(row) });
   if (items.length) items.push({ separator: true });   // Remove apart from what comes before it, when anything does
   items.push({ label: "Remove", danger: true, ...hold(held.remove), onSelect: () => openRemove(row) });
@@ -415,18 +421,22 @@ function init(el) {
     const member = row?.members?.find((m) => m.id === button.closest("[data-member]")?.dataset.member);
     if ("new" in data) openNew();
     else if ("addCatalog" in data) openAdd();
-    else if (!row) return;
-    else if ("update" in data) openUpdate(row);
-    else if ("retry" in data) tryAgain(row.id);
-    else if ("add" in data) addCatalog(row);
-    else if ("memberMore" in data && member) openMenu(button, menu(member));
-    else if ("keptMore" in data) {
-      const k = keptOf(row).find((one) => one.folder === button.closest("[data-kept]")?.dataset.kept);
-      if (k) openMenu(button, [{ label: "Remove", danger: true, disabled: !!offline(), reason: offline(), onSelect: () => removeKept(k) }]);
-    }
-    else if ("more" in data) openMenu(button, menu(row));
-    else if ("holds" in data) showHeld(data.holds, row.id);
+    else if (row) catalogAction(button, row, member);
   });
+}
+
+function catalogAction(button, row, member) {
+  const data = button.dataset;
+  if ("update" in data) openUpdate(row);
+  else if ("retry" in data) tryAgain(row.id);
+  else if ("add" in data) addCatalog(row);
+  else if ("memberMore" in data && member) openMenu(button, menu(member));
+  else if ("keptMore" in data) {
+    const k = keptOf(row).find((one) => one.folder === button.closest("[data-kept]")?.dataset.kept);
+    if (k) openMenu(button, [{ label: "Remove", danger: true, disabled: !!offline(), reason: offline(), onSelect: () => removeKept(k) }]);
+  }
+  else if ("more" in data) openMenu(button, menu(row));
+  else if ("holds" in data) showHeld(data.holds, row.id);
 }
 
 // An address that names a catalog (#/catalogs/<ns>) opens its row, in view and focused. The rows that other addresses opened close again,

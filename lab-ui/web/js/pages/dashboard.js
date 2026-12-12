@@ -722,27 +722,25 @@ function level(used) {
   return "";
 }
 
+function chartValue(id, value) {
+  return id === "cpu" ? percent(value) : size(value, true);
+}
+
+function paintChartValue(el, text, tone) {
+  if (el.textContent !== text) el.textContent = text;
+  if ((el.dataset.level || "") === tone) return;
+  if (tone) el.dataset.level = tone;
+  else delete el.dataset.level;
+}
+
 // The figures of the load: the newest sample, or a dash without one, without Docker, or once the stream went quiet; the memory's
 // warns when little is left, and the popovers of the heaviest containers follow the sample
 function paintValues() {
   const last = down() || silent() ? null : live.at(-1);
   for (const [id, column] of Object.entries(CHARTS)) {
-    let text = "—";
-    if (last) {
-      if (id === "cpu") {
-        text = percent(last[column]);
-      } else {
-        text = size(last[column], true);
-      }
-    }
+    const text = last ? chartValue(id, last[column]) : "—";
     const tone = id === "memory" && last ? level(last[column]) : "";
-    for (const el of $$(`[data-value="${id}"]`, page)) {   // the strip's and the line's
-      if (el.textContent !== text) el.textContent = text;
-      if ((el.dataset.level || "") !== tone) {
-        if (tone) el.dataset.level = tone;
-        else delete el.dataset.level;
-      }
-    }
+    for (const el of $$(`[data-value="${id}"]`, page)) paintChartValue(el, text, tone);
   }
   for (const el of $$("[data-top]", page)) {
     const bubble = $(".tip-card", el);
@@ -975,6 +973,45 @@ function stop() {
 // The item of the catalog a row is, from its key "<kind>:<id>"
 const rowOf = (el) => store.item(...splitKey(el.closest(".dash-row")?.dataset.key || ""));
 
+function actOnCore(button) {
+  const what = button.dataset.coreDo, core = coreOf(), p = store.platforms.find((found) => found.id === core.platform.id);
+  const env = p && checks.get(p.id)?.environments?.find((found) => found.id === core.environment.id);
+  if (env) perform(p, () => checks.get(p.id), env, what, () => check(p.id, false, true));
+}
+
+function replaceAccount(button) {
+  const id = button.dataset.account, p = store.platforms.find((x) => x.id === id);
+  if (p) openReplaceToken({ platform: p, done: () => check(id, true, true) });
+}
+
+function openConsoleMenu(button) {
+  const [mode, id] = button.dataset.consoles.split(":"), unit = store.state.platform.groups.find((found) => found.id === id);
+  const link = (one) => ({ label: one.label, href: one.url, dot: "healthy" }), mine = linksOf(unit, store.state);
+  const older = mine.filter((one) => one.legacy).map(link), main = mine.filter((one) => !one.legacy).map(link);
+  openMenu(button, mode === "older" ? older : [...main, { separator: true }, ...older]);
+}
+
+function dashboardItemAction(on) {
+  if (on("[data-settings]")) {
+    const x = rowOf(on("[data-settings]"));
+    if (x) openSettings(x);
+  } else if (on("[data-fix]")) {
+    const x = rowOf(on("[data-fix]"));
+    if (x) fix(x, on("[data-fix]").dataset.fix);
+  } else if (on("button[data-act]")) {
+    const x = rowOf(on("button[data-act]"));
+    if (x) actOn(x);
+  }
+}
+
+function clearDashboardFilters() {
+  Object.assign(filters, { q: "", kind: "", running: false, starred: false });
+  remember(STARRED, "");
+  $("[data-filter]", page).value = "";
+  filter();
+  return $("[data-filter]", page).focus();   // the button that was pressed is gone
+}
+
 function init(section) {
   page = section;
   section.innerHTML = SKELETON;
@@ -1001,45 +1038,19 @@ function init(section) {
     const on = (selector) => e.target.closest(selector);
     if (onHeadClick(e)) return;
     if (on("[data-kind]")) return chooseKind(on("[data-kind]"));
-    if (on("[data-clear]")) {
-      Object.assign(filters, { q: "", kind: "", running: false, starred: false });
-      remember(STARRED, "");
-      $("[data-filter]", page).value = "";
-      filter();
-      return $("[data-filter]", page).focus();   // the button that was pressed is gone
-    }
+    if (on("[data-clear]")) return clearDashboardFilters();
     if (on("[data-refresh]")) busy("dashboard", "refresh", read(true)).catch(() => {});
     else if (on("[data-connect]")) connectAccount(connected);
     else if (on("[data-core]")) chooseCore(on("[data-core]").dataset.core, { anchor: on("[data-core]"), connected });
     else if (on("[data-core-env]")) pickEnvironment(on("[data-core-env]"));
-    else if (on("[data-core-do]")) {
-      const what = on("[data-core-do]").dataset.coreDo, core = coreOf(), p = store.platforms.find((found) => found.id === core.platform.id);
-      const env = p && checks.get(p.id)?.environments?.find((found) => found.id === core.environment.id);
-      if (env) perform(p, () => checks.get(p.id), env, what, () => check(p.id, false, true));
-    }
+    else if (on("[data-core-do]")) actOnCore(on("[data-core-do]"));
     else if (on("[data-star]")) toggleStar(rowOf(on("[data-star]"))).then(() => refocus("#page-dashboard [data-filter]"));   // a row that left took the focus
     else if (on("[data-recheck]")) check(on("[data-recheck]").dataset.recheck, true);
-    else if (on("[data-account]")) {
-      const id = on("[data-account]").dataset.account, p = store.platforms.find((x) => x.id === id);
-      if (p) openReplaceToken({ platform: p, done: () => check(id, true, true) });
-    }
+    else if (on("[data-account]")) replaceAccount(on("[data-account]"));
     else if (on("[data-res-head]")) fold(!unfolded);   // the chevron, or anywhere on the line of Resources
     else if (on("[data-license]")) License.show({ form: on("[data-license]").dataset.license === "form" });   // the note of what needs one
-    else if (on("[data-consoles]")) {
-      const [mode, id] = on("[data-consoles]").dataset.consoles.split(":"), unit = store.state.platform.groups.find((found) => found.id === id);
-      const link = (one) => ({ label: one.label, href: one.url, dot: "healthy" }), mine = linksOf(unit, store.state);
-      const older = mine.filter((one) => one.legacy).map(link), main = mine.filter((one) => !one.legacy).map(link);
-      openMenu(on("[data-consoles]"), mode === "older" ? older : [...main, { separator: true }, ...older]);
-    } else if (on("[data-settings]")) {
-      const x = rowOf(on("[data-settings]"));
-      if (x) openSettings(x);
-    } else if (on("[data-fix]")) {
-      const x = rowOf(on("[data-fix]"));
-      if (x) fix(x, on("[data-fix]").dataset.fix);
-    } else if (on("button[data-act]")) {
-      const x = rowOf(on("button[data-act]"));
-      if (x) actOn(x);
-    }
+    else if (on("[data-consoles]")) openConsoleMenu(on("[data-consoles]"));
+    else dashboardItemAction(on);
   });
   // A hidden tab listens to nothing: the stream closes, and opens again with the numbers when the tab is seen
   document.addEventListener("visibilitychange", () => {

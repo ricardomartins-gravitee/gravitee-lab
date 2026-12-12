@@ -534,6 +534,25 @@ function list(kind, title, noun) {
     ].filter(Boolean);
   }
 
+  function listButton(button, id) {
+    const data = button.dataset, x = store.item(kind, id);
+    if ("new" in data) { if (store.state) openCreate({ kind, mode: "new" }); }   // its form is drawn from the state
+    else if ("import" in data) openImport();
+    else if ("clear" in data) {
+      remember(STARRED, "");
+      clear();
+      filter({});
+    } else if ("license" in data) License.show({ form: true });   // a license note: the form that takes a new one
+    else if ("file" in data) openFile(data.file);
+    else if ("settings" in data) openSettings(store.item(...splitKey(data.settings)));
+    else if (!x) return;
+    else if ("fix" in data) fix(x, data.fix);
+    else if ("star" in data) toggleStar(x);
+    else if ("open" in data) openMenu(button, consoles(store.item(...splitKey(data.open))));
+    else if ("more" in data) openMenu(button, more(x));
+    else if ("act" in data) actOn(x);
+  }
+
   function init(el) {
     section = el;
     el.innerHTML = `
@@ -585,22 +604,7 @@ function list(kind, title, noun) {
       }
       if ((!button || "toggle" in button.dataset) && on(".list-row") && !on("a")) return toggle(id);
       if (!button) return;   // one that cannot be used is no click (the document's handler in ui.js)
-      const data = button.dataset, x = store.item(kind, id);
-      if ("new" in data) { if (store.state) openCreate({ kind, mode: "new" }); }   // its form is drawn from the state
-      else if ("import" in data) openImport();
-      else if ("clear" in data) {
-        remember(STARRED, "");
-        clear();
-        filter({});
-      } else if ("license" in data) License.show({ form: true });   // a license note: the form that takes a new one
-      else if ("file" in data) openFile(data.file);
-      else if ("settings" in data) openSettings(store.item(...splitKey(data.settings)));
-      else if (!x) return;
-      else if ("fix" in data) fix(x, data.fix);
-      else if ("star" in data) toggleStar(x);
-      else if ("open" in data) openMenu(button, consoles(store.item(...splitKey(data.open))));
-      else if ("more" in data) openMenu(button, more(x));
-      else if ("act" in data) actOn(x);
+      listButton(button, id);
     });
     // S on a row's toggle turns its star, as its star does
     el.addEventListener("keydown", (e) => {

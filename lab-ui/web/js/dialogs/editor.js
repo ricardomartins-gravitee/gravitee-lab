@@ -387,6 +387,24 @@ function invalidFileReason(environment, checking) {
   return checking ? "Checking" : "Fix the problems first";
 }
 
+function saveTitle(changed, section, running, guide) {
+  if (!changed) return "No changes";
+  return section && !running && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
+}
+
+function renderUnavailable(discard) {
+  $("#editor-dirty").hidden = $("#editor-readonly").hidden = true;
+  setOff(discard, true, "No changes");
+  const none = { disabled: true, title: "No changes" };
+  drawSaves(none, { ...none, label: "Apply", hidden: $("#editor-apply").hidden });
+}
+
+function editorValidity(env, doc) {
+  if (env) return { invalid: !$("#env-form").checkValidity(), checking: false };
+  const checking = validating > 0 || text(doc) !== doc.checked;
+  return { invalid: checking || doc.problems.some((p) => p.severity === "error"), checking };
+}
+
 // The head's buttons and the pane, for the file on screen. A disabled button says why: "No changes" when it has
 // nothing to act on. Applying recreates what runs: Save & apply shows only while something of the file's unit runs
 // (`runs`: never for a setup, whose add-ons are what runs); otherwise what is saved applies at the next start, as
@@ -394,16 +412,10 @@ function invalidFileReason(environment, checking) {
 function renderState() {
   renderList();
   const env = isEnv(current), doc = docs.get(current), discard = $("#editor-discard");
-  if (env ? !envs.has(current) : !doc) {   // still loading, or unreadable
-    $("#editor-dirty").hidden = $("#editor-readonly").hidden = true;
-    setOff(discard, true, "No changes");
-    const none = { disabled: true, title: "No changes" };
-    return drawSaves(none, { ...none, label: "Apply", hidden: $("#editor-apply").hidden });
-  }
+  if (env ? !envs.has(current) : !doc) return renderUnavailable(discard);
   const changed = unsaved(current), wait = store.wait(), locked = isEnv(current) ? null : lockOf(current);
   // A form waits for its required fields, a file for the check of what it holds now: from the first key typed
-  const checking = !env && (validating > 0 || text(doc) !== doc.checked);
-  const invalid = env ? !$("#env-form").checkValidity() : checking || doc.problems.some((p) => p.severity === "error");
+  const { invalid, checking } = editorValidity(env, doc);
   // Applying closes the popup: the edits of another file would be left behind, neither saved nor applied
   const other = unsavedPaths().find((path) => path !== current);
   $("#editor-dirty").hidden = !changed;
@@ -414,8 +426,7 @@ function renderState() {
   // What keeps both buttons from being used is said on both, before what keeps one only
   const reason = invalid ? invalidFileReason(env, checking) : "";
   const held = (other ? `Save or discard ${other} first` : wait) || "";
-  const savedTitle = section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
-  const saveTip = changed ? savedTitle : "No changes";
+  const saveTip = saveTitle(changed, section, runs, guide);
   const applyTitle = changed ? "Save, then recreate the containers that changed" : "No changes";
   drawSaves({
     disabled: !changed || invalid || !!locked,
