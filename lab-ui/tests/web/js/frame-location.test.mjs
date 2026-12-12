@@ -14,8 +14,8 @@ test("a frame reports its address only to the Lab's two loopback origins", () =>
   const events = {};
   const location = { href: "http://localhost:8084/first" };
   const history = { pushState() { return "pushed"; }, replaceState() {} };
-  const window = { parent: { postMessage(data, origin) { sent.push([data.type, data.url, origin]); } } };
-  runInNewContext(script, { window, location, history, addEventListener(name, callback) { events[name] = callback; } }, { filename });
+  const parent = { postMessage(data, origin) { sent.push([data.type, data.url, origin]); } };
+  runInNewContext(script, { parent, location, history, addEventListener(name, callback) { events[name] = callback; } }, { filename });
   const messages = url => origins.map(origin => ["gravitee-lab:location", url, origin]);
 
   assert.deepEqual(sent.splice(0), messages(location.href));
@@ -32,7 +32,5 @@ test("a frame reports its address only to the Lab's two loopback origins", () =>
 });
 
 test("a standalone console does not install location reporting", () => {
-  const window = {};
-  window.parent = window;
-  runInNewContext(script, { window }, { filename });
+  runInNewContext("globalThis.parent = globalThis.self = globalThis;\n" + script, {}, { filename });
 });

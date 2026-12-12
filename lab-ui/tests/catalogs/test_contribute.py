@@ -113,11 +113,11 @@ class Base(Case):
         return sorted(file.relative_to(self.root).as_posix() for file in self.root.rglob("*")
                       if file.is_file() and file.name != "catalogs.flock")   # the lock a change takes is no change
 
-    def mine(self):
+    def _mine(self):
         """The files of the personal catalog, to see that a share leaves them as they were."""
         return [path for path in self.tree() if path.startswith(".lab/catalogs/local/")]
 
-    def stages(self):
+    def _stages(self):
         return [path.name for path in (self.root / ".lab/catalogs").iterdir() if path.name.startswith(".stage-share")]
 
 
@@ -441,7 +441,7 @@ class Judged(Seam):
         heads, held = remote.git("for-each-ref"), fixtures.Remote(store).git("for-each-ref")
         self.share(check_only=True)
         self.assertEqual(self.tree(), before)
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
         self.assertEqual((remote.git("for-each-ref"), fixtures.Remote(store).git("for-each-ref")), (heads, held))
 
     def test_the_copy_is_judged_where_a_unit_sits_with_its_includes_reaching_the_same_files(self):
@@ -463,13 +463,13 @@ class Judged(Seam):
         self.assertIn("  - ../../../fixture/addons/echo/compose.yml\n", seen["text"])
         self.assertTrue(seen["same"])
         self.assertEqual(seen["files"], ["README.md", "compose.yml"])
-        self.assertEqual(self.stages(), [], "and gone when the check is")
+        self.assertEqual(self._stages(), [], "and gone when the check is")
 
     def test_the_copy_is_gone_when_the_judgement_fails_too(self):
         self.patch(contribute, "_judged", mock.Mock(side_effect=RuntimeError("fault")))
         with self.assertRaisesRegex(RuntimeError, "fault"):
             self.share(check_only=True)
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_what_the_policy_gives_a_reason_for_is_a_problem_with_the_words_a_consumer_meets(self):
         self.against = ["Mounts the Docker socket", "Publishes a port to the network"]
@@ -584,7 +584,7 @@ class Judged(Seam):
                                  ("share_secret", 400, f"{path} holds what looks like a secret. Remove it and share again."))
                 self.assertNotIn(text[:20], error.message)
                 os.unlink(self.root / f".lab/catalogs/local/addons/scratch/{path}")
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_a_secret_in_a_file_that_is_left_out_stops_nothing(self):
         self.write(".lab/catalogs/local/addons/scratch/.env", "TOKEN=ghp_" + "a" * 36)
@@ -796,7 +796,7 @@ class Judged(Seam):
         with fixtures.lock_held(), self.assertRaises(CatalogError) as raised:
             self.share(check_only=True)
         self.assertEqual(lines_of(raised.exception), ("busy", 409, "Another catalog change is running. Try again in a moment."))
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_the_catalog_must_be_one_the_person_has(self):
         for to in ("local", "nope", "", None, 3, "../x"):
@@ -842,7 +842,7 @@ exec "$REAL" "$@"''')
         for _ in range(2):
             self.refusal(lambda: self.share(), "no_write_access")
         self.assertEqual(script.with_name("asked").read_text(), "x\n", "the second time it was remembered, not asked")
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_a_probe_that_did_not_get_an_answer_is_no_refusal_and_is_not_remembered(self):
         probe = self.patch(gitx, "push_probe", return_value="unknown")
@@ -995,12 +995,12 @@ class Published(Seam):
         self.write(".lab/catalogs/local/addons/scratch/.env", "TOKEN=real\n")
         self.write(".lab/catalogs/local/addons/scratch/.state/created.json", "{}")
         self.write(".lab/starred.json", json.dumps({"addon": ["local/scratch"]}))
-        before, texts = self.mine(), {path: (self.root / path).read_bytes() for path in self.mine()}
+        before, texts = self._mine(), {path: (self.root / path).read_bytes() for path in self._mine()}
         self.share()
-        self.assertEqual(self.mine(), before)
-        self.assertEqual({path: (self.root / path).read_bytes() for path in self.mine()}, texts)
+        self.assertEqual(self._mine(), before)
+        self.assertEqual({path: (self.root / path).read_bytes() for path in self._mine()}, texts)
         self.assertEqual(json.loads((self.root / ".lab/starred.json").read_text()), {"addon": ["local/scratch"]})
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_the_mode_of_a_file_is_kept_and_a_file_is_what_it_was_byte_for_byte(self):
         self.person(more="[core]\n\tautocrlf = true\n")   # a setting of theirs that would change the bytes of a file
@@ -1038,12 +1038,12 @@ class Published(Seam):
         hooks.mkdir(exist_ok=True)
         (hooks / "pre-receive").write_text("#!/bin/sh\necho 'branch protection' >&2\nexit 1\n")
         (hooks / "pre-receive").chmod(0o755)
-        before = self.mine()
+        before = self._mine()
         error = self.refusal(lambda: self.share())
         self.assertEqual(lines_of(error), ("push_rejected", 502, "localhost refused the branch. Check that you can push, then share again."))
         self.assertEqual(self.heads(), ["main"])
-        self.assertEqual(self.mine(), before, "the item is where it was")
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._mine(), before, "the item is where it was")
+        self.assertEqual(self._stages(), [])
         self.assertIn("branch protection", error.detail["output"])
 
     def push_refused(self):
@@ -1119,7 +1119,7 @@ class Copied(Seam):
         for folder in (self.target / "playgrounds/bank", self.target / "playgrounds/bank/seed"):
             self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
         self.assertEqual(sorted(path.name for path in (self.target / "playgrounds").iterdir()), ["bank"], "no hidden half is left")
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_a_setup_is_one_file(self):
         self.item("setup", "mine", "Mine", "include:\n  - ../../lab-new/addons/newer/compose.yml\n")
@@ -1142,7 +1142,7 @@ class Copied(Seam):
         self.assertEqual((answer["problems"], answer["identity"], answer["audience"]), ([], None, "private"))
         self.assertEqual(self.tree(), before)
         self.share("local/bank", "lab-new", "playground")
-        self.assertEqual(self.mine(), [path for path in before if path.startswith(".lab/catalogs/local/")])
+        self.assertEqual(self._mine(), [path for path in before if path.startswith(".lab/catalogs/local/")])
 
     def test_a_name_the_folder_has_is_taken_and_nothing_is_overwritten(self):
         self.bank()
@@ -1211,7 +1211,7 @@ class Copied(Seam):
         notes = (self.target / "addons/notes/compose.yml").read_text()
         self.assertIn("  - ../newer/compose.yml", notes, "its include of the folder's own is written for its place there")
         self.assertNotIn("copy_of", notes, "an item of a catalog never says whose copy it is")
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_the_settings_of_its_own_are_named_for_the_catalog_and_the_values_follow_when_it_is_used(self):
         self.demo()
@@ -1825,7 +1825,7 @@ class Real(Base):
         self.assertNotIn("nope", told[0], "a name the author chose and the item does not define is not said back")
         self.assertNotIn("stage-share", told[0])
         self.assertNotIn(str(self.root), told[0])
-        self.assertEqual(self.stages(), [])
+        self.assertEqual(self._stages(), [])
 
     def test_the_project_the_page_reads_never_sees_the_copy(self):
         seen = []

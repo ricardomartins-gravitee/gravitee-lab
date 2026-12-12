@@ -178,7 +178,7 @@ def read_report(folder: str) -> List[Problem]:
         return []
     try:
         return findings(json.loads(data.decode("utf-8")))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         raise Unavailable("the report of the scan is not JSON") from None
 
 
@@ -222,6 +222,7 @@ def main(argv, out, err, **seams) -> int:
     found.add_argument("--base", default="", help="the commit the change is measured from (empty or zeros: the whole history)")
     args = parsed(found, argv)
     problems = scan(args.path, args.base, seams.get("runner"))
-    out.write(("Secrets: no commit of the range holds one\n" if not problems else
-               f"Secrets: {len(problems)} found in the commits of the range\n") if not args.ci else "")
+    if not args.ci:
+        said = f"Secrets: {len(problems)} found in the commits of the range\n" if problems else "Secrets: no commit of the range holds one\n"
+        out.write(said)
     return conclude(problems, args, out, "make ci", title="Secrets in every commit")

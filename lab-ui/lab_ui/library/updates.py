@@ -31,7 +31,7 @@ from ..catalogs.registry import CatalogError
 from ..catalogs.report import spelled
 from ..docker import jobs
 
-TAG = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rev\.([1-9][0-9]*))?")
+TAG = re.compile(r"v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-rev\.([1-9]\d*))?", flags=re.ASCII)
 MAIN = "refs/remotes/origin/main"   # where the versions are: a tag elsewhere is not offered
 CHECK_EVERY = 6 * 3600   # seconds between two fetches of the tags in the background
 FETCH_WAIT = 60          # seconds a fetch may take
@@ -40,7 +40,7 @@ FRESH = 30               # seconds what was read of the repository is kept: the 
 NOTES = 50               # the most changes said of one version
 RESTARTED = "GRAVITEE_LAB_RESTARTED"   # set for the Lab UI that an update started again: it opens no browser
 GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
-PULL = re.compile(r"\s*\(#(\d+)\)\s*$")
+PULL = re.compile(r"\(#(\d+)\)\s*$")
 
 RUN = os.urandom(4).hex()   # this run of the Lab UI: the page tells the one an update started again by it
 _lock = threading.Lock()
@@ -297,7 +297,8 @@ def _loop():
     while True:
         try:
             check()
-        except Exception:  # noqa: BLE001 - a fetch that fails is said in the state, and tried again later
+        # a fetch that fails is said in the state, and tried again later
+        except Exception:  # noqa: BLE001
             pass
         time.sleep(CHECK_EVERY)
 
@@ -342,16 +343,20 @@ def update(version):
         # What `make ui` makes before it starts the Lab UI, which a new version may add to; the Lab UI that starts says what is missing
         # when it fails, and it starts on the new code either way
         job.step("Start the Lab UI again")
-        if shutil.which("make"):
-            try:
-                job.exec(["make", "--no-print-directory", "init"])
-            except jobs.JobFailed as error:
-                job.lines.append(f"make init failed: {error}")
+        _init_update(job)
         # The Lab UI that starts downloads what the new version lists and moves what it moved, as at every start
         job.lines.append(f"Gravitee Lab {version}: the page reloads once the Lab UI answers")
         threading.Timer(1.5, restart).start()
     return jobs.JOBS.start(f"Update Gravitee Lab to {version}", [move], key="lab", verb="update",
                       phases=[f"Move to {version}", "Start the Lab UI again"])
+
+
+def _init_update(job):
+    if shutil.which("make"):
+        try:
+            job.exec(["make", "--no-print-directory", "init"])
+        except jobs.JobFailed as error:
+            job.lines.append(f"make init failed: {error}")
 
 
 def _loads():

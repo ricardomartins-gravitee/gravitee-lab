@@ -15,8 +15,12 @@ import { independentAction, sandboxActionLabel } from "../dialogs/runtimes.js";
 import { License } from "../dialogs/license.js";
 
 // An action of the platform in the head: it shows on its button as it works
-const headButton = (verb, label, glyph, title = "") => actionButton({ key: "platform", verb, label, icon: glyph,
-  attrs: `data-busy${verb === "stop" ? '="name"' : ""} data-stack="${verb}"${title ? ` data-tip="${title}"` : ""} hidden` });
+function headButton(verb, label, glyph, title = "") {
+  const busy = verb === "stop" ? 'data-busy="name"' : "data-busy";
+  const tip = title ? ` data-tip="${title}"` : "";
+  return actionButton({ key: "platform", verb, label, icon: glyph,
+    attrs: `${busy} data-stack="${verb}"${tip} hidden` });
+}
 
 // The head of a page of the platform: its title (the platform's state is the sidebar's chip, on every page), then its actions. The
 // Containers' has all the actions, and the menu whose two actions show on its button: a spinner in place of its icon. Apply also
@@ -90,7 +94,9 @@ function stackGroups(state) {
   const own = items.filter((x) => x.kind === "addon" && ofPlatform(x)), others = items.filter((x) => !own.includes(x));
   return [...state.platform.groups, ...own, ...others].map((unit) => {
     const kind = unit.kind || "group", inside = kind === "group" || own.includes(unit);
-    return { unit, kind, inside, key: `${kind}:${unit.id}`, section: inside ? (kind === "addon" ? "Add-ons" : undefined) : SECTIONS[kind],
+    let section = SECTIONS[kind];
+    if (inside) section = kind === "addon" ? "Add-ons" : undefined;
+    return { unit, kind, inside, key: `${kind}:${unit.id}`, section,
       services: unit.services.filter((n) => exists(state.services[n])) };
   }).filter((g) => g.services.length);
 }
@@ -161,8 +167,10 @@ const bandOpen = (key) => !shut[bandKey(key)] || bandForced(key);
 function portsOf(services) {
   const ports = [...new Set(services.flatMap((s) => s.ports))];
   if (!ports.length) return '<span class="s-ports"></span>';
-  return `<span class="s-ports"${ports.length > 1 ? ` data-tip="${esc(ports.join(", "))}"` : ""}><span>${esc(ports[0])}</span>${
-    ports.length > 1 ? `<span>+${ports.length - 1}</span>` : ""}</span>`;
+  const several = ports.length > 1;
+  const tip = several ? ` data-tip="${esc(ports.join(", "))}"` : "";
+  const more = several ? `<span>+${ports.length - 1}</span>` : "";
+  return `<span class="s-ports"${tip}><span>${esc(ports[0])}</span>${more}</span>`;
 }
 
 // How long a container has run, in seconds, from the words of its uptime ("5 min", "14 h", "< 1 min" in its first
@@ -202,15 +210,22 @@ function groupHtml(g, state) {
   const plugins = unit.product ? `<button class="icon-btn" data-plugins="${esc(unit.product)}" data-tip="Plugins" aria-label="Plugins of ${esc(unit.name)}">${icon("plug")}</button>` : GAP;
   // Where its images come from, as Images names it, when it is not Docker Hub, after its badges
   const registry = unit.registry_label ? `<span class="pill" data-tip="${esc(unit.registry)}">${esc(unit.registry_label)}</span>` : "";
+  const expanded = isOpen(g);
+  const toggle = forced(g) ? "<span></span>"
+    : `<button type="button" class="s-toggle" data-toggle aria-expanded="${expanded}" aria-label="${esc(unit.name)}">${icon("chevron")}</button>`;
+  const versionTip = version.title ? `data-tip="${esc(version.title)}"` : "";
+  const buttonName = unit.runtime ? `${unit.name} (${state.platform.name})` : unit.name;
+  const actions = groupActions(g, services).map((act) => rowButton(act, g.key, buttonName)).join("");
+  const containers = expanded ? `<ul class="containers">${g.services.map((n) => containerHtml(n, state)).join("")}</ul>` : "";
   return `
     <div class="group-row cols ${forced(g) ? "" : "opens"}">
-      ${forced(g) ? "<span></span>" : `<button type="button" class="s-toggle" data-toggle aria-expanded="${isOpen(g)}" aria-label="${esc(unit.name)}">${icon("chevron")}</button>`}
+      ${toggle}
       <span class="s-name"><span class="g-name">${g.kind === "group" ? esc(unit.name) : itemLink(unit)}</span>${note}${output}${registry}</span>
       ${stateCell(unit.state, g.key)}
-      <span class="s-version" ${version.title ? `data-tip="${esc(version.title)}"` : ""}>${esc(version.text)}</span>${portsOf(services)}<span class="s-uptime"></span>
-      <span class="row-icons">${plugins}${g.kind === "group" || unit.runtime ? GAP + GAP : fileButtons(unit)}${groupActions(g, services).map((act) => rowButton(act, g.key, unit.runtime ? `${unit.name} (${state.platform.name})` : unit.name)).join("")}</span>
+      <span class="s-version" ${versionTip}>${esc(version.text)}</span>${portsOf(services)}<span class="s-uptime"></span>
+      <span class="row-icons">${plugins}${g.kind === "group" || unit.runtime ? GAP + GAP : fileButtons(unit)}${actions}</span>
     </div>
-    ${isOpen(g) ? `<ul class="containers">${g.services.map((n) => containerHtml(n, state)).join("")}</ul>` : ""}`;
+    ${containers}`;
 }
 
 // The line of the core, above its groups: the platform's name, its license as a pill that leads to the license (its tooltip says until
@@ -276,7 +291,11 @@ function renderLinks(state) {
 
 // The action of the head that leads, its one primary button: Start while the platform is stopped, else Apply when something
 // runs behind what is saved; none otherwise
-const leadOf = (platform) => (platform.state.key === "stopped" && platform.start.needed ? "start" : platform.apply.needed ? "apply" : "");
+const leadOf = (platform) => {
+  if (platform.state.key === "stopped" && platform.start.needed) return "start";
+  if (platform.apply.needed) return "apply";
+  return "";
+};
 
 // The head offers what fits the state, as the row of a group does: Start while something that is on does not run;
 // Apply while something runs behind what is saved; Stop, Restart and Update while something of what is on runs, an
@@ -287,36 +306,63 @@ const leadOf = (platform) => (platform.state.key === "stopped" && platform.start
 // that is still at work. With API Management in the Cloud, the lean head's Start all and Stop all follow it (state.core): its
 // gateway here, the rest of the platform and what is on, without the local API Management; Start all leads while none of that
 // runs, and says why it cannot start when it cannot.
+function headLead(platform, cloud, runs, starts) {
+  if (!cloud) return leadOf(platform);
+  if (!runs && starts) return "start";
+  return platform.apply.needed ? "apply" : "";
+}
+
 export function paintHead(root, { platform }) {
   const lean = !!$("[data-lean]", root), cloud = lean && onCloud(), core = coreOf();
   const runs = cloud ? core.stop.needed : platform.restart.needed, starts = cloud ? core.start.needed : platform.start.needed;
-  const lead = cloud ? (!runs && starts ? "start" : platform.apply.needed ? "apply" : "") : leadOf(platform);
+  const lead = headLead(platform, cloud, runs, starts);
   const buttons = $$("[data-stack]", root), kept = (button) => showing("platform", button.dataset.actVerb);
-  let offered = { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
-  if (lean) offered = buttons.some(kept) ? {} : { [lead === "start" ? "start" : runs ? "stop" : starts ? "start" : ""]: true };
+  const offered = lean
+    ? leanActions(buttons, kept, runs, starts, lead)
+    : { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
   for (const button of buttons) {
     const verb = button.dataset.stack;
     button.hidden = !kept(button) && !offered[verb];
     if (!kept(button)) button.classList.toggle("primary", verb === lead);
-    if (lean && verb === "start" && (cloud || button._core)) {
-      button._core = cloud;
-      // No add-on that runs the gateway, or the catalogs not there: it says why before the server would refuse it (gatewayWhy)
-      const why = cloud ? gatewayWhy() : "";
-      holdOff(button, cloud && (!core.start.enabled || !!why), cloud ? why || core.start.reason || "" : "",
-        cloud ? `Starts the hybrid gateway of ${core.name} and the rest of the platform, not the local ${core.group?.name || ""}` : "");
-    }
+    if (lean && verb === "start" && (cloud || button._core)) cloudStart(button, cloud, core);
   }
+}
+
+function leanActions(buttons, kept, runs, starts, lead) {
+  if (buttons.some(kept)) return {};
+  if (lead === "start") return { start: true };
+  if (runs) return { stop: true };
+  return { [starts ? "start" : ""]: true };
+}
+
+function cloudStart(button, cloud, core) {
+  button._core = cloud;
+  // No add-on that runs the gateway, or the catalogs not there: it says why before the server would refuse it (gatewayWhy)
+  const why = cloud ? gatewayWhy() : "";
+  holdOff(button, cloud && (!core.start.enabled || !!why), cloud ? why || core.start.reason || "" : "",
+    cloud ? `Starts the hybrid gateway of ${core.name} and the rest of the platform, not the local ${core.group?.name || ""}` : "");
 }
 
 function runtimeHead(scope) {
   const root = $("[data-container-head]", page);
-  const verbs = scope ? [...(scope.running || scope.active ? ["stop"] : ["start"]), ...(scope.running ? ["restart", "update"] : []), ...(scope.initialized ? ["apply"] : [])] : [];
-  setHTML(root, scope ? `<div class="page-actions">${scope.source ? `<a class="btn" href="#/playgrounds/${esc(scope.id)}">Open sandbox</a>` : ""}${verbs.map((verb) => actionButton({
-    key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label: sandboxActionLabel(verb),
-    icon: verb === "start" ? "play" : verb === "update" ? "download" : verb,
-    cls: `btn${verb === (scope.running ? "apply" : "start") ? " primary" : ""}`,
-    attrs: `data-container-action="${verb}" data-busy aria-label="${esc(`${sandboxActionLabel(verb)}${verb === "apply" ? " for" : ""} ${scope.name}`)}"`,
-  })).join("")}</div>` : "");
+  if (!scope) {
+    setHTML(root, "");
+    return;
+  }
+  const verbs = [scope.running || scope.active ? "stop" : "start"];
+  if (scope.running) verbs.push("restart", "update");
+  if (scope.initialized) verbs.push("apply");
+  const primary = scope.running ? "apply" : "start";
+  const startIcons = { start: "play", update: "download" };
+  const open = scope.source ? `<a class="btn" href="#/playgrounds/${esc(scope.id)}">Open sandbox</a>` : "";
+  const buttons = verbs.map((verb) => {
+    const label = sandboxActionLabel(verb), relation = verb === "apply" ? " for" : "";
+    const name = `${label}${relation} ${scope.name}`;
+    return actionButton({ key: `playground:${scope.id}`, verb: verb === "apply" ? "sync" : verb, label,
+      icon: startIcons[verb] || verb, cls: verb === primary ? "btn primary" : "btn",
+      attrs: `data-container-action="${verb}" data-busy aria-label="${esc(name)}"` });
+  }).join("");
+  setHTML(root, `<div class="page-actions">${open}${buttons}</div>`);
   for (const button of $$("[data-container-action]", root)) {
     const verb = button.dataset.containerAction;
     const reason = store.wait(true) || scope.problem || (verb !== "stop" && !scope.source ? "Catalog source unavailable" : "");
@@ -331,7 +377,8 @@ function render(state) {
   $("[data-container-missing]", page).hidden = !selectedRuntime || !!scope;
   $(".stack-layout", page).hidden = !!selectedRuntime && !scope;
   setHTML($("#container-runtime-value", page), esc(scope?.name || (selectedRuntime ? "Sandbox unavailable" : "Shared Lab")));
-  setHTML($("[data-container-source]", page), scope ? `<span class="sub">${esc(scope.playground_name)}${scope.source ? "" : ", Source unavailable"}</span>` : "");
+  const sourceState = scope?.source ? "" : ", Source unavailable";
+  setHTML($("[data-container-source]", page), scope ? `<span class="sub">${esc(scope.playground_name)}${sourceState}</span>` : "");
   if (selectedRuntime) runtimeHead(scope);
   else paintHead(page, state);
   if (selectedRuntime && !scope) return;
@@ -423,7 +470,14 @@ async function act(button) {
   }
   const { unit } = g;
   if (action === "start" && !(await confirmStart(unit.runtime ? `${unit.name} (${store.state.runtime_scopes[unit.runtime].name})` : unit.name, unit))) return;
-  const path = unit.runtime ? `/api/runtimes/${unit.runtime}/groups/${unit.id}/${action}` : g.kind === "group" ? `/api/groups/${unit.id}/${action}` : `/api/${g.kind}s/${unit.id}/containers/${action}`;
+  let path;
+  if (unit.runtime) {
+    path = `/api/runtimes/${unit.runtime}/groups/${unit.id}/${action}`;
+  } else if (g.kind === "group") {
+    path = `/api/groups/${unit.id}/${action}`;
+  } else {
+    path = `/api/${g.kind}s/${unit.id}/containers/${action}`;
+  }
   runJob(() => api(path, {}), { key: g.key, verb: action });
 }
 
@@ -439,6 +493,23 @@ function flip(map, name, key) {
   map[key] = !map[key];
   remember(name, JSON.stringify(map));
   store.notify();
+}
+
+function foldDetails(on, section) {
+  // A band folds the same way: from its toggle, or a click on its line but its controls
+  const band = on(".core-sep.opens");
+  if (band && (!on("button") || on("[data-fold]"))) {
+    flip(shut, "shut", bandKey(band.dataset.key));
+    if (on("[data-fold]")) $(`.core-sep[data-key="${CSS.escape(band.dataset.key)}"] [data-fold]`, section)?.focus();
+    return;
+  }
+  // A group opens from its toggle, or a click anywhere on its row but its controls; the toggle keeps the focus as it is drawn again
+  const row = on(".group-row.opens");
+  if (row && (!on("button") || on("[data-toggle]"))) {
+    const key = row.parentElement.dataset.key;
+    flip(folds, "expanded", key);
+    if (on("[data-toggle]")) $(`.group[data-key="${CSS.escape(key)}"] [data-toggle]`, section)?.focus();
+  }
 }
 
 function init(section) {
@@ -463,20 +534,7 @@ function init(section) {
     if (on("button[data-act]")) return act(on("button[data-act]"));
     if (on("[data-file], [data-settings]")) return edit(on("[data-file], [data-settings]"));
     if (on("a")) return;
-    // A band folds the same way: from its toggle, or a click on its line but its controls
-    const band = on(".core-sep.opens");
-    if (band && (!on("button") || on("[data-fold]"))) {
-      flip(shut, "shut", bandKey(band.dataset.key));
-      if (on("[data-fold]")) $(`.core-sep[data-key="${CSS.escape(band.dataset.key)}"] [data-fold]`, section)?.focus();
-      return;
-    }
-    // A group opens from its toggle, or a click anywhere on its row but its controls; the toggle keeps the focus as it is drawn again
-    const row = on(".group-row.opens");
-    if (row && (!on("button") || on("[data-toggle]"))) {
-      const key = row.parentElement.dataset.key;
-      flip(folds, "expanded", key);
-      if (on("[data-toggle]")) $(`.group[data-key="${CSS.escape(key)}"] [data-toggle]`, section)?.focus();
-    }
+    foldDetails(on, section);
   });
 }
 

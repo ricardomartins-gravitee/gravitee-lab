@@ -151,13 +151,15 @@ def run(found, subscriptions):
         return
     try:
         client = connect()
-    except Exception as e:  # noqa: BLE001 - Redis is not the seed's to fix: whatever it says is told, and the seed goes on
+    # Redis is not the seed's to fix: whatever it says is told, and the seed goes on
+    except Exception as e:  # noqa: BLE001
         log(SECTION, f"! Could not refill {', '.join(refill.id for refill in waiting)}: {told(e)}. {AFTER}")
         return
     for refill in waiting:
         try:
             removed = drop(client, refill, subscriptions[refill.member])
-        except Exception as e:  # noqa: BLE001 - as above
+        # as above
+        except Exception as e:  # noqa: BLE001
             log(SECTION, f"! Could not refill {refill.id}: {told(e)}. {AFTER}")
             continue
         if removed:

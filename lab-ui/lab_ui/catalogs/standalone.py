@@ -45,8 +45,11 @@ from ..library import project
 from . import exports, resolve
 from .registry import CatalogError
 
+GENERATE_SCRIPT = "generate.sh"
+SHELL_FENCE = "```bash"
+
 MARK = "@@{}@@"                     # a setting a person keeps, while Compose reads the files: written back as ${NAME:-default}
-MARKED = re.compile(r"@@([A-Za-z_][A-Za-z0-9_]*)@@")
+MARKED = re.compile(r"@@([A-Za-z_]\w*)@@", flags=re.ASCII)
 FROZEN = re.compile(r"_(VERSION|REGISTRY|PULL_POLICY)$")   # set by the archive: the tested versions, how the images come
 CERTS = "certs/mtls"                # the demo certificates of the gateway, made for each archive
 KEYSTORE = "MTLS_KEYSTORE_PASSWORD"  # their password: the default, since they are made with it
@@ -95,6 +98,13 @@ def _kept(gathered):
     return kept
 
 
+def _file_defaults(file):
+    try:
+        return compose.variables(file)
+    except (OSError, ValueError):
+        return []
+
+
 def _defaults(gathered):
     """{variable: its default in the files} of every variable the core and the playground's files name, those they include
     too. Set in the environment Compose reads them in, they come before the .env files of this machine (the Lab's, an item's):
@@ -103,13 +113,10 @@ def _defaults(gathered):
     found = {}
     for file in files:
         for each in (gathered["reach"].get(file) or {}).get("files") or [file]:
-            try:
-                rows = compose.variables(each)
-            except (OSError, ValueError):
-                continue
-            for row in rows:
-                if row["key"] not in found or (not found[row["key"]] and row.get("default")):
-                    found[row["key"]] = row.get("default") or ""
+            for row in _file_defaults(each):
+                key, default = row["key"], row.get("default")
+                if key not in found or (not found[key] and default):
+                    found[key] = default or ""
     return found
 
 
@@ -239,9 +246,10 @@ def _plugins(unit, product, target: Path):
     for pid in ((unit.get("requires") or {}).get("plugins") or {}).get(product) or []:
         files = []
         for file in (paths.ROOT / "plugins" / product).glob("*.zip"):
-            found = plugins.ZIP.match(file.name)
-            if found and found.group("name") == pid:
-                files.append((tuple(int(n) for n in re.findall(r"\d+", found.group("version"))), file))
+            found = plugins.archive_parts(file.name)
+            if found and found[0] == pid:
+                version = tuple(int(n) for n in re.findall(r"\d+", found[1]))
+                files.append((version, file))
         if files:
             best = max(files)[1]
             shutil.copy2(best, target / best.name)
@@ -292,6 +300,16 @@ def _tidy(service):
         del service[key]
     if isinstance(service.get("networks"), dict) and all(value is None for value in service["networks"].values()):
         service["networks"] = list(service["networks"])
+    _tidy_dependencies(service)
+    if service.get("ports"):
+        service["ports"] = [_short_port(port) for port in service["ports"]]
+    if service.get("volumes"):
+        service["volumes"] = [_short_volume(volume) for volume in service["volumes"]]
+    _tidy_build(service)
+    return {key: service[key] for key in sorted(service, key=lambda key: ORDER.index(key) if key in ORDER else len(ORDER))}
+
+
+def _tidy_dependencies(service):
     deps = service.get("depends_on")
     if deps:
         for how in deps.values():
@@ -301,17 +319,15 @@ def _tidy(service):
                 del how["restart"]
         if all(how == {"condition": "service_started"} for how in deps.values()):
             service["depends_on"] = list(deps)
-    if service.get("ports"):
-        service["ports"] = [_short_port(port) for port in service["ports"]]
-    if service.get("volumes"):
-        service["volumes"] = [_short_volume(volume) for volume in service["volumes"]]
+
+
+def _tidy_build(service):
     build = service.get("build")
     if isinstance(build, dict):
         if build.get("dockerfile") == "Dockerfile":
             del build["dockerfile"]
         if set(build) == {"context"}:
             service["build"] = build["context"]
-    return {key: service[key] for key in sorted(service, key=lambda key: ORDER.index(key) if key in ORDER else len(ORDER))}
 
 
 def _services(config, keep, gathered, root: Path):
@@ -326,31 +342,8 @@ def _services(config, keep, gathered, root: Path):
         service["labels"] = labels or None
         if any(LAB_UI_SCRIPT in str(part) for part in (service.get("command") or [])):
             service["command"] = service["entrypoint"] = None   # the console as its image starts it
-        volumes = []
-        for volume in service.get("volumes") or []:
-            if volume.get("type") == "bind":
-                source = Path(volume["source"])
-                if source.is_relative_to(lab_ui):
-                    continue   # the Lab UI's script in the consoles
-                to = _place(source, places)
-                if source.is_relative_to(paths.ROOT / "plugins"):
-                    missing += _plugins(unit, source.name, root / to)
-                elif source.is_relative_to(paths.ROOT / CERTS):
-                    pass   # made for the archive (_certificates)
-                elif ".state" in source.parts or (source.is_dir() and not volume.get("read_only")):
-                    # What the containers write (what a seed recorded, keys and certificates made at a start, a kubeconfig): the
-                    # folder is there, empty, as a first start finds it; what this machine wrote never leaves it
-                    (root / to).mkdir(parents=True, exist_ok=True)
-                else:
-                    _copy(source, root / to)
-                volume = {**volume, "source": f"./{to.as_posix()}"}   # its options too (an SELinux label, a propagation)
-            volumes.append(volume)
-        service["volumes"] = volumes or None
-        build = service.get("build")
-        if build and not REMOTE.match(str(build.get("context") or "")):   # a Git address stays: Docker builds from it
-            to = _place(build["context"], places)
-            _copy(Path(build["context"]), root / to)
-            service["build"] = {**{key: value for key, value in build.items() if key != "context"}, "context": f"./{to.as_posix()}"}
+        service["volumes"] = _archive_volumes(service, unit, places, root, lab_ui, missing)
+        _archive_build(service, places, root)
         for dep in [dep for dep in (service.get("depends_on") or {}) if dep not in keep]:
             del service["depends_on"][dep]
     _without(services, set(config["services"]) - keep)
@@ -359,7 +352,43 @@ def _services(config, keep, gathered, root: Path):
     return {name: _tidy(services[name]) for name in order}, sorted(set(missing))
 
 
-SERVICE_LINE = re.compile(r"^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$")
+def _archive_volumes(service, unit, places, root, lab_ui, missing):
+    volumes = []
+    for volume in service.get("volumes") or []:
+        if volume.get("type") == "bind":
+            source = Path(volume["source"])
+            if source.is_relative_to(lab_ui):
+                continue   # the Lab UI's script in the consoles
+            to = _place(source, places)
+            missing.extend(_copy_archive_volume(unit, source, root / to, volume))
+            volume = {**volume, "source": f"./{to.as_posix()}"}   # its options too (an SELinux label, a propagation)
+        volumes.append(volume)
+    return volumes or None
+
+
+def _copy_archive_volume(unit, source, target, volume):
+    if source.is_relative_to(paths.ROOT / "plugins"):
+        return _plugins(unit, source.name, target)
+    if source.is_relative_to(paths.ROOT / CERTS):
+        return []   # made for the archive (_certificates)
+    if ".state" in source.parts or (source.is_dir() and not volume.get("read_only")):
+        # What the containers write (what a seed recorded, keys and certificates made at a start, a kubeconfig): the
+        # folder is there, empty, as a first start finds it; what this machine wrote never leaves it
+        target.mkdir(parents=True, exist_ok=True)
+    else:
+        _copy(source, target)
+    return []
+
+
+def _archive_build(service, places, root):
+    build = service.get("build")
+    if build and not REMOTE.match(str(build.get("context") or "")):   # a Git address stays: Docker builds from it
+        to = _place(build["context"], places)
+        _copy(Path(build["context"]), root / to)
+        service["build"] = {**{key: value for key, value in build.items() if key != "context"}, "context": f"./{to.as_posix()}"}
+
+
+SERVICE_LINE = re.compile(r"^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*(?:#.*)?$")
 
 
 def _written_order(gathered):
@@ -383,8 +412,8 @@ def _certificates(root: Path):
     """Demo certificates of the gateway, made for this archive with the Lab's script, which it carries too."""
     folder = root / CERTS
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(paths.ROOT / CERTS / "generate.sh", folder / "generate.sh")
-    done = subprocess.run(["sh", str(folder / "generate.sh")], env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+    shutil.copy2(paths.ROOT / CERTS / GENERATE_SCRIPT, folder / GENERATE_SCRIPT)
+    done = subprocess.run(["sh", str(folder / GENERATE_SCRIPT)], env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                                                                       KEYSTORE: "gravitee"},
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
@@ -393,7 +422,9 @@ def _certificates(root: Path):
 
 # What YAML reads as something else than the text: a word it knows, a number, an empty text
 PLAIN = re.compile(r"[A-Za-z_./][A-Za-z0-9_./@:+=,() -]*")   # starts with a letter, `_`, `.` or `/`: a number or a date never is plain
-TAKEN = re.compile(r"(?i)(~|null|true|false|yes|no|on|off|y|n|\.(inf|nan)|[-+]?\.?\d.*)")
+TAKEN_WORDS = {"~", "null", "true", "false", "yes", "no", "on", "off", "y", "n", ".inf", ".nan"}
+# Among the permitted first characters in PLAIN, only a decimal point can start a number.
+TAKEN_NUMBER = re.compile(r"\.\d")
 
 
 def _scalar(value):
@@ -403,7 +434,7 @@ def _scalar(value):
     if isinstance(value, (int, float)):   # True and False too: bool is an int
         return json.dumps(value)
     text = str(value)
-    if PLAIN.fullmatch(text) and not TAKEN.fullmatch(text) and ": " not in text and " #" not in text and not text.endswith(":") \
+    if PLAIN.fullmatch(text) and text.lower() not in TAKEN_WORDS and not TAKEN_NUMBER.match(text) and ": " not in text and " #" not in text and not text.endswith(":") \
             and text == text.strip():
         return text
     return json.dumps(text, ensure_ascii=False)
@@ -412,26 +443,40 @@ def _scalar(value):
 def _yaml(value, depth=0):
     """The lines of a value of a Compose file: mappings and lists in block style, as a person writes them. Standard library
     only: the Lab UI reads YAML through Compose, and writes this one."""
-    pad = "  " * depth
-    lines = []
     if isinstance(value, dict):
-        for key, item in value.items():
-            if isinstance(item, (dict, list)) and item:
-                lines.append(f"{pad}{_scalar(key)}:")
-                lines += _yaml(item, depth + 1)
+        return _yaml_mapping(value, depth)
+    return _yaml_sequence(value, depth)
+
+
+def _yaml_mapping(value, depth):
+    pad, lines = "  " * depth, []
+    for key, item in value.items():
+        if isinstance(item, (dict, list)) and item:
+            lines.append(f"{pad}{_scalar(key)}:")
+            lines += _yaml(item, depth + 1)
+        else:
+            if item == {}:
+                inline = "{}"
+            elif item == []:
+                inline = "[]"
             else:
-                lines.append(f"{pad}{_scalar(key)}: {'{}' if item == {} else '[]' if item == [] else _scalar(item)}")
-    else:
-        for item in value:
-            if isinstance(item, dict) and item:
-                inner = _yaml(item, depth + 1)
-                lines.append(f"{pad}- {inner[0].lstrip()}")
-                lines += inner[1:]
-            elif isinstance(item, list) and item:
-                lines.append(f"{pad}-")
-                lines += _yaml(item, depth + 1)
-            else:
-                lines.append(f"{pad}- {_scalar(item)}")
+                inline = _scalar(item)
+            lines.append(f"{pad}{_scalar(key)}: {inline}")
+    return lines
+
+
+def _yaml_sequence(value, depth):
+    pad, lines = "  " * depth, []
+    for item in value:
+        if isinstance(item, dict) and item:
+            inner = _yaml(item, depth + 1)
+            lines.append(f"{pad}- {inner[0].lstrip()}")
+            lines += inner[1:]
+        elif isinstance(item, list) and item:
+            lines.append(f"{pad}-")
+            lines += _yaml(item, depth + 1)
+        else:
+            lines.append(f"{pad}- {_scalar(item)}")
     return lines
 
 
@@ -519,29 +564,37 @@ def _parts(text):
     return [part for part in parts if part[1]]
 
 
+def _account_text(match, accounts):
+    same = [one for one in accounts if one.get("username") == match.group(2)]
+    title = (match.group(3) or "")[1:-1]
+    named = [one for one in same if one.get("for") == title]
+    if len(same) == 1:
+        one = same[0]
+    elif len(named) == 1:
+        one = named[0]
+    else:
+        one = None
+    if not one:
+        return f"**{match.group(1)}** (user `{match.group(2)}`)" if same else f"**{match.group(1)}**"
+    secret = f"password `{_default(one['password'])}`" if one.get("password") else f"key `{_default(one.get('key'))}`"
+    return f"**{match.group(1)}** (user `{one['username']}`, {secret})"
+
+
 def _guide(text, accounts):
     """The guide as Markdown any viewer shows: an action link is the name of the button of the app, an account link its user
     and password (or key), a copy field its text, a block to run a plain block. An account link takes its account as the page
     does: the one of its user name, or when several have it, the one whose `for`, alone of theirs, is the link's title, else the user
     name alone."""
-    def account(match):
-        same = [one for one in accounts if one.get("username") == match.group(2)]
-        title = (match.group(3) or "")[1:-1]
-        named = [one for one in same if one.get("for") == title]
-        one = same[0] if len(same) == 1 else named[0] if len(named) == 1 else None
-        if not one:
-            return f"**{match.group(1)}** (user `{match.group(2)}`)" if same else f"**{match.group(1)}**"
-        secret = f"password `{_default(one['password'])}`" if one.get("password") else f"key `{_default(one.get('key'))}`"
-        return f"**{match.group(1)}** (user `{one['username']}`, {secret})"
     out = []
     for inside, part in _parts(text):
         if inside:   # a block to run is a plain block; nothing else of a block changes
             out.append(re.sub(r"\A([ \t]{0,3}(?:`{3,}|~{3,}))([\w.+-]+)[ \t]+run[ \t]*$", r"\1\2", part, count=1, flags=re.M))
         else:
             # A copy field as `make check` reads it: one in a code span shows its syntax, and one with more after `copy:` is none
-            part = re.sub(f"{check.CODE.pattern}|{check.COPY.pattern}", lambda m: m[0] if m[2] is None or m[3] else m[2], part,
-                          flags=re.M | re.S)
-            part = re.sub(rf"\[([^\]]+)\]\(account:([^)\s]+){check.TITLE}", account, part)
+            part = re.sub(f"{check.CODE.pattern}|{check.COPY.pattern}",
+                          lambda m: m[0] if m["copy_text"] is None or m["copy_target"] else m["copy_text"],
+                          part, flags=re.M | re.S)
+            part = re.sub(rf"\[([^\]]+)\]\(account:([^)\s]+){check.TITLE}", lambda match: _account_text(match, accounts), part)
             out.append(re.sub(rf"\[([^\]]+)\]\(action:[^)\s]+{check.TITLE}", r"**\1**", part))
     return "".join(out)
 
@@ -559,20 +612,36 @@ def _first_step(text):
 
 def _readme(gathered, raw, services, consoles, seed, missing):
     unit, folder = gathered["unit"], gathered["folder"]
-    meta, requires = raw.get("x-gravitee") or {}, unit.get("requires") or {}
-    # The accounts as the file writes them, a password as its ${VAR:-default}: those of the page (project._lists), each a mapping
-    # whose user name is text as the page shows it, a setting's its default as the password's is
-    listed = meta.get("accounts") if isinstance(meta, dict) else None
-    accounts = []
-    for one in listed if isinstance(listed, list) else []:
-        if isinstance(one, dict):
-            name = one.get("username")
-            accounts.append({**one, "username": project.user_name(_default(name) if isinstance(name, str) else name)})
+    requires = unit.get("requires") or {}
+    accounts = _readme_accounts(raw)
     guide_file = folder / "guide.md"
     guide = _guide(guide_file.read_text(encoding="utf-8"), accounts) \
         if guide_file.is_file() else f"# {unit['name']}\n\n{unit.get('description') or ''}\n"
     cut = _first_step(guide)
     intro, steps = guide[:cut], guide[cut:]
+    before = _readme_prerequisites(unit, requires, missing)
+    start = _readme_start(unit, services, consoles, seed, accounts)
+    stop = ["## Stop it", "", SHELL_FENCE, "docker compose down", "```", "",
+            "`docker compose down -v` deletes its data too: the next start is a first one."]
+    return intro.rstrip() + "\n\n" + "\n".join(before) + "\n\n" + "\n".join(start).rstrip() + "\n\n" + steps.rstrip() \
+        + "\n\n" + "\n".join(stop) + "\n"
+
+
+def _readme_accounts(raw):
+    meta = raw.get("x-gravitee") or {}
+    # The accounts as the file writes them, a password as its ${VAR:-default}: those of the page (project._lists), each a mapping
+    # whose user name is text as the page shows it, a setting's its default as the password's is
+    listed = meta.get("accounts") if isinstance(meta, dict) else None
+    accounts = []
+    for one in listed if isinstance(listed, list) else []:
+        if not isinstance(one, dict):
+            continue
+        name = one.get("username")
+        accounts.append({**one, "username": project.user_name(_default(name) if isinstance(name, str) else name)})
+    return accounts
+
+
+def _readme_prerequisites(unit, requires, missing):
     before = ["## Before you start", "",
               "- **Docker** with Compose 5.0 or later, and 8 GB of memory for Docker, or more. The first start downloads the images"
               + (f" and takes about {unit['first_start']}." if unit.get("first_start") else ".")]
@@ -585,8 +654,12 @@ def _readme(gathered, raw, services, consoles, seed, missing):
         before.append(f"- **{host['name']}**" + (f": {help_.rstrip('.')}." if help_ else ""))
     for pid in missing:
         before.append(f"- **The plugin {pid}**, from download.gravitee.io, in `plugins/`: this Lab did not have it to carry.")
-    start = ["## Start it", "", "```bash", "cp .env.example .env", "```", "",
-             "Put your license in `.env` (`GRAVITEE_LICENSE=`), then:", "", "```bash", "docker compose up -d", "```", ""]
+    return before
+
+
+def _readme_start(unit, services, consoles, seed, accounts):
+    start = ["## Start it", "", SHELL_FENCE, "cp .env.example .env", "```", "",
+             "Put your license in `.env` (`GRAVITEE_LICENSE=`), then:", "", SHELL_FENCE, "docker compose up -d", "```", ""]
     if seed:
         start += [f"It is ready when its seed has ended: `docker compose logs -f {seed}` ends with *Playground ready*.", ""]
     if consoles:
@@ -598,10 +671,7 @@ def _readme(gathered, raw, services, consoles, seed, missing):
         start.append("")
     if unit.get("terminal") in services:
         start += [f"The guide's commands run in the shell of `{unit['terminal']}`: `docker compose exec {unit['terminal']} sh`.", ""]
-    stop = ["## Stop it", "", "```bash", "docker compose down", "```", "",
-            "`docker compose down -v` deletes its data too: the next start is a first one."]
-    return intro.rstrip() + "\n\n" + "\n".join(before) + "\n\n" + "\n".join(start).rstrip() + "\n\n" + steps.rstrip() \
-        + "\n\n" + "\n".join(stop) + "\n"
+    return start
 
 
 def _consoles(config, keep, unit):
@@ -613,12 +683,16 @@ def _consoles(config, keep, unit):
         if name not in keep:
             continue
         labels = config["services"][name].get("labels") or {}
-        for key, value in labels.items():
-            match = re.fullmatch(r"io\.gravitee\.console\.([\w-]+)\.name", key)
-            legacy = labels.get(f"io.gravitee.console.{match.group(1)}.legacy") == "true" if match else False
-            if match and (not legacy or name in asked) and labels.get(f"io.gravitee.console.{match.group(1)}.url"):
-                found.append((value, labels[f"io.gravitee.console.{match.group(1)}.url"]))
+        found.extend(_service_consoles(labels, name in asked))
     return found
+
+
+def _service_consoles(labels, explicit):
+    for key, value in labels.items():
+        match = re.fullmatch(r"io\.gravitee\.console\.([\w-]+)\.name", key)
+        legacy = labels.get(f"io.gravitee.console.{match.group(1)}.legacy") == "true" if match else False
+        if match and (not legacy or explicit) and labels.get(f"io.gravitee.console.{match.group(1)}.url"):
+            yield value, labels[f"io.gravitee.console.{match.group(1)}.url"]
 
 
 def _build(pid, root: Path):
@@ -642,7 +716,7 @@ def _build(pid, root: Path):
     (root / ".env.example").write_text(_env_text(kept, keys, gone), encoding="utf-8")
     seed = unit.get("seed") if unit.get("seed") in services else None
     (root / "README.md").write_text(_readme(gathered, raw, services, consoles, seed, missing), encoding="utf-8")
-    origins, private = exports._origins(gathered["nodes"], gathered["units"])
+    _, private = exports._origins(gathered["nodes"], gathered["units"])
     return {"name": unit["name"], "file": f"{name}-docker-compose.zip", "services": list(services), "runs": runs, "leaves_out": gone,
             "settings": list(keys), "license": (unit.get("requires") or {}).get("license") or [],
             "host": [host["name"] for host in (unit.get("requires") or {}).get("host") or []], "plugins_missing": missing,

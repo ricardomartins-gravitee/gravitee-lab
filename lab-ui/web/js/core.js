@@ -3,10 +3,17 @@
 export const $ = (sel, el = document) => el.querySelector(sel);
 export const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
+// Keep a URL's path while removing all of its trailing slash separators.
+export function trimSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
+}
+
 const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 export function esc(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ENTITIES[c]);
+  return String(text ?? "").replaceAll(/[&<>"']/g, (c) => ENTITIES[c]);
 }
 
 // A drawing, never a word: a screen reader skips it, the label of its button or the text beside it is what it hears
@@ -21,8 +28,11 @@ export const copyButton = (value, label = "Copy") => `<button type="button" clas
 
 // One value of an account, said for what it is (User, Password, Key), with its copy button: in a playground's Details and where
 // its guide asks to sign in. Nothing without a value.
-export const credHtml = (value, what) => (value ? `<span class="pg-cred"><span class="pg-cred-label">${what}</span><code>${esc(value)}</code>${
-  copyButton(value, `Copy the ${what.toLowerCase()}`)}</span>` : "");
+export function credHtml(value, what) {
+  if (!value) return "";
+  const copy = copyButton(value, `Copy the ${what.toLowerCase()}`);
+  return `<span class="pg-cred"><span class="pg-cred-label">${what}</span><code>${esc(value)}</code>${copy}</span>`;
+}
 
 // Writes an element only when its content changed: the refresh every few seconds keeps what is under the mouse
 // (hover, focus, an open menu) instead of replacing it
@@ -45,7 +55,7 @@ export function download(name, blob) {
 // Bytes as base64, in pieces, which a long argument list would not take whole
 export const base64 = (bytes) => {
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCodePoint(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 };
 
@@ -56,7 +66,7 @@ export function loading(text) {
 // How long ago a date was, in one short unit: "3 d", "2 mo"; nothing without a date
 export function ago(iso) {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (!iso || isNaN(s)) return "";
+  if (!iso || Number.isNaN(s)) return "";
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
   if (s < 86400) return `${Math.round(s / 3600)} h`;
   if (s < 86400 * 60) return `${Math.round(s / 86400)} d`;
@@ -72,7 +82,10 @@ const TONE = { running: "ok", partly: "ok", starting: "warn", stopping: "warn", 
 // the page of its kind ({kind: "platform"}: #/cloud, the page of the Gravitee Cloud accounts; {kind: "catalog"}: #/catalogs, the
 // page of the catalogs, a row of which opens with its namespace).
 const PAGE_OF = { platform: "cloud", catalog: "catalogs" };
-export const hrefOf = ({ kind, id }) => `#/${PAGE_OF[kind] || `${kind}s`}${id ? `/${id}` : ""}`;
+export function hrefOf({ kind, id }) {
+  const page = PAGE_OF[kind] || `${kind}s`;
+  return id ? `#/${page}/${id}` : `#/${page}`;
+}
 
 // The id of an item as an address writes it, for a pattern to take it whole: a bare id (the first catalog's), `local/<name>` (this
 // machine's) or `@<namespace>/<name>` (any other catalog's). Every page builds its routes with it, none spells `local/`. It is the
@@ -121,12 +134,12 @@ export function loadStyle(href, integrity) {
 // Libraries give globals. Once the editor has been opened, its loader offers `define` to every script and they would register with it
 // instead: it is put aside while `load` loads them.
 export async function withoutDefine(load) {
-  const define = window.define;
-  if (define) window.define = undefined;
+  const define = globalThis.define;
+  if (define) globalThis.define = undefined;
   try {
     await load();
   } finally {
-    if (define) window.define = define;
+    if (define) globalThis.define = define;
   }
 }
 
@@ -192,6 +205,24 @@ const liveOf = (res) => { try { return JSON.parse(res.headers.get(LIVE) || "null
 const measured = (live) => [live?.progress, live?.phase].map((value) => value === null || value === undefined).join();
 const PLACES_AGAIN = 2000;   // how soon the places are asked again while a platform is still being read
 
+async function readState() {
+  let state = null, tag = "", offline = false, error = "", live = null;
+  try {
+    const res = await fetch("/api/state", { headers: etag ? { "If-None-Match": etag } : {} });
+    live = liveOf(res);
+    if (res.status === 304) await res.text();   // empty, but left unread the browser lists the request as canceled
+    else if (res.ok) {
+      state = await res.json();
+      tag = res.headers.get("ETag") || "";
+    } else {
+      error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
+    }
+  } catch {
+    offline = true;
+  }
+  return { state, tag, offline, error, live };
+}
+
 export const store = {
   state: null,      // the last /api/state body
   offline: false,   // the Lab UI did not answer the last refresh
@@ -207,19 +238,7 @@ export const store = {
   // goes is drawn by all: a page may draw a bar only once there is something to measure.
   async refresh() {
     const turn = ++asked;
-    let state = null, tag = "", offline = false, error = "", live = null;
-    try {
-      const res = await fetch("/api/state", { headers: etag ? { "If-None-Match": etag } : {} });
-      live = liveOf(res);
-      if (res.status === 304) await res.text();   // empty, but left unread the browser lists the request as canceled
-      else if (!res.ok) error = (await res.json().catch(() => ({}))).error || `${res.status} ${res.statusText}`;
-      else {
-        state = await res.json();
-        tag = res.headers.get("ETag") || "";
-      }
-    } catch {
-      offline = true;
-    }
+    const { state, tag, offline, error, live } = await readState();
     // Two refreshes can overlap (the timer and the end of an action): the one asked last has the last word
     if (turn < answered) return;
     answered = turn;
@@ -251,7 +270,9 @@ export const store = {
   // that Compose cannot read (`unread`) holds what reads the files, not what Compose runs by the project's name (`byName`:
   // a stop, a restart of containers, Remove containers, Reset).
   wait(byName = false) {
-    return store.offline ? "Lab UI offline" : store.error ? "Lab UI error" : store.state?.wait || (!byName && store.state?.unread) || "";
+    if (store.offline) return "Lab UI offline";
+    if (store.error) return "Lab UI error";
+    return store.state?.wait || (!byName && store.state?.unread) || "";
   },
 
   // The lab as the health chip and the Stack say it: {tone, text, title, why}, the Lab UI, Docker and the core file first,
@@ -419,12 +440,20 @@ let at = 0;         // the place of its entry in the history: every entry shown 
 function boot() {
   const waiting = !store.state, el = $("#boot");
   document.body.classList.toggle("booting", waiting);
+  if (!waiting) {
+    setHTML(el, "");
+    return false;
+  }
   const failed = store.offline || store.error;
-  setHTML(el, !waiting ? "" : !failed ? `<p class="empty">${loading("Reading the lab")}</p>`
-    : `<div class="card boot-card"><strong>${esc(store.error || "The Lab UI does not answer")}</strong>
-      <p class="muted">${store.error ? "The Lab UI answered with an error." : "Start it again with make ui, then try again."}</p>
+  if (failed) {
+    const detail = store.error ? "The Lab UI answered with an error." : "Start it again with make ui, then try again.";
+    setHTML(el, `<div class="card boot-card"><strong>${esc(store.error || "The Lab UI does not answer")}</strong>
+      <p class="muted">${detail}</p>
       <button class="btn" data-boot-retry>Try again</button></div>`);
-  return waiting;
+  } else {
+    setHTML(el, `<p class="empty">${loading("Reading the lab")}</p>`);
+  }
+  return true;
 }
 document.addEventListener("click", (e) => { if (e.target.closest?.("[data-boot-retry]")) store.refresh(); });
 
@@ -441,7 +470,7 @@ function draw() {
 function route() {
   const hash = location.hash;
   let match = null;
-  const page = pages.find((p) => (match = hash.match(p.pattern)));
+  const page = pages.find((p) => (match = p.pattern.exec(hash)));
   if (!page) return router.replace("#/dashboard");
   const place = history.state?.n ?? at + 1;   // an entry without a number is a new one: the next
   if (hash !== shown && shown !== null) {
@@ -452,7 +481,7 @@ function route() {
     scrolls.set(shown, scrollY);
     // What is open over the page closes with it. A page that fails as it is left is said in the console: the next
     // one still shows
-    $$("dialog[open]").forEach((d) => d.close());
+    $$("dialog[open]:not([data-inline-dialog])").forEach((d) => d.close());
     leaving.forEach((fn) => fn());
     try { router.current.page.hide?.(); } catch (err) { console.error(err); }
   }
@@ -511,5 +540,7 @@ export function size(bytes, binary = false) {
   if (bytes === null || bytes === undefined) return "—";
   const [kilo, mega, giga] = binary ? [2 ** 10, 2 ** 20, 2 ** 30] : [1e3, 1e6, 1e9];
   if (bytes >= giga) return `${(bytes / giga).toFixed(1)} GB`;
-  return bytes >= mega ? `${Math.round(bytes / mega)} MB` : bytes >= kilo ? `${Math.round(bytes / kilo)} kB` : `${bytes} B`;
+  if (bytes >= mega) return `${Math.round(bytes / mega)} MB`;
+  if (bytes >= kilo) return `${Math.round(bytes / kilo)} kB`;
+  return `${bytes} B`;
 }

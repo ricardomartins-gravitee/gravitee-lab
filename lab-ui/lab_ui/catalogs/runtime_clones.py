@@ -19,6 +19,10 @@ from ..docker.jobs import JOBS, JobFailed
 from ..library import runtime_settings
 from . import independent, runtime_storage, runtime_urls, standalone
 
+COMPOSE_SERVICE_LABEL = "com.docker.compose.service"
+IMAGE_ID_FORMAT = "{{.Id}}"
+RUNTIME_RECORD = "runtime.json"
+
 
 def _configuration(pid):
     if runtime_settings.mode(pid) == "independent":
@@ -77,7 +81,7 @@ def reason(pid):
 
 
 def _execute(command, timeout=600):
-    rc, out, err = compose.run(command, timeout=timeout)
+    rc, out, _ = compose.run(command, timeout=timeout)
     if rc:
         # Configuration, API responses and archived files can contain secrets.
         raise JobFailed("Could not copy the sandbox; its source was preserved")
@@ -109,21 +113,22 @@ def _inherit_flushes(config, inspected):
     # the exact image already running, without rewriting the source's saved config.
     core = compose.config_json(compose.all_files([]), timeout=30)
     for container in inspected:
-        key = container["Config"]["Labels"]["com.docker.compose.service"]
+        key = container["Config"]["Labels"][COMPOSE_SERVICE_LABEL]
         labels = config["services"][key].setdefault("labels", {})
         candidate = core["services"].get(key, {})
         missing = {label: candidate.get("labels", {}).get(label) for label in ("io.gravitee.snapshot.flush",)
                    if candidate.get("labels", {}).get(label) and not labels.get(label)}
         relocate = core.get("x-gravitee", {}).get("snapshot", {}).get(key, {}).get("relocate")
         captured = config.get("x-gravitee", {}).get("snapshot", {}).get(key, {}).get("relocate")
-        if missing or relocate is not None and captured is None:
-            rc, image, _ = compose.run(["docker", "image", "inspect", "--format", "{{.Id}}", candidate["image"]], timeout=15)
-            if rc or not image.strip() or not (image.strip() == container["Image"] or container.get("Id")
-                    and compose.same_image(container["Id"], image.strip(), container["Image"])):
-                raise ValueError("Apply the source’s settings before cloning: its snapshot metadata and current settings use different images")
-            labels.update(missing)
-            if relocate is not None and captured is None:
-                config.setdefault("x-gravitee", {}).setdefault("snapshot", {}).setdefault(key, {})["relocate"] = relocate
+        if not (missing or relocate is not None and captured is None):
+            continue
+        rc, image, _ = compose.run(["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT, candidate["image"]], timeout=15)
+        if rc or not image.strip() or not (image.strip() == container["Image"] or container.get("Id")
+                and compose.same_image(container["Id"], image.strip(), container["Image"])):
+            raise ValueError("Apply the source’s settings before cloning: its snapshot metadata and current settings use different images")
+        labels.update(missing)
+        if relocate is not None and captured is None:
+            config.setdefault("x-gravitee", {}).setdefault("snapshot", {}).setdefault(key, {})["relocate"] = relocate
 
 
 def _paused(ids, action, flush=None):
@@ -166,12 +171,12 @@ def _volume(source, target, key):
 def _running_image(container, reference):
     """A locally taggable immutable image containing exactly the container's running platform."""
     running = container["Image"]
-    rc, out, _ = compose.run(["docker", "image", "inspect", "--format", "{{.Id}}", running], timeout=15)
+    rc, out, _ = compose.run(["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT, running], timeout=15)
     if rc == 0 and out.strip():
         return out.strip()
     # Containerd may report a config digest that image tagging cannot resolve. Compare
     # the running platform manifest against an immutable index, never pin a moving tag.
-    rc, out, _ = compose.run(["docker", "image", "inspect", "--format", "{{.Id}}", reference], timeout=15)
+    rc, out, _ = compose.run(["docker", "image", "inspect", "--format", IMAGE_ID_FORMAT, reference], timeout=15)
     image = out.strip()
     if rc or not image or not container.get("Id") or not compose.same_image(container["Id"], image, running):
         raise ValueError("The source's exact running image is unavailable; update the source before cloning")
@@ -224,25 +229,30 @@ def _volumes(config, inspected, resources):
             raise ValueError("A sandbox volume is not exclusive local storage; cloning is held")
         config.setdefault("volumes", {}).setdefault(row["key"], {})
     for container in inspected:
-        key = container["Config"]["Labels"]["com.docker.compose.service"]
+        key = container["Config"]["Labels"][COMPOSE_SERVICE_LABEL]
         for mount in container.get("Mounts", []):
             if mount["Type"] != "volume":
                 continue
-            declared = next((entry for entry in config["services"][key].get("volumes", []) if entry["target"] == mount["Destination"]), None)
-            if mount["Name"] not in volumes:
-                if declared:
-                    raise ValueError("A declared volume is outside this sandbox's ownership; cloning is held")
-                spec = storage.inspect("volume", [mount["Name"]])[0]
-                users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + mount["Name"]).split())
-                if spec.get("Driver") != "local" or spec.get("Options") or not users <= ids:
-                    raise ValueError("An anonymous volume is not exclusive local storage; cloning is held")
-                volumes[mount["Name"]] = "clone-" + key + "-" + hashlib.sha256(mount["Destination"].encode()).hexdigest()[:8]
-            if not declared:
-                volume = volumes[mount["Name"]]
-                config.setdefault("volumes", {})[volume] = {}
-                config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
-                    "target": mount["Destination"], "read_only": not mount["RW"]})
+            _clone_volume_mount(config, volumes, ids, key, mount)
     return volumes
+
+
+def _clone_volume_mount(config, volumes, ids, key, mount):
+    declared = next((entry for entry in config["services"][key].get("volumes", []) if entry["target"] == mount["Destination"]), None)
+    if mount["Name"] not in volumes:
+        if declared:
+            raise ValueError("A declared volume is outside this sandbox's ownership; cloning is held")
+        spec = storage.inspect("volume", [mount["Name"]])[0]
+        users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + mount["Name"]).split())
+        if spec.get("Driver") != "local" or spec.get("Options") or not users <= ids:
+            raise ValueError("An anonymous volume is not exclusive local storage; cloning is held")
+        volumes[mount["Name"]] = "clone-" + key + "-" + hashlib.sha256(mount["Destination"].encode()).hexdigest()[:8]
+    if declared:
+        return
+    volume = volumes[mount["Name"]]
+    config.setdefault("volumes", {})[volume] = {}
+    config["services"][key].setdefault("volumes", []).append({"type": "volume", "source": volume,
+        "target": mount["Destination"], "read_only": not mount["RW"]})
 
 
 def _same_paused_resources(before, after):
@@ -263,11 +273,122 @@ def _published_seeds(config, inspected, repository):
     images = {}
     for row in inspected:
         container = row["Config"]
-        key = container["Labels"]["com.docker.compose.service"]
+        key = container["Labels"][COMPOSE_SERVICE_LABEL]
         image = container.get("Image")
         if seed_image.published_reference(repository, image) and seed_image.builds_engine(config["services"].get(key, {})):
             images[key] = image
     return images
+
+
+def _capture_images(target, config, inspected, published):
+    actual = {}
+    for row in inspected:
+        key = row["Config"]["Labels"][COMPOSE_SERVICE_LABEL]
+        actual[key] = _running_image(row, published.get(key) or config["services"][key]["image"])
+    for key, service in config["services"].items():
+        if key not in actual:
+            actual[key] = storage.inspect("image", [service["image"]])[0]["Id"]
+        service["image"] = _pin(target, key, service, actual[key])
+        service.pop("build", None)
+        service["pull_policy"] = "never"
+    return actual
+
+
+def _private_snapshot_config(config, target, original, root, new):
+    used = {int(p) for _, value in runtime_storage.known()[0] for p in value.get("ports", {}).values()}
+    translate = {str(old): independent._port(used) for old in set(original["ports"].values())}
+    ports = {key: translate[str(old)] for key, old in original["ports"].items()}
+    config = independent.rewrite(config, translate)
+    config["name"] = independent.name(target)
+    for service in config["services"].values():
+        for port in service.get("ports", []):
+            port["published"] = str(translate[str(port["published"])])
+        for mount in service.get("volumes", []):
+            if mount["type"] != "bind":
+                continue
+            path = Path(mount["source"])
+            if not path.is_relative_to(root):
+                raise ValueError("A source sandbox mount escapes its private directory")
+            mount["source"] = str(new / path.relative_to(root))
+    _replace_config_files(config, root, new)
+    return config, ports, translate
+
+
+def _replace_config_files(config, root, new):
+    for kind in ("secrets", "configs"):
+        for spec in config.get(kind, {}).values():
+            if spec.get("file"):
+                spec["file"] = str(new / Path(spec["file"]).relative_to(root))
+
+
+def _shared_snapshot_config(project, source, target, config):
+    gathered = standalone._gather(source)
+    nodes = set(gathered["nodes"])
+    for key in config["services"]:
+        owner = project["services"].get(key, {}).get("owner") or {}
+        if owner.get("kind") in gathered["units"] and owner.get("id") in gathered["units"][owner["kind"]]:
+            nodes.add((owner["kind"], owner["id"]))
+    gathered["nodes"] = sorted(nodes)
+    config, ports, binds = independent._config(target, gathered, None, dry_run=True, snapshot=config)
+    original = independent._record(target, gathered, config, ports, binds)
+    return config, ports, original
+
+
+def _snapshot_record(original, source, target, config, ports, actual, source_config, published, private, root, new):
+    value = copy.deepcopy(original)
+    value.update(id=runtime_settings.key(target), project=independent.name(target), label=runtime_settings.instances()[target]["name"],
+                 ports=ports, active=False, clone_pending=True, cloned_from=source,
+                 prepared_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if private:
+        value["binds"] = {key: str(new / Path(path).relative_to(root)) for key, path in value["binds"].items()}
+    value["snapshot"] = _image_record(original, value["services"], source_config, actual, published, private)
+    _record_snapshot_services(value["services"], config["services"], published)
+    return value
+
+
+def _image_record(original, services, source_config, actual, published, private):
+    details = {"scope": "runtime", "images": actual, "references": {
+        key: published.get(key) or (independent.image_reference(original, key, service["image"]) if private else None)
+        or service["image"]
+        for key, service in source_config["services"].items()}}
+    built = {service.get("image") for service in source_config["services"].values() if service.get("build")}
+    details["local"] = (original.get("snapshot") or {}).get("local", []) if private and original.get("snapshot") else sorted(
+        key for key, service in source_config["services"].items() if key not in published and
+        (service.get("build") or service.get("image") in built or service.get("pull_policy") == "never"
+         or (services.get(key, {}).get("display") or {}).get("built")))
+    return details
+
+
+def _record_snapshot_services(records, configured, published):
+    for key, service in records.items():
+        if key in published:
+            service["display"]["built"] = False
+        service["image"] = configured[key].get("image", "")
+        service["ports"] = [str(port["published"]) for port in configured[key].get("ports", [])]
+        service["targets"] = {str(port["published"]): str(port["target"]) for port in configured[key].get("ports", [])}
+
+
+def _snapshot_files(private, root, new, binds, config, source_config):
+    if private:
+        files = [(root / name, new / name) for name in ("inputs", "mounts") if (root / name).exists()]
+    else:
+        files = [(Path(real), Path(destination)) for real, destination in binds.items()]
+        for kind in ("configs", "secrets"):
+            for key, spec in config.get(kind, {}).items():
+                if spec.get("file"):
+                    files.append((Path(source_config[kind][key]["file"]).resolve(), Path(spec["file"])))
+    return files
+
+
+def _copy_snapshot_files(files):
+    for origin, destination in files:
+        if any(parent != origin and parent in origin.parents and destination == copy / origin.relative_to(parent)
+               for parent, copy in files):
+            continue   # Overlapping mounts must remain views of the same copied directory.
+        if origin.exists():
+            _files(origin, destination)
+        else:
+            destination.mkdir(parents=True, mode=0o700)
 
 
 def _snapshot(job, project, source, target, config):
@@ -284,7 +405,7 @@ def _snapshot(job, project, source, target, config):
     # The published seed starts with a temporary override. Its container records the reference that was used.
     published = _published_seeds(config, inspected, project.get("published_seeder"))
     hashes = compose.config_hashes(seed_image.override(files, published))
-    if hashes is None or any(hashes.get(row["Config"]["Labels"]["com.docker.compose.service"])
+    if hashes is None or any(hashes.get(row["Config"]["Labels"][COMPOSE_SERVICE_LABEL])
                              != row["Config"]["Labels"].get("com.docker.compose.config-hash") for row in inspected):
         raise ValueError("The source configuration differs from its containers; apply its settings before cloning")
     _inherit_flushes(config, inspected)
@@ -294,116 +415,43 @@ def _snapshot(job, project, source, target, config):
                 if mount["type"] == "bind" and not mount.get("read_only")]
     if storage.bind_writers(writable) - {row["id"] for row in rows["containers"]}:
         raise ValueError("A sandbox file is writable by another container; its clone cannot be isolated safely")
-    actual = {}
-    for row in inspected:
-        key = row["Config"]["Labels"]["com.docker.compose.service"]
-        actual[key] = _running_image(row, published.get(key) or config["services"][key]["image"])
-    for key, service in config["services"].items():
-        if key not in actual:
-            actual[key] = storage.inspect("image", [service["image"]])[0]["Id"]
-        service["image"] = _pin(target, key, service, actual[key])
-        service.pop("build", None)
-        service["pull_policy"] = "never"
+    actual = _capture_images(target, config, inspected, published)
     if private:
-        used = {int(p) for _, value in runtime_storage.known()[0] for p in value.get("ports", {}).values()}
-        translate = {str(old): independent._port(used) for old in set(original["ports"].values())}
-        ports = {key: translate[str(old)] for key, old in original["ports"].items()}
-        config = independent.rewrite(config, translate)
-        config["name"] = independent.name(target)
-        for service in config["services"].values():
-            for port in service.get("ports", []):
-                port["published"] = str(translate[str(port["published"])])
-            for mount in service.get("volumes", []):
-                if mount["type"] == "bind":
-                    path = Path(mount["source"])
-                    if not path.is_relative_to(root):
-                        raise ValueError("A source sandbox mount escapes its private directory")
-                    mount["source"] = str(new / path.relative_to(root))
-        for kind in ("secrets", "configs"):
-            for spec in config.get(kind, {}).values():
-                if spec.get("file"):
-                    spec["file"] = str(new / Path(spec["file"]).relative_to(root))
+        config, ports, translate = _private_snapshot_config(config, target, original, root, new)
     else:
-        gathered = standalone._gather(source)
-        nodes = set(gathered["nodes"])
-        for key in config["services"]:
-            owner = project["services"].get(key, {}).get("owner") or {}
-            if owner.get("kind") in gathered["units"] and owner.get("id") in gathered["units"][owner["kind"]]:
-                nodes.add((owner["kind"], owner["id"]))
-        gathered["nodes"] = sorted(nodes)
-        config, ports, binds = independent._config(target, gathered, None, dry_run=True, snapshot=config)
+        config, ports, original = _shared_snapshot_config(project, source, target, config)
         translate = ports
-        original = independent._record(target, gathered, config, ports, binds)
-    value = copy.deepcopy(original)
-    value.update(id=runtime_settings.key(target), project=independent.name(target), label=runtime_settings.instances()[target]["name"],
-                 ports=ports, active=False, clone_pending=True, cloned_from=source,
-                 prepared_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    if private:
-        value["binds"] = {key: str(new / Path(path).relative_to(root)) for key, path in value["binds"].items()}
-    value["snapshot"] = {"scope": "runtime", "images": actual, "references": {
-        key: published.get(key) or (independent.image_reference(original, key, service["image"]) if private else None)
-        or service["image"]
-        for key, service in source_config["services"].items()}}
-    built = {service.get("image") for service in source_config["services"].values() if service.get("build")}
-    value["snapshot"]["local"] = (original.get("snapshot") or {}).get("local", []) if private and original.get("snapshot") else sorted(
-        key for key, service in source_config["services"].items() if key not in published and
-        (service.get("build") or service.get("image") in built or service.get("pull_policy") == "never"
-         or (value["services"].get(key, {}).get("display") or {}).get("built")))
-    for key, service in value["services"].items():
-        if key in published:
-            service["display"]["built"] = False
-        service["image"] = config["services"][key].get("image", "")
-        service["ports"] = [str(port["published"]) for port in config["services"][key].get("ports", [])]
-        service["targets"] = {str(port["published"]): str(port["target"]) for port in config["services"][key].get("ports", [])}
-    independent._write(new / "runtime.json", value)
+    value = _snapshot_record(original, source, target, config, ports, actual, source_config, published, private, root, new)
+    independent._write(new / RUNTIME_RECORD, value)
     independent._write(new / "compose.json", config)
 
     def transfer():
-        _check_canceled(job)
-        # No queued operation or changed ownership can widen the copy after the preview.
-        again = storage.resources(source_config["name"])
-        if private:
-            runtime_storage._owned(source, again)
-        if not _same_paused_resources(rows, again):
-            raise ValueError("The source changed while preparing its clone")
-        if _configuration(source) != source_config:
-            raise ValueError("The source configuration changed while preparing its clone")
-        if private:
-            files = [(root / name, new / name) for name in ("inputs", "mounts") if (root / name).exists()]
-        else:
-            files = [(Path(real), Path(destination)) for real, destination in value["binds"].items()]
-            for kind in ("configs", "secrets"):
-                for key, spec in config.get(kind, {}).items():
-                    if spec.get("file"):
-                        files.append((Path(source_config[kind][key]["file"]).resolve(), Path(spec["file"])))
-        for origin, destination in files:
-            if any(parent != origin and parent in origin.parents and destination == copy / origin.relative_to(parent)
-                   for parent, copy in files):
-                continue   # Overlapping mounts must remain views of the same copied directory.
-            if origin.exists():
-                _files(origin, destination)
-            else:
-                destination.mkdir(parents=True, mode=0o700)
+        _check_snapshot_source(job, source, source_config, rows, private)
+        files = _snapshot_files(private, root, new, value["binds"], config, source_config)
+        _copy_snapshot_files(files)
         for volume, key in volumes.items():
             _check_canceled(job)
             _volume(volume, target, key)
 
     job.step("Copy sandbox storage; briefly pause its writers")
     _paused([row["id"] for row in rows["containers"] if row["state"] == "running"], transfer, flushes)
-    # Captured browser URLs in configuration files follow the clone's ports too.
-    for file in (new / "inputs").rglob("*"):
-        if file.is_file() and file.stat().st_size <= 16 * 1024 * 1024:
-            try:
-                text = file.read_text(encoding="utf-8")
-            except UnicodeError:
-                continue
-            changed = independent.rewrite(text, translate)
-            if changed != text:
-                file.write_text(changed, encoding="utf-8")
+    independent._rewrite_input_urls(new, translate)
     _check_canceled(job)
     job.step("Update local URLs in the clone's copied data")
     runtime_urls.relocate(config, target, runtime_urls.ports(source_config, config, inspected, {**ports, **translate}), _execute)
     return value
+
+
+def _check_snapshot_source(job, source, source_config, rows, private):
+    _check_canceled(job)
+    # No queued operation or changed ownership can widen the copy after the preview.
+    again = storage.resources(source_config["name"])
+    if private:
+        runtime_storage._owned(source, again)
+    if not _same_paused_resources(rows, again):
+        raise ValueError("The source changed while preparing its clone")
+    if _configuration(source) != source_config:
+        raise ValueError("The source configuration changed while preparing its clone")
 
 
 def create(project, source, target):
@@ -412,7 +460,7 @@ def create(project, source, target):
     def run(job):
         # Record the guard before copying even the first input. A failed compiler
         # must leave a deletable, unusable clone instead of an ordinary fresh child.
-        independent._write(independent.folder(target) / "runtime.json", {
+        independent._write(independent.folder(target) / RUNTIME_RECORD, {
             "schema": 1, "id": runtime_settings.key(target), "playground": runtime_settings.source(target),
             "project": independent.name(target), "clone_pending": True, "cloned_from": source,
             "initialized": False, "active": False, "ports": {}, "binds": {}, "services": {}, "oneshots": [],
@@ -424,6 +472,6 @@ def create(project, source, target):
         value = _snapshot(job, project, source, target, config)
         _check_canceled(job)
         value.update(clone_pending=False, initialized=True, active=False)
-        independent._write(independent.folder(target) / "runtime.json", value)
+        independent._write(independent.folder(target) / RUNTIME_RECORD, value)
         job.lines.append("Created a stopped sandbox clone; its source and other playgrounds were preserved")
     return JOBS.start("Clone sandbox", [run], key=f"playground:{target}", verb="create")

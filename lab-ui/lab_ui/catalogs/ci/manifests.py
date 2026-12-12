@@ -77,7 +77,7 @@ def verdicts(images: Sequence[str], ask: Callable, check: Callable) -> Dict[str,
     def safe(image: str):
         try:
             return ask(image)
-        except (OSError, ValueError, UnicodeError, RecursionError, TypeError):
+        except (OSError, ValueError, RecursionError, TypeError):
             return None
     return check(list(images), safe)
 

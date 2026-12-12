@@ -21,9 +21,11 @@ from ..docker.jobs import JOBS, JobFailed, awaited
 from . import layers
 from ..paths import NotFound, ROOT
 
+PLUGIN_ARCHIVE_PATTERN = "*.zip"
+
 DOWNLOADS = "https://download.gravitee.io"
 SITE = "download.gravitee.io"   # the download site, as its errors name it
-ZIP = re.compile(r"^(?P<name>.+?)-(?P<version>\d+\.\d+[^/]*)\.zip$")
+ZIP_VERSION = re.compile(r"-(?=\d+\.\d)")
 PLUGIN_PATH = re.compile(r"(graviteeio-[a-z]+/|graviteeio-ee/[a-z]+/|)plugins/[a-z-]+/[A-Za-z0-9._-]+/")
 CHUNK = 64 * 1024   # a download is read by pieces, so that the job says how far it is, and a cancel ends it
 DOWNLOAD_TRIES = 3   # a plugin download cut short or refused by a server error is tried again, then fails
@@ -63,19 +65,37 @@ def _sources(product):
 # The catalog: download.gravitee.io, an S3 bucket listed folder by folder
 # ---------------------------------------------------------------------------------------------------------------------
 
+def _download_address(url):
+    target = urllib.parse.urlsplit(url)
+    if (target.scheme, target.hostname) != ("https", SITE) or target.port not in (None, 443) \
+            or target.username is not None or target.password is not None:
+        raise urllib.error.URLError(f"Plugin downloads must stay on {DOWNLOADS}")
+
+
+class _DownloadRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, target):
+        _download_address(target)
+        return super().redirect_request(request, fp, code, message, headers, target)
+
+
+def _open_download(request, timeout):
+    _download_address(request.full_url if isinstance(request, urllib.request.Request) else request)
+    return urllib.request.build_opener(_DownloadRedirect()).open(request, timeout=timeout)
+
+
 def _fetch(url):
     """One page of a listing. The bucket answers 502 when hit too fast: asked again, slower. What fails says why in
     plain words (web_error)."""
     request = urllib.request.Request(url, headers={"Accept": "text/xml"})
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with _open_download(request, timeout=30) as response:
                 return response.read().decode()
         except urllib.error.HTTPError as error:
             if error.code < 500 or attempt == 3:
                 raise RuntimeError(web_error(error, SITE)) from error
             time.sleep(0.5 * 2 ** attempt)
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException) as error:
             raise RuntimeError(web_error(error, SITE)) from error
 
 
@@ -107,7 +127,7 @@ def _catalog(product):
     for category, folders in zip(categories, listings):
         for folder in folders:
             name = folder.rstrip("/").split("/")[-1]
-            if ZIP.match(name + ".zip") or "citest" in name:
+            if archive_parts(name + ".zip") or "citest" in name:
                 continue
             # Published twice: the first source, the most specific, wins
             plugins.setdefault(name, {"name": name, "category": category.rstrip("/").split("/")[-1], "path": folder,
@@ -130,9 +150,10 @@ def _versions(path):
     found = []
     for key, modified, size in _bucket_list(path)[1]:
         file = key.split("/")[-1]
-        m = ZIP.match(file)
-        if m:
-            found.append({"version": m.group("version"), "file": file, "updated": modified, "size": size})
+        parts = archive_parts(file)
+        if parts:
+            _, version = parts
+            found.append({"version": version, "file": file, "updated": modified, "size": size})
     return found
 
 
@@ -147,13 +168,27 @@ def versions(path):
 # Installed: bundled in each service's image, or added in the folder shared with the host
 # ---------------------------------------------------------------------------------------------------------------------
 
+def archive_parts(filename):
+    """The plugin name and version, starting at the first eligible numeric suffix."""
+    name = filename.removesuffix("\n")
+    if not name.endswith(".zip"):
+        return None
+    stem = name.removesuffix(".zip")
+    start = max(1, stem.rfind("/") + 1)
+    version = ZIP_VERSION.search(stem, start)
+    if version is None or "\n" in stem[:version.start()]:
+        return None
+    return stem[:version.start()], stem[version.end():]
+
+
 def _zips(files):
     """{plugin name: {version, file, mtime}} from (file name, modification time) pairs."""
     found = {}
     for name, mtime in files:
-        m = ZIP.match(name)
-        if m:
-            found[m.group("name")] = {"version": m.group("version"), "file": name, "mtime": mtime}
+        parts = archive_parts(name)
+        if parts:
+            plugin, version = parts
+            found[plugin] = {"version": version, "file": name, "mtime": mtime}
     return found
 
 
@@ -181,9 +216,10 @@ def _image_plugins(service, folder):
         found = {}
         for line in out.splitlines():
             mtime, file, plugin_id, feature = (line.split(" ") + ["", "", ""])[:4]
-            m = ZIP.match(file)
-            if m and mtime.isdigit():
-                found[m.group("name")] = {"version": m.group("version"), "file": file, "mtime": int(mtime),
+            parts = archive_parts(file)
+            if parts and mtime.isdigit():
+                plugin, version = parts
+                found[plugin] = {"version": version, "file": file, "mtime": int(mtime),
                                           "id": plugin_id or None, "feature": feature.strip() or None}
         return found
     try:
@@ -205,22 +241,27 @@ def _bundled(project, target):
     for service, (found, failed) in zip(target["services"], answers):
         if found is None:
             if error is None:
-                (rc, err), image = failed, services[service]["image"]
-                lines = [line.removeprefix("docker: ").strip() for line in err.splitlines()
-                         if line.strip() and not line.lstrip().startswith(("Run 'docker", "See 'docker"))]   # not hints
-                plain = compose.unread(image, err)
-                error = plain or "Bundled plugins unknown: " + (lines[-1] if lines else f"exit code {rc}")
-                pull = image if plain == f"{image} is not pulled" else None
+                error, pull = _bundled_failure(failed, services[service]["image"])
             continue
         for name, info in found.items():
             bundled.setdefault(name, {})[service] = info
     return bundled, error, pull
 
 
+def _bundled_failure(failed, image):
+    rc, err = failed
+    lines = [line.removeprefix("docker: ").strip() for line in err.splitlines()
+             if line.strip() and not line.lstrip().startswith(("Run 'docker", "See 'docker"))]   # not hints
+    plain = compose.unread(image, err)
+    error = plain or "Bundled plugins unknown: " + (lines[-1] if lines else f"exit code {rc}")
+    pull = image if plain == f"{image} is not pulled" else None
+    return error, pull
+
+
 def _installed(project, target):
     folder = ROOT / target["folder"]
     bundled, bundled_error, pull = _bundled(project, target)
-    ext = _zips((f.name, int(f.stat().st_mtime)) for f in sorted(folder.glob("*.zip")))
+    ext = _zips((f.name, int(f.stat().st_mtime)) for f in sorted(folder.glob(PLUGIN_ARCHIVE_PATTERN)))
     manifests = {name: (info["id"], info["feature"]) for name, by in bundled.items() for info in by.values()}
     for name, info in ext.items():
         manifests[name] = _zip_manifest(folder / info["file"])
@@ -264,7 +305,7 @@ def _published_sha1(url):
     the try: a server error is tried again (_transient), and a download is never placed unchecked for want of an
     answer."""
     try:
-        with urllib.request.urlopen(url + ".sha1", timeout=READ_TIMEOUT) as response:
+        with _open_download(url + ".sha1", timeout=READ_TIMEOUT) as response:
             return response.read().decode().split()[0].strip().lower()
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -299,8 +340,7 @@ def _download(job, folder, plugin, version):
             break
         except BaseException as error:
             part.unlink(missing_ok=True)
-            said = error if isinstance(error, JobFailed) or not isinstance(error, Exception) else \
-                JobFailed(f"{version['file']}: {_unsaved(error, folder) or web_error(error, SITE)}")
+            said = _download_failure(error, version, folder)
             if job.canceled or attempt == DOWNLOAD_TRIES or not _transient(error):
                 if said is error:
                     raise
@@ -309,6 +349,11 @@ def _download(job, folder, plugin, version):
             time.sleep(2 ** attempt)
     job.lines.append("  SHA-1 verified" if expected else "  No published checksum")
     return part
+
+
+def _download_failure(error, version, folder):
+    return error if isinstance(error, JobFailed) or not isinstance(error, Exception) else \
+        JobFailed(f"{version['file']}: {_unsaved(error, folder) or web_error(error, SITE)}")
 
 
 def _unsaved(error, folder):
@@ -323,8 +368,8 @@ def _unsaved(error, folder):
 def _fetch_part(job, url, part, unit, size):
     """One try of _download(): the file in `part`, of the size the listing gives (when it gives one), checked against
     the SHA-1 the site publishes, which it answers."""
-    digest = hashlib.sha1()
-    with urllib.request.urlopen(url, timeout=READ_TIMEOUT) as response, open(part, "wb") as f:
+    digest = hashlib.sha1(usedforsecurity=False)  # vendor checksum for transfer errors, with authenticity from HTTPS
+    with _open_download(url, timeout=READ_TIMEOUT) as response, open(part, "wb") as f:
         read = 0
         while True:
             _canceled(job)   # before the next piece, which may take READ_TIMEOUT to come
@@ -360,7 +405,7 @@ def _transient(error):
 def _place(job, folder, plugin, version, part):
     """Puts a plugin _download() fetched in the shared folder, in place of another version of it. The new file is
     there before the old one goes: a plugin found twice is loaded from its most recent file."""
-    old = _zips((f.name, int(f.stat().st_mtime)) for f in folder.glob("*.zip")).get(plugin["name"])
+    old = _zips((f.name, int(f.stat().st_mtime)) for f in folder.glob(PLUGIN_ARCHIVE_PATTERN)).get(plugin["name"])
     part.replace(folder / version["file"])
     if old and old["file"] != version["file"]:
         (folder / old["file"]).unlink(missing_ok=True)
@@ -462,7 +507,7 @@ def apply(project, product, install, remove):
     every download is there, right before the stop (_change): a download that fails changes nothing."""
     target = _target(project, product)
     folder = ROOT / target["folder"]
-    if not set(remove) <= {f.name for f in folder.glob("*.zip")}:
+    if not set(remove) <= {f.name for f in folder.glob(PLUGIN_ARCHIVE_PATTERN)}:
         raise ValueError("Unknown plugin file")
     picked = [_pick(project, product, item) for item in install]
     if not picked and not remove:
@@ -526,13 +571,7 @@ def install_steps(project, product, names):
     waits.update(awaited(services, images=[services[name]["image"] for name in pulls]))
 
     def install(job):
-        found = present
-        if found["bundled_error"]:   # an answer without them was not kept: read again once pulled
-            if pulls:
-                job.exec([*COMPOSE, "pull", *pulls])
-            found = installed(project, product, here)
-            if found["bundled_error"]:
-                raise JobFailed(found["bundled_error"])
+        found = _inspect_for_install(job, project, product, here, present, pulls)
         missing = _missing(found, names)
         for name in sorted(set(maybe) - set(missing)):   # the images bring it
             job.unit(("Download", name), 1)
@@ -550,6 +589,17 @@ def install_steps(project, product, names):
         _change(job, ROOT / target["folder"], picked, then=[unload])
 
     return [install], stopped, waits
+
+
+def _inspect_for_install(job, project, product, here, present, pulls):
+    found = present
+    if found["bundled_error"]:   # an answer without them was not kept: read again once pulled
+        if pulls:
+            job.exec([*COMPOSE, "pull", *pulls])
+        found = installed(project, product, here)
+        if found["bundled_error"]:
+            raise JobFailed(found["bundled_error"])
+    return found
 
 
 def _required_versions(project, product, missing):

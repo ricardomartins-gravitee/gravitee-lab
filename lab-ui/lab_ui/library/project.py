@@ -39,7 +39,7 @@ LICENSE_LABEL = "io.gravitee.license"   # `required` on a service that exits wit
 CONSOLE_LABEL = re.compile(r"io\.gravitee\.console\.([a-z0-9-]+)\.(name|url|legacy|username|password)")
 # A step of a guide, "## 1. Semantic caching", and the line that opens or closes a fenced block, as the page reads them
 # (guidePages in js/pages/playground.js): a heading inside a block is code
-STEP = re.compile(r"## +([0-9]+)\.\s*(\S.*?)\s*$")
+STEP = re.compile(r"## +((?a:\d+))\.")
 FENCE = re.compile(r"\s*(?:```|~~~)")
 URL_PORT = re.compile(r"\w+://[^/:]+:(\d+)")
 BROUGHT = {"addon": "needs", "setup": "members", "playground": "addons"}   # where a unit lists what it brings
@@ -151,6 +151,12 @@ def _seed_names(uid, safe=False):
     return sorted(names + [path for path in APIM_HERE if os.path.lexists(folder / path)])
 
 
+def _plugin_types(items):
+    if not isinstance(items, list):
+        return []
+    return [item["type"] for item in items if isinstance(item, dict) and isinstance(item.get("type"), str)]
+
+
 def plugins_used(definition):
     """The plugins an API definition needs, by kind: {entrypoint, endpoint, policy, resource: {ids}}, wherever it writes
     them: the entrypoints of its listeners, its endpoint groups and their endpoints, its resources, the policy of each step
@@ -171,9 +177,7 @@ def plugins_used(definition):
         if isinstance(security, dict) and isinstance(security.get("type"), str):
             found["policy"].add(security["type"].lower().replace("_", "-"))
         for key, kind in TYPED.items():
-            listed = node.get(key)
-            found[kind].update(item["type"] for item in (listed if isinstance(listed, list) else ())
-                               if isinstance(item, dict) and isinstance(item.get("type"), str))
+            found[kind].update(_plugin_types(node.get(key)))
         todo += [value for key, value in node.items() if key != "configuration"]
     return found
 
@@ -270,7 +274,11 @@ def _dotenv(path):
 def _tier(file, default):
     """The tier of a unit file (JUDGED): `default` and `other` are a catalog's, `local` this machine's."""
     found = resolve.target_of(file)[0]
-    return "local" if found == paths.LOCAL else "default" if found == default else "other"
+    if found == paths.LOCAL:
+        return "local"
+    if found == default:
+        return "default"
+    return "other"
 
 
 def _own_file(file):
@@ -351,26 +359,31 @@ def _seed_entries(folder):
     count, todo = 0, [(folder, 0)]
     while todo:
         base, depth = todo.pop()
-        try:
-            entries = sorted(os.scandir(os.path.join(ROOT, base)), key=lambda entry: entry.name)
-        except OSError:
-            continue
-        for entry in entries:
+        for entry in _visible_seed_entries(base):
             path = f"{base}/{entry.name}"
-            if entry.is_symlink() or entry.name.startswith("."):
+            directory = entry.is_dir(follow_symlinks=False)
+            if not directory and not entry.is_file(follow_symlinks=False):
                 continue
-            if entry.is_dir(follow_symlinks=False):
-                if depth >= SEED_DEPTH:
-                    yield None, None
-                    return
+            count += int(not directory)
+            if _seed_limit(directory, depth, count):
+                yield None, None
+                return
+            if directory:
                 todo.append((path, depth + 1))
-                yield path, False
-            elif entry.is_file(follow_symlinks=False):
-                count += 1
-                if count > SEED_FILES:
-                    yield None, None
-                    return
-                yield path, True
+            yield path, not directory
+
+
+def _seed_limit(directory, depth, count):
+    return depth >= SEED_DEPTH if directory else count > SEED_FILES
+
+
+def _visible_seed_entries(base):
+    """A stable listing without hidden entries or symlinks."""
+    try:
+        entries = sorted(os.scandir(os.path.join(ROOT, base)), key=lambda entry: entry.name)
+    except OSError:
+        return ()
+    return (entry for entry in entries if not entry.is_symlink() and not entry.name.startswith("."))
 
 
 def _seed_scan(folder):
@@ -446,28 +459,34 @@ def _reach(start, bad, clean=()):
         if plain is None:   # not there: the target is missing, or it is the unit's own file and gone
             continue
         theirs = not _own_file(file) and (via or _catalog_path(file))
-        if file != start and (file in bad or plain is False and not _own_file(file) or theirs and file not in clean):
-            found["unsafe"].append(file)
+        targets = _allowed_includes(file, start, plain, theirs, bad, clean, found["unsafe"])
+        if targets is None:
             continue
-        targets = None
-        if theirs:
-            dotenv = f"{file.rsplit('/', 1)[0]}/.env"
-            text, why = _read(file)
-            if _plain_file(dotenv) is False:   # the .env next to a file is read by Compose with it
-                found["unsafe"].append(dotenv)
-                continue
-            targets = None if why else trust.include_targets(text, file)
-            if targets is None:
-                found["unsafe"].append(file)
-                continue
         found["files"].append(file)
-        targets = _includes(file) if targets is None else targets
         found["targets"] += [target for target in targets if target not in found["targets"]]
         todo += [(target, theirs) for target in targets]
     prefix = f"{paths.CATALOGS_DIR}/"
     found["missing"] = [target for target in found["targets"]
                         if target.startswith(prefix) and not os.path.isfile(os.path.join(ROOT, target))]
     return found
+
+
+def _allowed_includes(file, start, plain, theirs, bad, clean, unsafe):
+    """Read a catalog's includes only after its files and local .env have passed screening."""
+    if file != start and (file in bad or plain is False and not _own_file(file) or theirs and file not in clean):
+        unsafe.append(file)
+        return None
+    if not theirs:
+        return _includes(file)
+    dotenv = f"{file.rsplit('/', 1)[0]}/.env"
+    text, why = _read(file)
+    if _plain_file(dotenv) is False:
+        unsafe.append(dotenv)
+        return None
+    targets = None if why else trust.include_targets(text, file)
+    if targets is None:
+        unsafe.append(file)
+    return targets
 
 
 def held_reasons(found, bad):
@@ -651,9 +670,7 @@ def _shared_settings(ns):
 
 def _plain(message):
     """A message of Compose for a person: the project's folder and the catalog's place in it out of any path."""
-    text = paths.unrooted(message)
-    text = re.sub(r"\.lab/catalogs/[a-z0-9-]+/", "", text)
-    return re.sub(r"(?<![\w.~:/-])(?:/[\w.@+~-]+)+/([\w.@+~-]+)", r"\1", text)
+    return paths.redact_compose_paths(paths.unrooted(message))
 
 
 def _variables(path):
@@ -728,25 +745,12 @@ def gather():
     stubs = bad | set(held)
 
     def read(file):
-        if tiers.get(file) in JUDGED:
-            return file, _read_unit(file, screen[file][0], reach[file])
-        found = _read_raw(file, reach[file])
-        if found["raw"] is not None and not reach[file]["missing"] and tiers.get(file) == "local" and OWN_KINDS.search(file):
-            found["own_config"] = _with_core(file, reach[file])["config"]
-        return file, found
+        return _read_project_unit(file, tiers, screen, reach)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         loaded = dict(pool.map(read, [CORE_FILE, *(file for file in unit_files if file not in stubs)]))
     raw = {path: found["raw"] for path, found in loaded.items() if found["raw"] is not None}
-    problems, catalog_problems = [], {}
-    for path, found in loaded.items():
-        problem = found["problem"]
-        if problem and tiers.get(path) in JUDGED:   # the catalog's, which says so: not the banner's
-            ns = resolve.target_of(path)[0]
-            catalog_problems.setdefault(ns, []).append(
-                {"file": path, "display": path.split("/", 3)[3], "message": "Cannot be read: " + _plain(problem["message"])})
-        elif problem:
-            problems.append(problem)
+    problems, catalog_problems = _gather_problems(loaded, tiers)
     plain = {file for file in unit_files if file in raw and tiers[file] == "local" and not reach.get(file, {}).get("missing")}
     own_configs = {path: found["own_config"] for path, found in loaded.items() if found.get("own_config") is not None}
     # what a catalog's unit is judged against, and a unit of this machine read alone for its notes
@@ -788,6 +792,28 @@ def gather():
 # Building: over what gather() read, with no Docker
 # ---------------------------------------------------------------------------------------------------------------------
 
+def _read_project_unit(file, tiers, screen, reach):
+    if tiers.get(file) in JUDGED:
+        return file, _read_unit(file, screen[file][0], reach[file])
+    found = _read_raw(file, reach[file])
+    if found["raw"] is not None and not reach[file]["missing"] and tiers.get(file) == "local" and OWN_KINDS.search(file):
+        found["own_config"] = _with_core(file, reach[file])["config"]
+    return file, found
+
+
+def _gather_problems(loaded, tiers):
+    problems, catalog_problems = [], {}
+    for path, found in loaded.items():
+        problem = found["problem"]
+        if problem and tiers.get(path) in JUDGED:   # the catalog's, which says so: not the banner's
+            ns = resolve.target_of(path)[0]
+            catalog_problems.setdefault(ns, []).append(
+                {"file": path, "display": path.split("/", 3)[3], "message": "Cannot be read: " + _plain(problem["message"])})
+        elif problem:
+            problems.append(problem)
+    return problems, catalog_problems
+
+
 def _ids(files, kind):
     """The ids of the add-ons, setups or playgrounds among these files, in their order."""
     units = (paths.unit_of(file) for file in files)
@@ -828,7 +854,7 @@ def _written(path):
         return []
     start = re.search(r"^services:[ \t]*(#.*)?$", text, re.M)
     block = re.split(r"^(?=[A-Za-z])", text[start.end():], maxsplit=1, flags=re.M)[0] if start else ""
-    return re.findall(r"^  ([\w.-]+):[ \t]*(?:#.*)?$", block, re.M)
+    return re.findall(r"^ {2}([\w.-]+):[ \t]*(?:#.*)?$", block, re.M)
 
 
 def _own(path, config, others, core_names):
@@ -1109,7 +1135,9 @@ def steps(guide):
             fenced = not fenced
         step = None if fenced else STEP.match(line)
         if step:
-            found.append((int(step[1]), step[2]))
+            title = line[step.end():].strip()
+            if title:
+                found.append((int(step[1]), title))
     return found
 
 
@@ -1331,25 +1359,32 @@ def shown(links, playground, effective, tabs=False):
             found.append(key)
         groups[key].append(link)
 
-    def merged(key):
-        core = [link for link in groups[key] if link.get("by") is None]
-        units = sorted((link for link in groups[key] if link.get("by") and (link["by"]["kind"], link["by"]["id"]) in rank),
-                       key=lambda link: rank[(link["by"]["kind"], link["by"]["id"])])
-        if not core and not units:
-            return None
-        labels = {}
-        for link in units:
-            for label, value in link["labels"].items():
-                labels.setdefault(label, value)
-        own = core[0]["labels"] if core else {}
-        console = _console_ids({**own, **labels} if tabs else {**labels, **own}).get(key[1])
-        if not console:
-            return None
-        first = (core or units)[0]
-        kept = {name: value for name, value in first.items() if name not in ("by", "labels")}
-        return {**kept, "label": console["label"], "url": console["url"], "port": _port(console["url"]),
-                "legacy": console["legacy"], "username": console["username"], "password": console["password"]}
-    return [one for one in (merged(item) if isinstance(item, tuple) else item for item in found) if one]
+    def displayed(item):
+        if isinstance(item, tuple):
+            return _merged_console_group(item, groups[item], rank, tabs)
+        return item
+    return list(filter(None, map(displayed, found)))
+
+
+
+def _merged_console_group(key, links, rank, tabs):
+    core = [link for link in links if link.get("by") is None]
+    units = sorted((link for link in links if link.get("by") and (link["by"]["kind"], link["by"]["id"]) in rank),
+                   key=lambda link: rank[(link["by"]["kind"], link["by"]["id"])])
+    if not core and not units:
+        return None
+    labels = {}
+    for link in units:
+        for label, value in link["labels"].items():
+            labels.setdefault(label, value)
+    own = core[0]["labels"] if core else {}
+    console = _console_ids({**own, **labels} if tabs else {**labels, **own}).get(key[1])
+    if not console:
+        return None
+    first = (core or units)[0]
+    kept = {name: value for name, value in first.items() if name not in ("by", "labels")}
+    return {**kept, "label": console["label"], "url": console["url"], "port": _port(console["url"]),
+            "legacy": console["legacy"], "username": console["username"], "password": console["password"]}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1548,7 +1583,11 @@ def _compat(level, contract, floor):
     known is read."""
     if not isinstance(level, int) or isinstance(level, bool):
         return "ok"
-    return "new" if level > contract else "old" if level < floor else "ok"
+    if level > contract:
+        return "new"
+    if level < floor:
+        return "old"
+    return "ok"
 
 
 def published(row) -> bool:
@@ -1619,92 +1658,147 @@ def _judge_units(inputs, raw, core, addons, setups, playgrounds):
     (N01 to N03, N05) and its surface remain, so that a personal playground with a seed of its own is refused a Cloud Token as a
     catalog's is. Changes the units, which build() has just made. Answers {unit key: its own verdict, a unit key being (kind,
     id)}, for the summaries of the catalogs."""
-    default, catalogs = inputs["default"], inputs.get("catalogs") or {}
-    units = {(kind, uid): unit for kind, group in (("addon", addons), ("setup", setups), ("playground", playgrounds))
-             for uid, unit in group.items()}
-    contract = inputs.get("contract") or {}
-    level, floor = contract.get("contract", 1), contract.get("contract_min", 1)
-    held = understood.lock()
-    closures = {key: resolve.closure({"addon": addons, "setup": setups, "playground": playgrounds}, *key) for key in units}
-    core_names, core_config = set(_services_of(core)), inputs.get("core_config")
-    screened, unreadable, errors = inputs.get("screened") or {}, inputs.get("unreadable") or {}, inputs.get("errors") or {}
-    configs, realpath = inputs.get("configs") or {}, inputs.get("realpath") or (lambda path: path)
-    own_configs = inputs.get("own_configs") or {}   # the units of this machine alone with the core, for their notes
-    core_variables = sorted({*(v["key"] for v in inputs["variables"].get(CORE_FILE, [])), *trust.reads([], core)})
-    # What each unit defines itself, which the others' judgement reads (the services of what a unit includes)
-    own_of = {key: list(unit["services"]) if "services" in unit else
-              _own(unit["file"], raw[unit["file"]], _configs(inputs, _brought(inputs["includes"], unit["file"])), core_names)
-              for key, unit in units.items()}
+    groups = {"addon": addons, "setup": setups, "playground": playgrounds}
+    units = {(kind, uid): unit for kind, group in groups.items() for uid, unit in group.items()}
+    closures = {key: resolve.closure(groups, *key) for key in units}
+    review = _UnitReview(inputs, raw, core, units, closures)
     tiers, names, owned, verdicts = {}, {}, {}, {}
     for key, unit in units.items():
-        kind, uid, file, own = key[0], key[1], unit["file"], own_of[key]
-        tier, meta = _tier(file, default), _meta(raw[file], file, [])
-        tiers[key], row = tier, catalogs.get(unit["catalog"]) or {}
-        listed = tier in JUDGED and bool(row.get("listed"))
-        host_ok = tier in JUDGED and bool(trust.host_ok(listed, {"host": row.get("host") == "allowed"}))
-        direct = inputs["includes"].get(file, [])
-        names[key] = str(meta.get("name") or "")
-        reached = (inputs.get("reach") or {}).get(file) or {}
-        unit["needs_catalogs"] = resolve.catalog_needs(
-            {"ns": unit["catalog"], "includes": reached.get("targets") or direct}, catalogs, reached.get("missing") or [])
-        asked = (meta.get("requires") or {}).get("lab")
-        wanted = asked if isinstance(asked, int) and not isinstance(asked, bool) else row.get("lab")
-        unit["compat"] = _compat(wanted, level, floor)
-        # A catalog it needs and does not have is what it says first: what that catalog brings cannot be judged without it
-        unit["unknown"] = _unknown(kind, uid, file, raw, row, inputs, held) \
-            if tier in JUDGED and file not in screened and file not in unreadable and not unit["needs_catalogs"] else []
-        if unit["unknown"]:
-            unit["compat"] = "new"
-        config = configs.get(file)
-        owned[key] = {**resolve.owned_names(config or raw[file], core_config or core, own,
-                                            [configs.get(t) or raw[t] for t in direct if t in raw]),
-                      "name": unit["name"], "id": uid, "kind": kind, "tier": tier,
-                      "copy_of": meta.get("copy_of") if tier == "local" and isinstance(meta.get("copy_of"), str) else None}
-        context = {"ns": unit["catalog"], "host_ok": host_ok, "listed": listed, "local": tier == "local",
-                   "requires": sorted(row.get("requires_catalogs") or ()),
-                   "shared_settings": (inputs.get("shared_settings") or {}).get(unit["catalog"]) or [],
-                   "core_variables": core_variables, "license_variable": _license_var(core),
-                   "closure_names": [other[1].rsplit("/", 1)[-1] for other in closures[key][1:]],
-                   "closure_services": sorted({name for other in closures[key][1:] for name in own_of.get(other, ())}),
-                   "seeder_images": [contract["seeder_image"]] if contract.get("seeder_image") else [],
-                   "home": inputs.get("home"), "realpath": realpath, "level": wanted, "contract": level,
-                   "contract_min": floor, "unknown": list(unit["unknown"])}
-        if file in screened:
-            context["screened"] = screened[file]
-        if file in unreadable or file in errors:
-            context["error"] = unreadable.get(file) or errors[file]
-        if "gateway" in unit and not trust.declared_ok(context):   # N04: the key is cleared before any reader sees it
-            unit["gateway"] = None
-        if file in screened or file in unreadable:
-            verdicts[key] = trust.judge({"kind": kind, "id": uid, "name": unit["name"], "meta": meta}, None, core_config,
-                                        [], {}, {}, (), context)
-        elif (config or own_configs.get(file)) is None and (tier == "local" or unit["needs_catalogs"]):
-            # Not judged: the person's own that Compose did not read alone (a setup is not asked), or the unit was not
-            # resolved for want of a catalog, and is judged when the catalog arrives
-            verdicts[key] = trust.verdict(name=unit["name"])
-        else:
-            config = config or own_configs.get(file)   # a unit of this machine: read alone, for its notes
-            if core_config is None:   # nothing to compare it with, so nothing is let through: it cannot be read until the core can
-                config, context["error"] = None, inputs.get("core_error") or "the platform cannot be read"
-            if reached.get("missing") and "error" not in context:
-                context["error"] = "it includes a file that is not there"
-            # the units it brings that sit in its catalog, or in the default one: the source everyone has, judged on its own
-            same = [other for other in closures[key][1:]
-                    if other in units and units[other]["catalog"] in (unit["catalog"], paths.default_ns())]
-            folder = ROOT / paths.unit_folder(kind, uid) if kind != "setup" else None
-            roots = trust.build_roots(ROOT, folder, [ROOT / paths.unit_folder(*other) for other in same if other[0] != "setup"],
-                                      inputs.get("products") or (), realpath=realpath)
-            view = {"kind": kind, "id": uid, "name": unit["name"], "meta": meta, "includes": direct, "seed": None,
-                    "references": (inputs.get("references") or {}).get(file, []),
-                    "seed_references": (inputs.get("seed_references") or {}).get(file, [])}
-            used = set(inputs["env"].get(paths.unit_env(kind, uid)) or ()) | set(inputs["env"].get(ENV_FILE) or ())
-            overlaid = trust.overlays(raw[file], core_names, [raw[t] for t in direct if t in raw])
-            verdicts[key] = trust.judge(view, config, core_config, own, overlaid, roots, used, context)
+        tier, meta, wanted, owned[key] = review.describe(key, unit)
+        tiers[key], names[key] = tier, str(meta.get("name") or "")
+        verdicts[key] = review.verdict(key, unit, tier, meta, wanted)
     order = _claims(inputs, core, units, tiers, owned, closures, verdicts)
     for key, unit in units.items():
         _settle(unit, [verdicts[other] for other in closures[key] if other in verdicts])
-    _twins(units, tiers, own_of, names, order, catalogs, owned)
+    _twins(units, tiers, review.own_of, names, order, review.catalogs, owned)
     return verdicts
+
+
+class _UnitReview:
+    """Review a catalog unit with the same platform and catalog inputs as its neighbors."""
+
+    def __init__(self, inputs, raw, core, units, closures):
+        self.inputs = inputs
+        self.raw = raw
+        self.core = core
+        self.units = units
+        self.closures = closures
+        self.default = inputs["default"]
+        self.catalogs = inputs.get("catalogs") or {}
+        self.contract = inputs.get("contract") or {}
+        self.level = self.contract.get("contract", 1)
+        self.floor = self.contract.get("contract_min", 1)
+        self.held = understood.lock()
+        self.core_names = set(_services_of(core))
+        self.core_config = inputs.get("core_config")
+        self.screened = inputs.get("screened") or {}
+        self.unreadable = inputs.get("unreadable") or {}
+        self.errors = inputs.get("errors") or {}
+        self.configs = inputs.get("configs") or {}
+        self.realpath = inputs.get("realpath") or (lambda path: path)
+        self.own_configs = inputs.get("own_configs") or {}
+        self.core_variables = sorted({*(v["key"] for v in inputs["variables"].get(CORE_FILE, [])), *trust.reads([], core)})
+        self.own_of = {key: self._own(unit) for key, unit in units.items()}
+
+    def _own(self, unit):
+        if "services" in unit:
+            return list(unit["services"])
+        file = unit["file"]
+        brought = _brought(self.inputs["includes"], file)
+        return _own(file, self.raw[file], _configs(self.inputs, brought), self.core_names)
+
+    def describe(self, key, unit):
+        """Read a unit's tier and the names it claims."""
+        kind, uid = key
+        file = unit["file"]
+        tier = _tier(file, self.default)
+        meta = _meta(self.raw[file], file, [])
+        row = self.catalogs.get(unit["catalog"]) or {}
+        wanted = self._catalog_requirements(key, unit, tier, meta, row)
+        direct = self.inputs["includes"].get(file, [])
+        config = self.configs.get(file) or self.raw[file]
+        included = [self.configs.get(path) or self.raw[path] for path in direct if path in self.raw]
+        names = resolve.owned_names(config, self.core_config or self.core, self.own_of[key], included)
+        copy = meta.get("copy_of")
+        return tier, meta, wanted, {**names, "name": unit["name"], "id": uid, "kind": kind, "tier": tier,
+                            "copy_of": copy if tier == "local" and isinstance(copy, str) else None}
+
+    def _catalog_requirements(self, key, unit, tier, meta, row):
+        """Set the unit's catalog dependencies and the contract level this Lab must support."""
+        kind, uid = key
+        file = unit["file"]
+        direct = self.inputs["includes"].get(file, [])
+        reached = (self.inputs.get("reach") or {}).get(file) or {}
+        unit["needs_catalogs"] = resolve.catalog_needs(
+            {"ns": unit["catalog"], "includes": reached.get("targets") or direct}, self.catalogs, reached.get("missing") or [])
+        asked = (meta.get("requires") or {}).get("lab")
+        wanted = asked if isinstance(asked, int) and not isinstance(asked, bool) else row.get("lab")
+        unit["compat"] = _compat(wanted, self.level, self.floor)
+        # A missing catalog is reported first. Until it is present, its contents cannot be judged.
+        unit["unknown"] = []
+        if tier in JUDGED and file not in self.screened and file not in self.unreadable and not unit["needs_catalogs"]:
+            unit["unknown"] = _unknown(kind, uid, file, self.raw, row, self.inputs, self.held)
+        if unit["unknown"]:
+            unit["compat"] = "new"
+        return wanted
+
+    def _context(self, key, unit, tier, row, wanted):
+        file = unit["file"]
+        listed = tier in JUDGED and bool(row.get("listed"))
+        host_ok = tier in JUDGED and bool(trust.host_ok(listed, {"host": row.get("host") == "allowed"}))
+        included = self.closures[key][1:]
+        context = {"ns": unit["catalog"], "host_ok": host_ok, "listed": listed, "local": tier == "local",
+                   "requires": sorted(row.get("requires_catalogs") or ()),
+                   "shared_settings": (self.inputs.get("shared_settings") or {}).get(unit["catalog"]) or [],
+                   "core_variables": self.core_variables, "license_variable": _license_var(self.core),
+                   "closure_names": [other[1].rsplit("/", 1)[-1] for other in included],
+                   "closure_services": sorted({name for other in included for name in self.own_of.get(other, ())}),
+                   "seeder_images": [self.contract["seeder_image"]] if self.contract.get("seeder_image") else [],
+                   "home": self.inputs.get("home"), "realpath": self.realpath, "level": wanted, "contract": self.level,
+                   "contract_min": self.floor, "unknown": list(unit["unknown"])}
+        if file in self.screened:
+            context["screened"] = self.screened[file]
+        if file in self.unreadable or file in self.errors:
+            context["error"] = self.unreadable.get(file) or self.errors[file]
+        return context
+
+    def verdict(self, key, unit, tier, meta, wanted):
+        kind, uid = key
+        file = unit["file"]
+        row = self.catalogs.get(unit["catalog"]) or {}
+        context = self._context(key, unit, tier, row, wanted)
+        if "gateway" in unit and not trust.declared_ok(context):   # N04
+            unit["gateway"] = None
+        view = {"kind": kind, "id": uid, "name": unit["name"], "meta": meta}
+        if file in self.screened or file in self.unreadable:
+            return trust.judge(view, None, self.core_config, [], {}, {}, (), context)
+        config = self.configs.get(file) or self.own_configs.get(file)
+        if config is None and (tier == "local" or unit["needs_catalogs"]):
+            return trust.verdict(name=unit["name"])
+        if self.core_config is None:
+            config = None
+            context["error"] = self.inputs.get("core_error") or "the platform cannot be read"
+        reached = (self.inputs.get("reach") or {}).get(file) or {}
+        if reached.get("missing") and "error" not in context:
+            context["error"] = "it includes a file that is not there"
+        return self._read_unit(key, unit, view, config, context)
+
+    def _read_unit(self, key, unit, view, config, context):
+        kind, uid = key
+        file = unit["file"]
+        # The unit can use the sources brought from its own catalog or the default catalog.
+        same = [other for other in self.closures[key][1:]
+                if other in self.units and self.units[other]["catalog"] in (unit["catalog"], paths.default_ns())]
+        folder = ROOT / paths.unit_folder(kind, uid) if kind != "setup" else None
+        roots = trust.build_roots(ROOT, folder, [ROOT / paths.unit_folder(*other) for other in same if other[0] != "setup"],
+                                  self.inputs.get("products") or (), realpath=self.realpath)
+        direct = self.inputs["includes"].get(file, [])
+        view.update({"includes": direct, "seed": None,
+                     "references": (self.inputs.get("references") or {}).get(file, []),
+                     "seed_references": (self.inputs.get("seed_references") or {}).get(file, [])})
+        used = set(self.inputs["env"].get(paths.unit_env(kind, uid)) or ()) | set(self.inputs["env"].get(ENV_FILE) or ())
+        overlaid = trust.overlays(self.raw[file], self.core_names, [self.raw[path] for path in direct if path in self.raw])
+        return trust.judge(view, config, self.core_config, self.own_of[key], overlaid, roots, used, context)
 
 
 def _precedence(units, default, catalogs):
@@ -1857,17 +1951,21 @@ def _console_layers(inputs, units, core_names):
     for unit in units:
         if unit.get("blocked"):
             continue
-        theirs = unit["catalog"] != paths.LOCAL
-        read = _reader(inputs, unit["env_file"])
-        for name, service in _services_of(inputs["raw"].get(unit["file"]) or {}).items():
-            if name not in layers or not isinstance(service.get("labels"), dict):
-                continue
-            labels = {key: read(value) for key, value in service["labels"].items() if CONSOLE_LABEL.fullmatch(key)}
-            if theirs:
-                labels = _consoles_added(labels, layers[name][0][1])[0]
-            if labels:
-                layers[name].append(({"kind": unit["kind"], "id": unit["id"], "name": unit["name"]}, labels))
+        _add_console_labels(layers, inputs, unit)
     return layers
+
+
+def _add_console_labels(layers, inputs, unit):
+    theirs = unit["catalog"] != paths.LOCAL
+    read = _reader(inputs, unit["env_file"])
+    for name, service in _services_of(inputs["raw"].get(unit["file"]) or {}).items():
+        if name not in layers or not isinstance(service.get("labels"), dict):
+            continue
+        labels = {key: read(value) for key, value in service["labels"].items() if CONSOLE_LABEL.fullmatch(key)}
+        if theirs:
+            labels = _consoles_added(labels, layers[name][0][1])[0]
+        if labels:
+            layers[name].append(({"kind": unit["kind"], "id": unit["id"], "name": unit["name"]}, labels))
 
 
 def _run_as(inputs, units, core_names):
@@ -1888,19 +1986,22 @@ def _run_as(inputs, units, core_names):
         services = _services_of(configs.get(unit["file"]) or {})
         found.update({name: services[name] for name in unit["services"] if name in services})
         for name in core_names & set(services) & set(found):
-            service, mine = found[name], services[name]
-            waits, held = service.get("depends_on") or {}, service.get("labels") or {}
-            if isinstance(mine.get("depends_on"), dict) and isinstance(waits, dict):
-                added = {key: value for key, value in mine["depends_on"].items() if key in known or not theirs}
-                service = {**service, "depends_on": {**added, **waits}}
-            if isinstance(mine.get("labels"), dict) and isinstance(held, dict):
-                added, left = _consoles_added(mine["labels"], held) if theirs else (mine["labels"], False)
-                service = {**service, "labels": {**added, **held}}
-                notes = (unit.get("verdict") or {}).get("notes")
-                if left and isinstance(notes, list) and line not in notes:
-                    notes.append(line)
-            found[name] = service
+            found[name] = _merge_core_service(found[name], services[name], known, theirs, unit, line)
     return found
+
+
+def _merge_core_service(service, mine, known, theirs, unit, line):
+    waits, held = service.get("depends_on") or {}, service.get("labels") or {}
+    if isinstance(mine.get("depends_on"), dict) and isinstance(waits, dict):
+        added = {key: value for key, value in mine["depends_on"].items() if key in known or not theirs}
+        service = {**service, "depends_on": {**added, **waits}}
+    if isinstance(mine.get("labels"), dict) and isinstance(held, dict):
+        added, left = _consoles_added(mine["labels"], held) if theirs else (mine["labels"], False)
+        service = {**service, "labels": {**added, **held}}
+        notes = (unit.get("verdict") or {}).get("notes")
+        if left and isinstance(notes, list) and line not in notes:
+            notes.append(line)
+    return service
 
 
 def _gateways(addons, default, catalogs):
@@ -2075,29 +2176,7 @@ def _staged_inputs(ns, meta, row, replacing, renamed=None):
     if moved:
         merged["includes"] = {file: [moved.get(target, target) for target in targets] if renames.follows(file, moved) else targets
                               for file, targets in merged["includes"].items()}
-    problems, seed_folders = [], {}
-    for kind, _, file in units:
-        ours = swap(file)
-        if kind == "playground":   # its seed is the stage's, not the one the catalog may have installed
-            seed_folders[ours] = (ROOT / file).parent
-        found = read.get(file)
-        if found is None:
-            continue
-        if found["raw"] is not None:
-            merged["raw"][ours] = swap(found["raw"])
-            merged["includes"][ours] = [swap(target) for target in _direct(file, screen)]
-            merged["variables"][ours] = _variables(file)   # its settings as the new version says them: an Update tells them apart
-            if file in seeds:
-                merged["seed_references"][ours] = trust.seed_reads(seeds[file][0])
-        elif found.get("problem"):
-            problems.append({"file": ours, "display": ours.split("/", 3)[3],
-                             "message": "Cannot be read: " + _plain(found["problem"]["message"])})
-        if found.get("config") is not None:
-            merged["configs"][ours] = swap(found["config"])
-        if found.get("error"):
-            merged["errors"][ours] = found["error"]
-        if found.get("references"):
-            merged["references"][ours] = found["references"]
+    problems, seed_folders = _merge_staged_units(merged, units, read, swap, screen, seeds)
     for file, found in reach.items():
         merged["reach"][swap(file)] = swap(found)
     merged["screened"].update({swap(file): lines for file, lines in screened.items() if file in own_bad and lines})
@@ -2113,6 +2192,37 @@ def _staged_inputs(ns, meta, row, replacing, renamed=None):
             "core_error": core_error}
 
 
+def _merge_staged_units(merged, units, read, swap, screen, seeds):
+    problems, seed_folders = [], {}
+    for kind, _, file in units:
+        ours = swap(file)
+        if kind == "playground":   # its seed is the stage's, not the one the catalog may have installed
+            seed_folders[ours] = (ROOT / file).parent
+        found = read.get(file)
+        if found is None:
+            continue
+        _merge_staged_file(merged, file, ours, found, swap, screen, seeds, problems)
+    return problems, seed_folders
+
+
+def _merge_staged_file(merged, file, ours, found, swap, screen, seeds, problems):
+    if found["raw"] is not None:
+        merged["raw"][ours] = swap(found["raw"])
+        merged["includes"][ours] = [swap(target) for target in _direct(file, screen)]
+        merged["variables"][ours] = _variables(file)   # its settings as the new version says them: an Update tells them apart
+        if file in seeds:
+            merged["seed_references"][ours] = trust.seed_reads(seeds[file][0])
+    elif found.get("problem"):
+        problems.append({"file": ours, "display": ours.split("/", 3)[3],
+                         "message": "Cannot be read: " + _plain(found["problem"]["message"])})
+    if found.get("config") is not None:
+        merged["configs"][ours] = swap(found["config"])
+    if found.get("error"):
+        merged["errors"][ours] = found["error"]
+    if found.get("references"):
+        merged["references"][ours] = found["references"]
+
+
 def staged_unknown(ns):
     """What the units of the staged tree of `ns` use that this Lab does not read (`understood`), sorted: each unit read as
     `gather` reads a catalog's (its text screened, then its file as written, with what it includes merged in, the includes
@@ -2124,7 +2234,7 @@ def staged_unknown(ns):
     if held is None:
         return []
     units = staged_units(ns)
-    screen, _, screened, unreadable = _screen_units(units)
+    _, _, screened, unreadable = _screen_units(units)
     live = loaded()[1]
     own_bad, bad, clean = _staged_world(units, screened, unreadable, live)
 

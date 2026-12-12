@@ -70,7 +70,7 @@ export function environmentControl({ short = false } = {}) {
   if (!onCloud() || linkedPlaces().length < 2) return "";
   const { name, environment } = coreOf(), said = short ? environment?.name || name : name;
   return `<button class="combo-btn core-env" data-core-env aria-haspopup="dialog" aria-label="Environment where ${esc(movable()?.name || "")} runs: ${esc(name)}"${
-    short ? ` data-tip="${esc(name)}"` : ""}><span class="value">${esc(said)}</span>${icon("chevron")}</button>`;
+    short ? ' data-tip="' + esc(name) + '"' : ""}><span class="value">${esc(said)}</span>${icon("chevron")}</button>`;
 }
 
 // --- Chosen ------------------------------------------------------------------------------

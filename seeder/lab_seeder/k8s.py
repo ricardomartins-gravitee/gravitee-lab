@@ -122,7 +122,7 @@ def identity(doc):
 
 
 def label(doc):
-    api_version, kind, namespace, name = identity(doc)
+    _, kind, namespace, name = identity(doc)
     return f"{kind} {namespace + '/' if namespace else ''}{name}"
 
 
@@ -194,7 +194,7 @@ def seed():
     wait_until(SECTION, "the Kubernetes API", lambda: cluster.call("GET", "/readyz", timeout=10), final=REFUSED)
     for doc in docs:
         api_version, kind, namespace, name = identity(doc)
-        wait_until(SECTION, f"the cluster to know {kind}", lambda: cluster.resource(api_version, kind))
+        wait_until(SECTION, f"the cluster to know {kind}", lambda api_version=api_version, kind=kind: cluster.resource(api_version, kind))
         if cluster.resource(api_version, kind)[1] and not namespace:   # namespaced
             raise SeedError(f"{label(doc)}: a {kind} needs metadata.namespace")
         if apply(cluster, generated(cluster, doc)):   # recorded before the wait: the next run finds what the operator refused as there before
@@ -247,6 +247,20 @@ def delete_retrying(cluster, path, what):
             pause(3)
 
 
+def _clear_namespace(cluster, namespace):
+    found = []
+    for api_version, kind, plural in operator_kinds(cluster):
+        base = f"{root(api_version)}/namespaces/{namespace}/{plural}"
+        for item in cluster.call("GET", base, expect=(200, 404)).json().get("items") or []:
+            name = item["metadata"]["name"]
+            found.append((rank(kind), kind, f"{base}/{name}", name))
+    deleted = set()
+    for _, kind, path, name in sorted(found, key=lambda x: x[0]):
+        delete_retrying(cluster, path, f"{kind} {namespace}/{name}")
+        deleted.add(path)
+    return deleted
+
+
 def remove(records):
     mine = owned(records, SECTION, ORDER)
     if not mine:
@@ -260,14 +274,7 @@ def remove(records):
         return
     deleted = set()
     for namespace in (x["name"] for x in mine if x["kind"] == "namespace"):
-        found = []
-        for api_version, kind, plural in operator_kinds(cluster):
-            base = f"{root(api_version)}/namespaces/{namespace}/{plural}"
-            for item in cluster.call("GET", base, expect=(200, 404)).json().get("items") or []:
-                found.append((rank(kind), kind, f"{base}/{item['metadata']['name']}", item["metadata"]["name"]))
-        for _, kind, path, name in sorted(found, key=lambda x: x[0]):
-            delete_retrying(cluster, path, f"{kind} {namespace}/{name}")
-            deleted.add(path)
+        deleted.update(_clear_namespace(cluster, namespace))
     resources = [x for x in mine if x["kind"] == "resource"]
     for item in reversed(resources):
         try:

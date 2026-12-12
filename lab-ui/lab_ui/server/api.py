@@ -606,13 +606,8 @@ class Follower:
             logs = self.spawn(["docker", "logs", "-f", "--timestamps", *when, self.container])
             if logs is None:   # the stream was closed
                 return
-            floor = since   # --since counts the line read last: it is not sent twice
-            for line in logs.stdout:
-                timestamp, _, text = line.rstrip("\n").partition(" ")
-                if STAMP.match(timestamp) and not (floor and timestamp <= floor):
-                    since = timestamp
-                    self.lines.put([self.name, timestamp, text])
-            logs.wait()
+            since = self._forward_logs(logs, since)
+            compose.wait(logs)
             compose.release(logs)
             while True:   # until it runs again
                 if self.closed.wait(FOLLOW_AGAIN):
@@ -623,6 +618,15 @@ class Follower:
             if started != start:
                 start = started
                 self.lines.put({"service": self.name, "timestamp": started})
+
+    def _forward_logs(self, logs, since):
+        floor = since   # --since counts the line read last: it is not sent twice
+        for line in logs.stdout:
+            timestamp, _, text = line.rstrip("\n").partition(" ")
+            if STAMP.match(timestamp) and not (floor and timestamp <= floor):
+                since = timestamp
+                self.lines.put([self.name, timestamp, text])
+        return since
 
 
 def runtime_service(name, operation):
@@ -677,26 +681,31 @@ def send_batches(req, lines):
     is said as it comes, after the lines before it."""
     beat = time.time()
     while True:
-        batch, deadline = [], time.time() + 0.25
-        while time.time() < deadline and len(batch) < 500:
-            try:
-                item = lines.get(timeout=max(0.01, deadline - time.time()))
-            except queue.Empty:
-                break
-            if isinstance(item, dict):
-                if batch:
-                    req.sse_send(batch)
-                    batch = []
-                req.sse_send(item, event="restarted")
-                beat = time.time()
-            else:
-                batch.append(item)
+        batch, beat = _log_batch(req, lines, beat)
         if batch:
             req.sse_send(batch)
         elif time.time() - beat > KEEP_ALIVE:   # a silent stream is written to as well: that is how a closed page is noticed
             req.wfile.write(b": keep-alive\n\n")
             req.wfile.flush()
             beat = time.time()
+
+
+def _log_batch(req, lines, beat):
+    batch, deadline = [], time.time() + 0.25
+    while time.time() < deadline and len(batch) < 500:
+        try:
+            item = lines.get(timeout=max(0.01, deadline - time.time()))
+        except queue.Empty:
+            break
+        if isinstance(item, dict):
+            if batch:
+                req.sse_send(batch)
+                batch = []
+            req.sse_send(item, event="restarted")
+            beat = time.time()
+        else:
+            batch.append(item)
+    return batch, beat
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -914,10 +923,7 @@ class Handler(BaseHTTPRequestHandler):
         if personas.handles(url.path):
             return personas.relay(self, method, runtimes.persona_api)
         if not self.allowed(method):
-            if method == "GET" and url.path == "/":   # a person opening the page: say where it is
-                address = f"http://localhost:{self.server.server_port}"
-                return self.answer(403, WRONG_HOST.format(url=address).encode(), "text/html; charset=utf-8")
-            return self.send_json({"error": "Forbidden"}, 403)
+            return self._forbidden(method, url.path)
         self.query = {key: values[0] for key, values in parse_qs(url.query).items()}
         try:
             self.body = self.read_json(LARGE_BODIES.get(url.path, MAX_BODY)) if method == "POST" else {}
@@ -925,15 +931,17 @@ class Handler(BaseHTTPRequestHandler):
             if result is not None:
                 self.send_json(result.summary() if isinstance(result, Job) else result)
         except Exception as error:  # noqa: BLE001 - reported to the page
-            if isinstance(error, CatalogError):
-                code, answer = error.status, {"error": error.message, "code": error.code}
-            else:
-                code = next((code for kinds, code in ERRORS if isinstance(error, kinds)), 500)
-                answer = {"error": str(error) if code != 500 else f"{type(error).__name__}: {error}"}
+            code, answer = _error_answer(error)
             try:
                 self.send_json(answer, code)
             except OSError:
                 pass   # the page went away
+
+    def _forbidden(self, method, path):
+        if method == "GET" and path == "/":   # a person opening the page: say where it is
+            address = f"http://localhost:{self.server.server_port}"
+            return self.answer(403, WRONG_HOST.format(url=address).encode(), "text/html; charset=utf-8")
+        return self.send_json({"error": "Forbidden"}, 403)
 
     def call(self, method, path):
         for verb, pattern, handler in ROUTES:
@@ -1163,6 +1171,14 @@ def configured_port():
         sys.exit("UI_PORT must be a port number, for example 9001")
 
 
+def _error_answer(error):
+    if isinstance(error, CatalogError):
+        return error.status, {"error": error.message, "code": error.code}
+    code = next((code for kinds, code in ERRORS if isinstance(error, kinds)), 500)
+    answer = {"error": str(error) if code != 500 else f"{type(error).__name__}: {error}"}
+    return code, answer
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):   # the marks of `make check` and the names of items are not ASCII
         if hasattr(stream, "reconfigure"):
@@ -1189,15 +1205,19 @@ def main(argv=None):
     if args.list:
         return listing()
     if args.e2e:
-        from .. import e2e   # only a run needs it
-        given = None
-        if args.versions is not None and args.tested is not None:
-            sys.exit("--versions and --tested each choose the versions: give one")
-        if args.versions is not None:
-            try:
-                given = json.loads(args.versions)
-            except ValueError:
-                sys.exit("--versions is not JSON: write an object, for example {\"APIM_VERSION\": \"4.13.1\"}")
-        sys.exit(e2e.run(args.e2e, args.tested, given=given))
+        _run_e2e(args)
     # The Lab UI that an update started again opens no browser: the page that asked for the update is there, and reloads
     return serve(args.port or configured_port(), not args.no_open and not os.environ.get(updates.RESTARTED))
+
+
+def _run_e2e(args):
+    from .. import e2e   # only a run needs it
+    given = None
+    if args.versions is not None and args.tested is not None:
+        sys.exit("--versions and --tested each choose the versions: give one")
+    if args.versions is not None:
+        try:
+            given = json.loads(args.versions)
+        except ValueError:
+            sys.exit("--versions is not JSON: write an object, for example {\"APIM_VERSION\": \"4.13.1\"}")
+    sys.exit(e2e.run(args.e2e, args.tested, given=given))

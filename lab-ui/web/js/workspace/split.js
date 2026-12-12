@@ -29,7 +29,7 @@ export const fits = (width) => width - MARGINS >= SPLIT_MIN;
 
 // A size asked for, or kept (a number, or the text the browser kept it as), brought within `{min, max}`; `start` when there is none
 function size(wanted, start, { min, max }) {
-  const asked = wanted === null || wanted === "" ? NaN : Number(wanted);
+  const asked = wanted === null || wanted === "" ? Number.NaN : Number(wanted);
   return Math.min(max, Math.max(min, Number.isFinite(asked) ? Math.round(asked) : start));
 }
 
@@ -37,7 +37,11 @@ function size(wanted, start, { min, max }) {
 export const guideWidth = (wanted, width) => size(wanted, GUIDE_START, limits(width));
 
 // Which end of its travel a divider is at, for its cursor: it can only go the other way
-export const edge = (now, { min, max }) => (now <= min ? "min" : now >= max ? "max" : "");
+export const edge = (now, { min, max }) => {
+  if (now <= min) return "min";
+  if (now >= max) return "max";
+  return "";
+};
 
 // What a key does to the divider: the new width of the guide's panel, or null for a key that is not its own.
 // Left and Right move it by a step, Shift by a bigger one; Home and End take it to its limits.
@@ -99,7 +103,7 @@ export function linkTarget(tabs, href, e) {
 // origin of the UI of a tab, for an address under the origin of the UI of one (any); answers the tab to load it in and
 // the address, null for anything else
 export function opening(tabs, origin, data) {
-  if (!data || data.type !== OPEN || typeof data.url !== "string") return null;
+  if (data?.type !== OPEN || typeof data.url !== "string") return null;
   if (!originOf(origin) || !tabs.some((tab) => originOf(tab.url) === origin)) return null;
   const tab = tabOf(tabs, data.url);
   return tab && { tab, url: new URL(data.url).href };
@@ -109,7 +113,7 @@ export function opening(tabs, origin, data) {
 // tab (that it comes from the tab's frame is for the caller to check), for an address under that same origin. Answers the address,
 // null for anything else.
 export function located(tab, origin, data) {
-  if (!tab || !data || data.type !== LOCATION || typeof data.url !== "string" || originOf(tab.url) !== origin) return null;
+  if (!tab || data?.type !== LOCATION || typeof data.url !== "string" || originOf(tab.url) !== origin) return null;
   return originOf(data.url) === origin ? new URL(data.url).href : null;
 }
 
@@ -118,13 +122,13 @@ export function located(tab, origin, data) {
 // The id an action link of the guide names, `action:<id>` with an id of 1 to 64 lowercase letters, digits and hyphens; null for
 // any other link or for an id that is none
 export function actionOf(href) {
-  const found = typeof href === "string" ? href.match(/^action:(.*)$/s) : null;
+  const found = typeof href === "string" ? /^action:(.*)$/s.exec(href) : null;
   return found && ACTION_ID.test(found[1]) ? found[1] : null;
 }
 
 // What an action does for the person: an id that starts with `open-` shows something to look at (a page of a console), any
 // other does something in the playground. The guide draws the first with an eye and the second with a play icon
-export const isLook = (id) => /^open-/.test(id);
+export const isLook = (id) => String(id).startsWith("open-");
 
 // Whether an address loaded in a frame makes a new page, which says again that it listens: one with a fragment may only move
 // within the page it is on
@@ -184,11 +188,11 @@ export function terminalReason({ live, name, terminal }) {
 }
 
 // What a block of the guide types into the shell: its lines, the last one ended too, so that it runs
-export const commandOf = (text) => String(text).replace(/\s+$/, "") + "\n";
+export const commandOf = (text) => String(text).trimEnd() + "\n";
 
 // The bytes the server sends of the shell's output, as it sends them (base64), as the text of bytes for the terminal
 export function bytesOf(encoded) {
   const text = atob(encoded), bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.codePointAt(i);
   return bytes;
 }

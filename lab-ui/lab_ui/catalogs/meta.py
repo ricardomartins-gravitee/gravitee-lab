@@ -32,22 +32,39 @@ def _opens(text, index, start):
     return back < start or text[back] in "{[,:\n"
 
 
+def _quoted_end(text, start, end):
+    """The closing quote of a flow scalar, or the limit when it is unclosed."""
+    quote = text[start]
+    index = start + 1
+    while index < end:
+        char = text[index]
+        if quote == '"' and char == "\\":
+            index += 2
+            continue
+        if char != quote:
+            index += 1
+            continue
+        if quote == "'" and index + 1 < end and text[index + 1] == "'":
+            index += 2
+            continue
+        return index
+    return end
+
+
+def _after_comment(text, index, end):
+    newline = text.find("\n", index, end)
+    return end if newline < 0 else newline
+
+
 def _scan(text, at):
     """The index where the flow collection opened at `at` closes, quotes, comments and nesting read as YAML reads them; -1."""
     depth, index, size = 0, at, len(text)
     while index < size:
         char = text[index]
-        if char == '"' and _opens(text, index, at):
-            index += 1
-            while index < size and text[index] != '"':
-                index += 2 if text[index] == "\\" else 1
-        elif char == "'" and _opens(text, index, at):
-            index += 1
-            while index < size and not (text[index] == "'" and text[index + 1:index + 2] != "'"):
-                index += 2 if text[index] == "'" else 1
+        if char in "\"'" and _opens(text, index, at):
+            index = _quoted_end(text, index, size)
         elif char == "#" and (index == 0 or text[index - 1] in " \t\n"):
-            newline = text.find("\n", index)
-            index = size if newline < 0 else newline
+            index = _after_comment(text, index, size)
             continue
         elif char in "{[":
             depth += 1
@@ -65,12 +82,9 @@ def _flow_parts(text, start, end):
     while index < end:
         char = text[index]
         if char in "\"'" and _opens(text, index, start):
-            quote, index = char, index + 1
-            while index < end and text[index] != quote:
-                index += 2 if (quote == '"' and text[index] == "\\") or (quote == "'" and text[index:index + 2] == "''") else 1
+            index = _quoted_end(text, index, end)
         elif char == "#" and text[index - 1] in " \t\n":
-            newline = text.find("\n", index, end)
-            index = end if newline < 0 else newline
+            index = _after_comment(text, index, end)
             continue
         elif char in "{[":
             depth += 1
@@ -108,31 +122,30 @@ def _name_at(text, index, end):
         return None, end
     quote = text[index] if text[index] in "\"'" else ""
     if quote:
-        close, parts = index + 1, []
-        while close < end and text[close] != quote:
-            if quote == '"' and text[close] == "\\" and close + 1 < end:   # read with the rest: `\x5f` is `_`
-                parts.append(text[close:close + 2])
-                close += 2
-                continue
-            if quote == "'" and text[close:close + 2] == "''":
-                parts.append("'")
-                close += 2
-                continue
-            parts.append(text[close])
-            close += 1
+        close = _quoted_end(text, index, end)
         if close >= end:
             return None, end
-        name, after = _unescaped("".join(parts)) if quote == '"' else "".join(parts), close + 1
+        raw = text[index + 1:close]
+        name, after = (_unescaped(raw) if quote == '"' else raw.replace("''", "'")), close + 1
     else:
-        after = index
-        while after < end and text[after] not in ":#{}[],\n":
-            after += 1
-        name = text[index:after].rstrip(" \t")
+        name, after = _plain_key(text, index, end)
     while after < end and text[after] in " \t":
         after += 1
-    if after >= end or text[after] != ":" or (not quote and after + 1 < end and text[after + 1] not in " \t\n"):
-        return None, end   # after a quoted key, its colon may touch the value (`"a":'b'`), as in JSON
-    return name, after + 1
+    if _has_colon(text, after, end, quote):
+        return name, after + 1
+    return None, end
+
+
+def _plain_key(text, start, end):
+    after = start
+    while after < end and text[after] not in ":#{}[],\n":
+        after += 1
+    return text[start:after].rstrip(" \t"), after
+
+
+def _has_colon(text, at, end, quote):
+    # A quoted key may touch its value (`"a":'b'`), as in JSON.
+    return at < end and text[at] == ":" and (quote or at + 1 == end or text[at + 1] in " \t\n")
 
 
 def _head(name):
@@ -243,7 +256,7 @@ def _unquoted(raw):
     raw = raw.strip()
     found = QUOTED[raw[:1]].match(raw) if raw[:1] in QUOTED else None
     if found:
-        return _unescaped(found.group(1)) if raw[:1] == '"' else found.group(1).replace("''", "'")
+        return _unescaped(found.group(1)) if raw.startswith('"') else found.group(1).replace("''", "'")
     comment = re.search(r"[ \t]#", raw)
     return (raw[:comment.start()] if comment else raw).strip()
 
@@ -262,6 +275,20 @@ def value(text, key):
     return None
 
 
+def _line_value_end(text, at, end):
+    """Locate an inline YAML value while keeping its comment and the rest of the block."""
+    line_end = text.find("\n", at, end)
+    line_end = end if line_end < 0 else line_end
+    comment = re.search(r"[ \t]#", text[at:line_end])
+    value_end = at + comment.start() if comment else line_end
+    if text[value_end - 1:value_end] == "\r":
+        value_end -= 1
+    under = (line.strip() for line in text[line_end:end].split("\n"))
+    if not text[at:value_end].strip() or any(line and not line.startswith("#") for line in under):
+        return None
+    return value_end
+
+
 def replaced(text, key, literal, name="x-gravitee"):
     """The text with the value of `key` in the block `name` written as `literal` (a scalar as YAML reads it: a number, say), what
     follows it on its line (a comment, the end of the line) kept; None when the block has no such key, or says it in a way this
@@ -272,18 +299,9 @@ def replaced(text, key, literal, name="x-gravitee"):
         return None
     start, end = found[0]
     at = _key(text, start, end)[1]
-    if style == "flow":
-        value_end = end
-    else:
-        line_end = text.find("\n", at, end)
-        line_end = end if line_end < 0 else line_end
-        comment = re.search(r"[ \t]#", text[at:line_end])
-        value_end = at + comment.start() if comment else line_end
-        if text[value_end - 1:value_end] == "\r":
-            value_end -= 1
-        under = [line.strip() for line in text[line_end:end].split("\n")]
-        if text[at:value_end].strip() == "" or any(line and not line.startswith("#") for line in under):   # a value on lines of its own
-            return None   # (a comment or a blank line under it is no part of it)
+    value_end = end if style == "flow" else _line_value_end(text, at, end)
+    if value_end is None:
+        return None
     space = text[at:value_end][:len(text[at:value_end]) - len(text[at:value_end].lstrip(" \t"))] or " "
     trail = text[at:value_end][len(text[at:value_end].rstrip(" \t")):]
     return text[:at] + space + literal + trail + text[value_end:]
@@ -301,13 +319,7 @@ def drop(text, key, override=False):
     gone = [(start, end) for name, start, end in entries if name == key]
     merged = override and any(name == MERGE for name, _, _ in entries)
     if style == "flow":
-        kept = [text[start:end] for name, start, end in entries if name != key]
-        inner = ",".join(kept)
-        if gone and text[block[1] + 1:block[1] + 2] != " ":   # the first entry gone: the next starts where it did
-            inner = inner.lstrip(" ")
-        if merged:
-            inner = f' {key}: ""' + ("," + inner if inner.strip() else "")
-        return text[:block[1] + 1] + inner + text[block[2]:]
+        return _drop_flow(text, key, entries, block, gone, merged)
     for start, end in reversed(gone):
         text = text[:start] + text[end:]
     if merged:
@@ -315,6 +327,16 @@ def drop(text, key, override=False):
         indent = _lines(text, block[1], block[2])[0] or 2
         text = text[:block[1]] + " " * indent + f'{key}: ""\n' + text[block[1]:]
     return text
+
+
+def _drop_flow(text, key, entries, block, gone, merged):
+    kept = [text[start:end] for name, start, end in entries if name != key]
+    inner = ",".join(kept)
+    if gone and text[block[1] + 1:block[1] + 2] != " ":   # the first entry gone: the next starts where it did
+        inner = inner.lstrip(" ")
+    if merged:
+        inner = f' {key}: ""' + ("," + inner if inner.strip() else "")
+    return text[:block[1] + 1] + inner + text[block[2]:]
 
 
 def put(text, key, value_):

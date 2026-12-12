@@ -43,7 +43,7 @@ RULES = table([
 # The second message of IM02: the image is outside the prefix of the catalog
 MORE = {"IM02": ("{service}: the image {image} is outside {prefix}. Fix: name it {prefix}/{unit}-{app}.",)}
 
-_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^${}]*)\}")
+_DEFAULT = re.compile(r"\$\{[A-Za-z_]\w*:?-([^${}]*)\}", flags=re.ASCII)
 _VARIABLE = re.compile(r"\$\{|\$[A-Za-z_]")
 _REMOTE = re.compile(r"(?:https?://|git@|git://|ssh://|github\.com/)", re.I)
 
@@ -105,14 +105,23 @@ def _facts(parsed: Outline, services: Node, service: Node, seen: frozenset) -> d
     has a pull policy. A service that `extends` another of the file takes what it has not got from it, as Compose does."""
     keys = merged(service, parsed.anchors)
     build = keys.get("build")
+    context_, dockerfile = _build_paths(parsed, build)
+    facts = {"image": _value(parsed, keys.get("image")), "built": build is not None, "context": context_,
+             "dockerfile": dockerfile, "pull": keys.get("pull_policy") is not None}
+    _apply_extends(parsed, services, keys.get("extends"), seen, facts)
+    return facts
+
+
+def _build_paths(parsed, build):
     context_ = dockerfile = ""
     if build is not None:
         nested = merged(build, parsed.anchors) if build.children else {}
         context_ = _value(parsed, nested.get("context")) if nested else _value(parsed, build)
         dockerfile = _value(parsed, nested.get("dockerfile")) if nested else ""
-    facts = {"image": _value(parsed, keys.get("image")), "built": build is not None, "context": context_,
-             "dockerfile": dockerfile, "pull": keys.get("pull_policy") is not None}
-    extends = keys.get("extends")
+    return context_, dockerfile
+
+
+def _apply_extends(parsed, services, extends, seen, facts):
     name = scalar(extends.value) if extends is not None and extends.value[:1] not in ("", "{") else ""
     if name and len(seen) < MAX_DEPTH and not (facts["built"] and facts["image"] and facts["pull"]):
         base = services.get(name)
@@ -122,7 +131,6 @@ def _facts(parsed: Outline, services: Node, service: Node, seen: frozenset) -> d
                 facts.update(built=True, context=inherited["context"], dockerfile=inherited["dockerfile"])
             facts["image"] = facts["image"] or inherited["image"]
             facts["pull"] = facts["pull"] or inherited["pull"]
-    return facts
 
 
 def services_of_tree(tree) -> List[Service]:
@@ -162,17 +170,21 @@ def services_of_units(units: Iterable[dict]) -> List[Service]:
         for name, service in services.items():
             if not isinstance(service, dict):
                 continue
-            build = service.get("build")
-            built = build is not None
-            context_ = dockerfile = ""
-            if isinstance(build, str):
-                context_ = build
-            elif isinstance(build, dict):
-                context_ = str(build.get("context") or "")
-                dockerfile = str(build.get("dockerfile") or "")
-            rows.append(Service(path, 0, f"{unit.get('kind')}:{unit.get('id')}", posixpath.dirname(path), str(name),
-                                str(service.get("image") or ""), built, context_, dockerfile, service.get("pull_policy") is not None))
+            rows.append(_configured_image(unit, path, name, service))
     return rows
+
+
+def _configured_image(unit, path, name, service):
+    build = service.get("build")
+    built = build is not None
+    context_ = dockerfile = ""
+    if isinstance(build, str):
+        context_ = build
+    elif isinstance(build, dict):
+        context_ = str(build.get("context") or "")
+        dockerfile = str(build.get("dockerfile") or "")
+    return Service(path, 0, f"{unit.get('kind')}:{unit.get('id')}", posixpath.dirname(path), str(name),
+                        str(service.get("image") or ""), built, context_, dockerfile, service.get("pull_policy") is not None)
 
 
 def _seeds(row: Service, ctx: Context) -> bool:
@@ -221,18 +233,22 @@ def evaluate(rows: List[Service], ctx: Context) -> List[Problem]:
         if repo is not None:
             built.setdefault(repo, []).append(row)
     for repo, group in built.items():
-        first = group[0]
-        reported = set()
-        for row in group[1:]:
-            if row.unit != first.unit:
-                if (first.unit, row.unit) not in reported:
-                    reported.add((first.unit, row.unit))
-                    found.append(problem(RULES, "IM02", row.path, row.line, image=clip(repo), a=first.unit, b=row.unit))
-            elif _place(row) != _place(first):
-                found.append(problem(RULES, "IM03", row.path, row.line, image=clip(repo), a=clip(" ".join(
-                    part for part in _place(first) if part != "Dockerfile")), b=clip(" ".join(
-                        part for part in _place(row) if part != "Dockerfile"))))
+        found.extend(_image_collisions(repo, group))
     return found
+
+
+def _image_collisions(repo, group):
+    first = group[0]
+    reported = set()
+    for row in group[1:]:
+        if row.unit != first.unit:
+            if (first.unit, row.unit) not in reported:
+                reported.add((first.unit, row.unit))
+                yield problem(RULES, "IM02", row.path, row.line, image=clip(repo), a=first.unit, b=row.unit)
+        elif _place(row) != _place(first):
+            yield problem(RULES, "IM03", row.path, row.line, image=clip(repo), a=clip(" ".join(
+                part for part in _place(first) if part != "Dockerfile")), b=clip(" ".join(
+                    part for part in _place(row) if part != "Dockerfile")))
 
 
 def _images_line(tree) -> int:

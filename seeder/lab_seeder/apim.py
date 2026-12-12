@@ -78,9 +78,12 @@ from .common import (OK, REFUSED, Api, HttpError, SeedError, adopted, apim_sign_
                      gateway_timeout, load, log, making, owned, parallel, pause, together, record, recorded, seed_file, setting, unmade,
                      wait_until)
 
+USERS_PATH = "/users"
+
 SECTION = "apim"
 POLICY_GROUP = "shared-policy-group"
 POLICY_GROUPS = "shared-policy-groups"
+EXPORT_SUFFIXES = (".json",)
 # What UpdateSharedPolicyGroup takes, with what a file that leaves one out sends: the update keeps a field it is not sent
 # (SharedPolicyGroup.update), so a description, a prerequisite message or steps a file no longer has are sent empty
 POLICY_GROUP_UPDATE = {"crossId": "", "name": "", "description": "", "prerequisiteMessage": "", "steps": []}
@@ -115,7 +118,7 @@ CACHED = "resp_llmproxy"   # the id of an answer that comes from the semantic ca
 CACHE_TRIES = 3   # an answer may take a moment to be stored
 
 
-def users_named(api, source_id, path="/users"):
+def users_named(api, source_id, path=USERS_PATH):
     """The users of the organization with this id in their source, from every page of the search. An archived one (a
     user that was deleted) is none."""
     page = 1
@@ -129,7 +132,7 @@ def users_named(api, source_id, path="/users"):
         page += 1
 
 
-def find_user(api, source, source_id, path="/users"):
+def find_user(api, source, source_id, path=USERS_PATH):
     """The user of the organization with this source and id, None for none."""
     return next((user for user in users_named(api, source_id, path) if user.get("source") == source), None)
 
@@ -154,7 +157,7 @@ def user_of(value):
     return None
 
 
-def user_id(api, name, source=None, path="/users", folder="the seed", made=()):
+def user_id(api, name, source=None, path=USERS_PATH, folder="the seed", made=()):
     """The id of the user of API Management a seed file names (`{user: NAME}`, with its `source` where two have that
     name). `api` is the organization's Management API, or the Management API with the `path` of the organization's users.
     `folder` is where a group would make a user the platform does not have, as the message says it. `made` holds the sources
@@ -250,6 +253,19 @@ def policy_group_problems(groups, definitions):
     ([(definition, file)]) that use one of them. A step that names a crossId no file of the folder has is left to the
     platform: it makes groups of its own in its environments (InitializeSharedPolicyGroupUseCase)."""
     phases = {}
+    yield from _policy_group_definitions(groups, phases)
+    for definition, path in definitions:
+        for phase, step in _api_flow_steps(definition):
+            if step.get("policy") != "shared-policy-group-policy":
+                continue
+            config = object_configuration(step).get("configuration")
+            cross = config.get("sharedPolicyGroupId") if isinstance(config, dict) else None
+            if cross in phases and phases[cross] != phase:
+                yield path, f"shared policy group {cross} must have phase {phase}"
+
+
+
+def _policy_group_definitions(groups, phases):
     for spec, path in groups:
         spec = spec if isinstance(spec, dict) else {}
         lacking = [key for key in ("crossId", "name", *POLICY_GROUP_FIXED) if not isinstance(spec.get(key), str) or not spec[key].strip()]
@@ -259,17 +275,13 @@ def policy_group_problems(groups, definitions):
             yield path, f"two shared policy groups have crossId {spec['crossId']}"
         else:
             phases[spec["crossId"]] = spec["phase"]
-    for definition, path in definitions:
-        for owner in [definition.get("api") or {}, *(definition.get("plans") or [])]:
-            for flow in owner.get("flows") or []:
-                for key, phase in FLOW_PHASES.items():
-                    for step in flow.get(key) or []:
-                        if step.get("policy") != "shared-policy-group-policy":
-                            continue
-                        config = object_configuration(step).get("configuration")
-                        cross = config.get("sharedPolicyGroupId") if isinstance(config, dict) else None
-                        if cross in phases and phases[cross] != phase:
-                            yield path, f"shared policy group {cross} must have phase {phase}"
+
+
+def _api_flow_steps(definition):
+    for owner in [definition.get("api") or {}, *(definition.get("plans") or [])]:
+        for flow in owner.get("flows") or []:
+            for key, phase in FLOW_PHASES.items():
+                yield from ((phase, step) for step in flow.get(key) or [])
 
 
 def read_policy_groups(where, paths, apis, provided=None):
@@ -582,17 +594,27 @@ class ApiManagement:
         if state and not recorded(SECTION, "group", state["id"]) and not adopted(SECTION, "group", label, state["id"], hrid=hrid, **self.scope()):
             raise SeedError(f"Group {label}: the hrid is taken by a group the seed did not create")
         if not state or not contains(state, {key: body[key] for key in ("name", "notifyMembers") if key in body}) or lacking(state, members):
-            with making(SECTION, "group", "groups", label, missing=not state, hrid=hrid, **self.scope()):
-                written = self.automation.put("/groups", json=body, what=f"Group {label}").json()
-                severe = (written.get("errors") or {}).get("severe")
-                if severe:
-                    raise SeedError(f"Group {label}: {excerpt(severe, 300)}")
-                said = (written.get("errors") or {}).get("warning") or []
-                record(SECTION, "group", "groups", label, written["id"], hrid=hrid, **self.scope())
-            state = self.automation.get(f"/groups/{hrid}").json()
-            log(SECTION, f"✓ Group written: {label}")
+            state, said = self._write_group(hrid, label, body, state)
         else:
             log(SECTION, f"Group exists: {label}")
+        state = self._enroll_group_members(hrid, label, state, members, said)
+        self.groups_by_hrid[hrid] = {"id": state["id"], "name": spec["name"]}
+        if spec.get("defaults"):
+            self.defaults(state["id"], label, spec["defaults"])
+
+    def _write_group(self, hrid, label, body, state):
+        with making(SECTION, "group", "groups", label, missing=not state, hrid=hrid, **self.scope()):
+            written = self.automation.put("/groups", json=body, what=f"Group {label}").json()
+            severe = (written.get("errors") or {}).get("severe")
+            if severe:
+                raise SeedError(f"Group {label}: {excerpt(severe, 300)}")
+            said = (written.get("errors") or {}).get("warning") or []
+            record(SECTION, "group", "groups", label, written["id"], hrid=hrid, **self.scope())
+        state = self.automation.get(f"/groups/{hrid}").json()
+        log(SECTION, f"✓ Group written: {label}")
+        return state, said
+
+    def _enroll_group_members(self, hrid, label, state, members, said):
         missing = lacking(state, members)
         for member in missing:
             if not self.find_user(member["source"], member["sourceId"]):
@@ -603,9 +625,7 @@ class ApiManagement:
             for member in lacking(state, members):
                 raise SeedError(f"Group {label}: {member['sourceId']} is not a member of it as its file says"
                                 + (f": {excerpt('; '.join(said), 300)}" if said else ""))
-        self.groups_by_hrid[hrid] = {"id": state["id"], "name": spec["name"]}
-        if spec.get("defaults"):
-            self.defaults(state["id"], label, spec["defaults"])
+        return state
 
     def enroll(self, group_id, label, member):
         """Gets the row of a user that has none, by adding it to the group from the search of its identity provider, as the
@@ -672,35 +692,40 @@ class ApiManagement:
         live = {row["crossId"]: row for row in every(self.api, path)}
         for spec in specs:
             state = live.get(spec["crossId"])
-            if not state:
-                continue
-            name, what = self.scoped(spec["crossId"]), f"Shared policy group {self.scoped(spec['name'])}"
-            if not recorded(SECTION, POLICY_GROUP, state["id"]) and not adopted(SECTION, POLICY_GROUP, name, state["id"], **self.scope()):
-                raise SeedError(f"{what}: the crossId {spec['crossId']} is taken by a group the seed did not create")
-            for key in POLICY_GROUP_FIXED:
-                if state.get(key) != spec[key]:
-                    raise SeedError(f"{what}: its file says {key} {spec[key]} and the group has {state.get(key)}, which "
-                                    "the platform cannot change: give the group a new crossId")
-        for spec in specs:
-            name, state = self.scoped(spec["crossId"]), live.get(spec["crossId"])
-            what = f"Shared policy group {self.scoped(spec['name'])}"
-            update = {key: empty if spec.get(key) is None else spec[key] for key, empty in POLICY_GROUP_UPDATE.items()}
-            update["steps"] = [object_configuration(step) for step in update["steps"]]   # compared as the platform gives them
-            wanted = {**update, **{key: spec[key] for key in POLICY_GROUP_FIXED}}
             if state:
-                group_id, changed = state["id"], not contains(state, update)   # the list holds the steps for whoever may update them
-                if changed:
-                    self.api.put(f"{path}/{group_id}", json=update, what=what)
-            else:
-                with making(SECTION, POLICY_GROUP, "shared policy groups", name, missing=True, **self.scope()):
-                    group_id = self.api.post(path, json=wanted, what=what).json()["id"]
-                    record(SECTION, POLICY_GROUP, "shared policy groups", name, group_id, **self.scope())
-                changed = True
-            if changed or state.get("lifecycleState") != "DEPLOYED":
-                self.api.post(f"{path}/{group_id}/_deploy", what=what, idempotent=True)
-                log(SECTION, f"✓ {what} deployed")
-            else:
-                log(SECTION, f"{what} exists")
+                self._check_policy_group(spec, state)
+        for spec in specs:
+            self._write_policy_group(path, spec, live.get(spec["crossId"]))
+
+    def _check_policy_group(self, spec, state):
+        name, what = self.scoped(spec["crossId"]), f"Shared policy group {self.scoped(spec['name'])}"
+        if not recorded(SECTION, POLICY_GROUP, state["id"]) and not adopted(SECTION, POLICY_GROUP, name, state["id"], **self.scope()):
+            raise SeedError(f"{what}: the crossId {spec['crossId']} is taken by a group the seed did not create")
+        for key in POLICY_GROUP_FIXED:
+            if state.get(key) != spec[key]:
+                raise SeedError(f"{what}: its file says {key} {spec[key]} and the group has {state.get(key)}, which "
+                                "the platform cannot change: give the group a new crossId")
+
+    def _write_policy_group(self, path, spec, state):
+        name = self.scoped(spec["crossId"])
+        what = f"Shared policy group {self.scoped(spec['name'])}"
+        update = {key: empty if spec.get(key) is None else spec[key] for key, empty in POLICY_GROUP_UPDATE.items()}
+        update["steps"] = [object_configuration(step) for step in update["steps"]]   # compared as the platform gives them
+        wanted = {**update, **{key: spec[key] for key in POLICY_GROUP_FIXED}}
+        if state:
+            group_id, changed = state["id"], not contains(state, update)   # the list holds the steps for whoever may update them
+            if changed:
+                self.api.put(f"{path}/{group_id}", json=update, what=what)
+        else:
+            with making(SECTION, POLICY_GROUP, "shared policy groups", name, missing=True, **self.scope()):
+                group_id = self.api.post(path, json=wanted, what=what).json()["id"]
+                record(SECTION, POLICY_GROUP, "shared policy groups", name, group_id, **self.scope())
+            changed = True
+        if changed or state.get("lifecycleState") != "DEPLOYED":
+            self.api.post(f"{path}/{group_id}/_deploy", what=what, idempotent=True)
+            log(SECTION, f"✓ {what} deployed")
+        else:
+            log(SECTION, f"{what} exists")
 
     # --- APIs -----------------------------------------------------------------------------
 
@@ -779,32 +804,36 @@ class ApiManagement:
         groups = self.groups_of(api.get("groups"))   # the ids, or None when the file names none
         imported = self.named_groups(wanted, groups)
         live = self.live_api(api)
+        mine = self._owned_import(api, live, name)
+        if not live:
+            api_id = self.create(imported, name, digest)
+            self.said(name, found)
+        elif mine.get("digest") == digest and self.in_place(live["id"], name, found, deploy=live.get("state") == "STARTED"):
+            self._keep_import(live, groups, name, owner)
+            return
+        else:
+            api_id = self.update(live, imported, name, digest)   # the export changed or the live definition needs another import
+            self.said(name, found)
+        self.restrict(api_id, groups, name)
+        self.start(api_id)
+        transfer_ownership(self.api, f"{self.v2}/apis/{api_id}", owner, f"API {name}", SECTION)
+
+    def _owned_import(self, api, live, name):
         mine = live and made_by_seed(live["id"])
         if live and not mine and adopted(SECTION, "api", name, live["id"], **self.scope()):
             mine = made_by_seed(live["id"])
         if live and not mine:
             held = f"{api['id']} is the id" if live["id"] == api.get("id") else f"{self.address(api)} is the path"
             raise SeedError(f"API {name}: {held} of '{live['name']}', which the seed did not create")
-        if not live:
-            api_id = self.create(imported, name, digest)
-            self.said(name, found)
-        elif mine.get("digest") != digest:
-            api_id = self.update(live, imported, name, digest)
-            self.said(name, found)
-        elif self.in_place(live["id"], name, found, deploy=live.get("state") == "STARTED"):
-            self.restrict(live["id"], groups, name, known=live.get("groups"))
-            if live.get("state") == "STARTED" and live.get("lifecycleState") == "PUBLISHED":
-                log(SECTION, f"✓ API up to date: {name}")
-            else:
-                self.start(live["id"])   # the definition has not changed, but the API does not run: no new import
-            transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
-            return
+        return mine
+
+    def _keep_import(self, live, groups, name, owner):
+        self.restrict(live["id"], groups, name, known=live.get("groups"))
+        if live.get("state") == "STARTED" and live.get("lifecycleState") == "PUBLISHED":
+            log(SECTION, f"✓ API up to date: {name}")
         else:
-            api_id = self.update(live, imported, name, digest)   # someone edited it beyond what a control puts back
-            self.said(name, found)
-        self.restrict(api_id, groups, name)
-        self.start(api_id)
-        transfer_ownership(self.api, f"{self.v2}/apis/{api_id}", owner, f"API {name}", SECTION)
+            self.start(live["id"])   # the definition has not changed, but the API does not run: no new import
+        transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
 
     def groups_of(self, hrids):
         """The live ids of the groups an API or an application of an environment names by hrid, in the order it names them.
@@ -1008,7 +1037,7 @@ class ApiManagement:
     def subscription(self, spec):
         plain = f"{spec['application']} → {spec['api']} ({spec['plan']})"
         label = self.scoped(plain)
-        key, comment, pending = spec.get("apiKey"), spec.get("comment"), spec.get("pending")
+        pending = spec.get("pending")
         found = controls.of("subscription", plain) if self.own else []   # the controls name a subscription of seed/apim/
         if pending and found:
             raise SeedError(f"Subscription {label}: control {controls.named(found)} pauses it, and a subscription that stays pending is never paused")
@@ -1023,38 +1052,40 @@ class ApiManagement:
             raise SeedError(f"Subscription {label}: plan not found")
         existing = held_subscription(self.api, self.v2, api["id"], app["id"], plan["id"])
         if existing:
-            if not recorded(SECTION, "subscription", existing["id"]):
-                adopted(SECTION, "subscription", label, existing["id"], api=api["id"], **self.scope())
-            changed = self.callback(existing, api["id"], spec, label)
-            # The accept goes after the subscription is made and recorded: a run that stopped before it leaves one pending
-            if existing.get("status") == "PENDING" and not pending and recorded(SECTION, "subscription", existing["id"]):
-                accept(self.api, self.v2, api["id"], existing["id"], key)
-                existing, changed = {**existing, "status": "ACCEPTED"}, True
-            log(SECTION, f"✓ Subscription updated: {label}" if changed else f"Subscription exists: {label}")
-            paused_as_mode_says(SECTION, self.api, self.v2, api["id"], existing, found, label)
+            self._update_subscription(existing, api["id"], spec, label, found)
             return
+        self._create_subscription(app["id"], api["id"], plan, spec, label, found)
+
+    def _update_subscription(self, existing, api_id, spec, label, found):
+        key, pending = spec.get("apiKey"), spec.get("pending")
+        if not recorded(SECTION, "subscription", existing["id"]):
+            adopted(SECTION, "subscription", label, existing["id"], api=api_id, **self.scope())
+        changed = self.callback(existing, api_id, spec, label)
+        # The accept goes after the subscription is made and recorded: a run that stopped before it leaves one pending
+        if existing.get("status") == "PENDING" and not pending and recorded(SECTION, "subscription", existing["id"]):
+            accept(self.api, self.v2, api_id, existing["id"], key)
+            existing, changed = {**existing, "status": "ACCEPTED"}, True
+        log(SECTION, f"✓ Subscription updated: {label}" if changed else f"Subscription exists: {label}")
+        paused_as_mode_says(SECTION, self.api, self.v2, api_id, existing, found, label)
+
+    def _create_subscription(self, app_id, api_id, plan, spec, label, found):
+        key, comment, pending = spec.get("apiKey"), spec.get("comment"), spec.get("pending")
         by_itself = plan.get("validation") == "AUTO"   # a plan that accepts what is asked for as soon as it is asked
         if pending and by_itself:
             raise SeedError(f"Subscription {label}: the plan accepts a subscription by itself, so it cannot stay pending")
         configuration = spec.get("consumerConfiguration")
         if pending or comment:
-            if key and by_itself:
-                raise SeedError(f"Subscription {label}: a comment goes with a request, which this plan accepts at once with a key of its own")
-            body = {"application": app["id"], "plan": plan["id"]}
-            if comment:
-                body["request"] = comment
-            if configuration:
-                body["configuration"] = configuration
-        with making(SECTION, "subscription", "subscriptions", label, missing=True, api=api["id"], **self.scope()):
+            body = _portal_request_body(label, app_id, plan["id"], by_itself, key, comment, configuration)
+        with making(SECTION, "subscription", "subscriptions", label, missing=True, api=api_id, **self.scope()):
             if pending or comment:
                 sub = self.api.post(f"{self.portal}/subscriptions", json=body).json()
             else:
-                sub = subscribe(self.api, self.v2, api["id"], app["id"], plan["id"], key, configuration)
-            record(SECTION, "subscription", "subscriptions", label, sub["id"], api=api["id"], **self.scope())
+                sub = subscribe(self.api, self.v2, api_id, app_id, plan["id"], key, configuration)
+            record(SECTION, "subscription", "subscriptions", label, sub["id"], api=api_id, **self.scope())
         if sub.get("status") == "PENDING" and not pending:
-            accept(self.api, self.v2, api["id"], sub["id"], key)
+            accept(self.api, self.v2, api_id, sub["id"], key)
         log(SECTION, f"✓ Subscription: {label}" + (" (pending)" if pending else ""))
-        paused_as_mode_says(SECTION, self.api, self.v2, api["id"], {**sub, "status": "PENDING" if pending else "ACCEPTED"}, found,
+        paused_as_mode_says(SECTION, self.api, self.v2, api_id, {**sub, "status": "PENDING" if pending else "ACCEPTED"}, found,
                             label)
 
     def callback(self, found, api_id, spec, label):
@@ -1073,6 +1104,17 @@ class ApiManagement:
         body = {key: live[key] for key in ("metadata", "startingAt", "endingAt") if live.get(key) is not None}
         self.api.put(f"{self.v2}/apis/{api_id}/subscriptions/{found['id']}", json={**body, "consumerConfiguration": wanted})
         return True
+
+
+def _portal_request_body(label, app_id, plan_id, auto, key, comment, configuration):
+    if key and auto:
+        raise SeedError(f"Subscription {label}: a comment goes with a request, which this plan accepts at once with a key of its own")
+    body = {"application": app_id, "plan": plan_id}
+    if comment:
+        body["request"] = comment
+    if configuration:
+        body["configuration"] = configuration
+    return body
 
 
 # --- The gateway ----------------------------------------------------------------------------
@@ -1183,10 +1225,10 @@ def read_environment(folder):
     wanted = {"id": folder, "name": identity["name"], "settings": load(settings, provided) if settings else None,
               "users": (load(users, provided).get("users") or []) if users else [],
               "groups": [load(f, provided) for f in files(*parts, "groups")],
-              "apis": [(load(f, provided), f.name) for f in files(*parts, "apis", suffixes=(".json",))],
+              "apis": [(load(f, provided), f.name) for f in files(*parts, "apis", suffixes=EXPORT_SUFFIXES)],
               "applications": [load(f, provided) for f in files(*parts, "applications")],
               "subscriptions": [spec for f in files(*parts, "subscriptions") for spec in load(f, provided).get("subscriptions") or []]}
-    wanted[POLICY_GROUPS] = read_policy_groups(where, files(*parts, "shared-policy-groups", suffixes=(".json",)), wanted["apis"], provided)
+    wanted[POLICY_GROUPS] = read_policy_groups(where, files(*parts, "shared-policy-groups", suffixes=EXPORT_SUFFIXES), wanted["apis"], provided)
     check_environment(where, wanted)
     return wanted
 
@@ -1204,13 +1246,17 @@ def check_people(where, wanted):
         if hrid in hrids:
             raise SeedError(f"{where}/groups: two groups have the hrid {hrid}")
         hrids.add(hrid)
-        for member in spec.get("members") or []:
-            if not (member.get("source") and member.get("sourceId")):
-                raise SeedError(f"{where}/groups/{hrid}: a member needs a source and a sourceId")
-        unknown = set(spec.get("defaults") or {}) - set(DEFAULTS)
-        if unknown:
-            raise SeedError(f"{where}/groups/{hrid}: defaults has {', '.join(sorted(unknown))}, which the platform has no field for")
+        _check_group_members(where, spec, hrid)
     return hrids
+
+
+def _check_group_members(where, spec, hrid):
+    for member in spec.get("members") or []:
+        if not (member.get("source") and member.get("sourceId")):
+            raise SeedError(f"{where}/groups/{hrid}: a member needs a source and a sourceId")
+    unknown = set(spec.get("defaults") or {}) - set(DEFAULTS)
+    if unknown:
+        raise SeedError(f"{where}/groups/{hrid}: defaults has {', '.join(sorted(unknown))}, which the platform has no field for")
 
 
 def check_environment(where, wanted):
@@ -1249,18 +1295,22 @@ def check_names(where, apis, applications):
 
 def check_subscriptions(where, specs):
     for spec in specs:
-        if not (spec.get("application") and spec.get("api") and spec.get("plan")):
-            raise SeedError(f"{where}/subscriptions: a subscription needs an application, an api and a plan")
-        if spec.get("pending") and spec.get("apiKey"):
-            raise SeedError(f"{where}/subscriptions: {spec['application']} → {spec['api']} stays pending, so it takes no apiKey")
-        # An unquoted ${NAME} whose value YAML reads as a number or a boolean would send the key changed: quote it in the file
-        token = (((spec.get("consumerConfiguration") or {}).get("entrypointConfiguration") or {}).get("auth") or {}).get("token")
-        for what, value in (("apiKey", spec.get("apiKey")), ("token", token.get("value") if isinstance(token, dict) else None)):
-            if value is not None and not isinstance(value, str):
-                raise SeedError(f"{where}/subscriptions: the {what} of {spec['application']} → {spec['api']} is read as {type(value).__name__}, "
-                                "not as text: quote the variable in the file, '${NAME}'")
-        if spec.get("consumerConfiguration") and not spec["consumerConfiguration"].get("entrypointId"):
-            raise SeedError(f"{where}/subscriptions: the consumerConfiguration of {spec['application']} → {spec['api']} needs an entrypointId")
+        _check_subscription(where, spec)
+
+
+def _check_subscription(where, spec):
+    if not (spec.get("application") and spec.get("api") and spec.get("plan")):
+        raise SeedError(f"{where}/subscriptions: a subscription needs an application, an api and a plan")
+    if spec.get("pending") and spec.get("apiKey"):
+        raise SeedError(f"{where}/subscriptions: {spec['application']} → {spec['api']} stays pending, so it takes no apiKey")
+    # An unquoted ${NAME} whose value YAML reads as a number or a boolean would send the key changed: quote it in the file
+    token = (((spec.get("consumerConfiguration") or {}).get("entrypointConfiguration") or {}).get("auth") or {}).get("token")
+    for what, value in (("apiKey", spec.get("apiKey")), ("token", token.get("value") if isinstance(token, dict) else None)):
+        if value is not None and not isinstance(value, str):
+            raise SeedError(f"{where}/subscriptions: the {what} of {spec['application']} → {spec['api']} is read as {type(value).__name__}, "
+                            "not as text: quote the variable in the file, '${NAME}'")
+    if spec.get("consumerConfiguration") and not spec["consumerConfiguration"].get("entrypointId"):
+        raise SeedError(f"{where}/subscriptions: the consumerConfiguration of {spec['application']} → {spec['api']} needs an entrypointId")
 
 
 def category_problem(spec):
@@ -1298,10 +1348,10 @@ def read_own():
     where, settings, users = "seed/apim", seed_file("apim", "settings.yaml"), seed_file("apim", "users.yaml")
     wanted = {"settings": load(settings) if settings else None, "users": (load(users).get("users") or []) if users else [],
               "groups": [load(f) for f in files("apim", "groups")],
-              "apis": [(load(f), f.name) for f in files("apim", "apis", suffixes=(".json",))],
+              "apis": [(load(f), f.name) for f in files("apim", "apis", suffixes=EXPORT_SUFFIXES)],
               "applications": [load(f) for f in files("apim", "applications")],
               "subscriptions": [spec for f in files("apim", "subscriptions") for spec in load(f).get("subscriptions") or []]}
-    wanted[POLICY_GROUPS] = read_policy_groups(where, files("apim", "shared-policy-groups", suffixes=(".json",)), wanted["apis"])
+    wanted[POLICY_GROUPS] = read_policy_groups(where, files("apim", "shared-policy-groups", suffixes=EXPORT_SUFFIXES), wanted["apis"])
     wanted["categories"] = own_categories()
     check_people(where, wanted)
     check_names(where, wanted["apis"], wanted["applications"])
@@ -1335,6 +1385,16 @@ def seed_environment(apim, wanted):
     parallel(apim.subscription, wanted["subscriptions"])
 
 
+def _verify_export_owners(apim, locations):
+    # Validate owners in every environment before the seed changes anything.
+    needs_admin = False
+    for scope, wanted in locations:
+        if scope.find_owners(wanted["apis"], wanted):
+            needs_admin = True
+    if needs_admin:
+        require_organization_admin(apim.api, f"{apim.org_v1}/user", "API Management: an API export")
+
+
 def seed():
     own = read_own()
     environments = [read_environment(folder) for folder in folders(ENVIRONMENTS)]   # nothing is changed before they are all read
@@ -1346,15 +1406,14 @@ def seed():
     scopes = [apim.at(wanted["id"]) for wanted in environments]
     for scope in scopes:
         scope.require_environment()   # all of them, before anything is changed in any
-    owners = [scope.find_owners(wanted["apis"], wanted) for scope, wanted in zip([apim, *scopes], [own, *environments])]
-    if any(owners):
-        require_organization_admin(apim.api, f"{apim.org_v1}/user", "API Management: an API export")
+    locations = list(zip([apim, *scopes], [own, *environments]))
+    _verify_export_owners(apim, locations)
     # What the gateway is waited for, in this order: the platform's own APIs, then those of each environment, whose names say it
     definitions = [definition for definition, _ in own["apis"]] + [
         {**definition, "api": {**definition.get("api", {}), "name": scope.scoped(definition.get("api", {}).get("name", file_name))}}
         for scope, wanted in zip(scopes, environments) for definition, file_name in wanted["apis"]]
     # The environments do not depend on one another either: each is one step, the platform's own too
-    together([lambda each=each: seed_environment(*each) for each in zip([apim, *scopes], [own, *environments])])
+    together([lambda each=each: seed_environment(*each) for each in locations])
     if common.waits_for_gateway():
         wait_for_gateway(apim, definitions)
 
@@ -1373,37 +1432,13 @@ def remove(records):
     def delete(x):
         """Deletes the object of one record and forgets the record, unless the platform keeps the object."""
         apim = platform.at(x["env"]) if x.get("env") else platform   # where the record says it was made
-        if x.get("env") and x["kind"] in IN_ENVIRONMENT:
-            if x["env"] not in present:
-                present[x["env"]] = apim.has_environment()
-            if not present[x["env"]]:   # an environment that is gone has nothing left in it to delete
-                forget(x)
-                log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}': its environment is gone")
-                return
-        if x["kind"] == "subscription":
-            apim.api.post(f"{apim.v2}/apis/{x['api']}/subscriptions/{x['id']}/_close", expect=ENDED, idempotent=True)
-        elif x["kind"] == "application":
-            apim.api.delete(f"{apim.v1}/applications/{x['id']}")
-        elif x["kind"] == "group":
-            apim.api.delete(f"{apim.v1}/configuration/groups/{x['id']}")
-        elif x["kind"] == POLICY_GROUP:
-            apim.api.delete(f"{apim.v2}/{POLICY_GROUPS}/{x['id']}")
-        elif x["kind"] == "category":
-            apim.api.delete(f"{apim.v1}/configuration/categories/{x['id']}")
-        elif x["kind"] == "user":
-            try:
-                apim.api.delete(f"{apim.org_v1}/users/{x['id']}")
-            except HttpError as e:
-                log(SECTION, f"! User '{x['name']}' kept: HTTP {e.status} {excerpt(e.body, 200)}")
-                return
-        elif x["kind"] == "membership":
-            apim.api.put(f"{apim.org_v1}/users/{x['id']}/roles",
-                         json={"user": x["id"], "referenceType": "ENVIRONMENT", "referenceId": apim.env, "roles": []})
-        else:
-            apim.api.post(f"{apim.v2}/apis/{x['id']}/_stop", expect=ENDED, idempotent=True)
-            apim.api.delete(f"{apim.v2}/apis/{x['id']}", params={"closePlans": "true"})
-        forget(x)
-        log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}'")
+        if _missing_record_environment(apim, x, present):
+            forget(x)
+            log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}': its environment is gone")
+            return
+        if _remove_record(apim, x):
+            forget(x)
+            log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}'")
 
     for kind in ORDER:   # what depends on what is removed first, kind by kind; the records of one kind do not depend on one another
         batch = [x for x in mine if x["kind"] == kind]
@@ -1413,6 +1448,41 @@ def remove(records):
                 delete(x)
         else:
             parallel(delete, batch)
+
+
+
+def _missing_record_environment(apim, x, present):
+    if x.get("env") and x["kind"] in IN_ENVIRONMENT:
+        if x["env"] not in present:
+            present[x["env"]] = apim.has_environment()
+        return not present[x["env"]]
+    return False
+
+
+_REMOVAL_ROUTES = {"application": ("v1", "applications"), "group": ("v1", "configuration/groups"),
+                   POLICY_GROUP: ("v2", POLICY_GROUPS), "category": ("v1", "configuration/categories")}
+
+
+def _remove_record(apim, x):
+    kind = x["kind"]
+    if kind == "subscription":
+        apim.api.post(f"{apim.v2}/apis/{x['api']}/subscriptions/{x['id']}/_close", expect=ENDED, idempotent=True)
+    elif kind in _REMOVAL_ROUTES:
+        prefix, resource = _REMOVAL_ROUTES[kind]
+        apim.api.delete(f"{getattr(apim, prefix)}/{resource}/{x['id']}")
+    elif kind == "user":
+        try:
+            apim.api.delete(f"{apim.org_v1}/users/{x['id']}")
+        except HttpError as e:
+            log(SECTION, f"! User '{x['name']}' kept: HTTP {e.status} {excerpt(e.body, 200)}")
+            return False
+    elif kind == "membership":
+        apim.api.put(f"{apim.org_v1}/users/{x['id']}/roles",
+                     json={"user": x["id"], "referenceType": "ENVIRONMENT", "referenceId": apim.env, "roles": []})
+    else:
+        apim.api.post(f"{apim.v2}/apis/{x['id']}/_stop", expect=ENDED, idempotent=True)
+        apim.api.delete(f"{apim.v2}/apis/{x['id']}", params={"closePlans": "true"})
+    return True
 
 
 def check():

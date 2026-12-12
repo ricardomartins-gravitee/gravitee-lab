@@ -248,7 +248,8 @@ def remove(uid, project=None):
         if ran:
             addon = gateway_addon(project, record["kind"])
             envfiles.write(addon["env_file"], {addon["gateway"]["token"]: None})
-    _refused.difference_update([item for item in list(_refused) if item[0] == uid])
+    # Requests can add a refused credential while an environment is being cleared.
+    _refused.difference_update(item for item in _refused.copy() if item[0] == uid)
     _forget_records(uid)
     return {}
 
@@ -372,8 +373,10 @@ def _token(uid, environment, env):
     if not token:
         return {"state": "unset"}
     expiry = cloud.claims(token)["expiry"]
-    state = "expired" if expiry is not None and expiry <= time.time() else \
-        "refused" if (uid, environment) in _refused else "valid"
+    if expiry is not None and expiry <= time.time():
+        state = "expired"
+    else:
+        state = "refused" if (uid, environment) in _refused else "valid"
     return {"state": state, **({"expires": expiry} if expiry is not None else {})}
 
 

@@ -30,7 +30,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const countsOf = (counts = {}) => KINDS.filter(([kind]) => counts[kind] > 0).map(([kind, one, many]) => plural(counts[kind], one, many));
 const capital = (text) => String(text ?? "").replace(/^./, (c) => c.toUpperCase());
 // What a table of words has for a word a server sent: its own entry or nothing (a word like "constructor" is no entry)
-const own = (words, word) => (Object.prototype.hasOwnProperty.call(words, word) ? words[word] : undefined);
+const own = (words, word) => (Object.hasOwn(words, word) ? words[word] : undefined);
 
 // What a catalog reads of this machine, as the surface names it: the words of a row, and of a line of Changes
 const READS = { license: "your Gravitee license", "gateway token": "your Gravitee Cloud gateway token" };
@@ -49,34 +49,37 @@ function portsOf(ports) {
 // the caller made. The label is red in the `danger` tone. Past FOLD items a row is one line that counts them, which opens on a list. A row of
 // `names` (the items of a plan) is a list instead, one item to a line with its kind, every one of them shown: the hint of the row over it.
 const item = (it) => (typeof it === "string" ? { text: it } : it);
+const mutedHint = (hint) => hint ? `<span class="muted">${esc(hint)}</span>` : "";
+const kindLabel = (kind) => own(KIND, kind) ? `<span class="step-kind">${KIND[kind]}</span>` : "";
 const cell = (it) => {
   const { text, code, plain, tone, hint, mark = "" } = item(it);
-  const body = code ? `<code>${esc(text)}</code>` : plain ? `<span>${esc(text)}</span>`
-    : `<span class="pill${tone === "danger" ? " err" : ""}">${esc(text)}</span>`;
-  return `${body}${mark}${hint ? `<span class="muted">${esc(hint)}</span>` : ""}`;
+  let body;
+  if (code) body = `<code>${esc(text)}</code>`;
+  else if (plain) body = `<span>${esc(text)}</span>`;
+  else body = `<span class="pill${tone === "danger" ? " err" : ""}">${esc(text)}</span>`;
+  return `${body}${mark}${mutedHint(hint)}`;
 };
 
 function fold(r) {
-  const lines = r.items.map((it) => `<li><span>${esc(item(it).text)}${item(it).hint ? ` <span class="muted">${esc(item(it).hint)}</span>` : ""}</span></li>`).join("");
+  const lines = r.items.map((it) => `<li><span>${esc(item(it).text)}${item(it).hint ? ' <span class="muted">' + esc(item(it).hint) + "</span>" : ""}</span></li>`).join("");
   return `<details class="choice-row choice-more${r.tone === "danger" ? " danger" : ""}"><summary><span class="choice-row-label">${esc(r.label)}</span>
-    <span class="choice-summary">${plural(r.items.length, "item", "items")}${icon("chevron")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+    <span class="choice-summary">${plural(r.items.length, "item", "items")}${icon("chevron")}${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
 }
 
 // An item of a plan on its line: its name, what is said of it, and its kind
 const KIND = Object.fromEntries(KINDS.map(([kind, one]) => [kind, capital(one)]));
-const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? ` <span class="muted">${esc(it.hint)}</span>` : ""}</span>${
-  own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</li>`;
+const named = (it) => `<li><span class="step-name">${esc(it.text)}${it.hint ? " " + mutedHint(it.hint) : ""}</span>${kindLabel(it.kind)}</li>`;
 
 function row(r) {
   if (!r.html && !r.items?.length) return "";
-  if (r.names) r = { ...r, html: `${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}<ul class="step-items">${r.items.map(named).join("")}</ul>` };
+  if (r.names) r = { ...r, html: `${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}<ul class="step-items">${r.items.map(named).join("")}</ul>` };
   if (!r.html && r.items.length > FOLD) return fold(r);
-  const value = r.html ?? `${r.items.map(cell).join("")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}`;
+  const value = r.html ?? `${r.items.map(cell).join("")}${r.hint ? '<span class="muted">' + esc(r.hint) + "</span>" : ""}`;
   return `<div class="choice-row${r.tone === "danger" ? " danger" : ""}"><span class="choice-row-label">${esc(r.label)}</span><span class="choice-items">${value}</span></div>`;
 }
 
 // A list of sentences, one to a line, each said whole (what is new, what a change adds): text, not a frame of names
-const sentences = (lines) => `<ul class="choice-lines">${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>`;
+const sentences = (lines) => `<ul class="choice-lines">${lines.map((line) => "<li>" + esc(line) + "</li>").join("")}</ul>`;
 
 const mark = (card, label) => tipHtml(icon("info"), card, "plat-info", label);
 
@@ -108,9 +111,16 @@ const importButton = (p) => actionButton({ key: `catalog-op:${p.catalog.id}`, ve
 function destinationHtml(p) {
   const blocked = (p.blocked || []).length > 0;
   const option = (value, label, why = "") => `<button type="button" role="radio" data-dest="${value}" aria-checked="${dest === value}"${
-    why ? ` aria-disabled="true" data-why="${esc(why)}"` : ""}>${label}</button>`;
+    why ? ' aria-disabled="true" data-why="' + esc(why) + '"' : ""}>${label}</button>`;
   return `<span class="segmented" role="radiogroup" aria-label="Import to">${option("personal", "Personal", blocked ? "What cannot run stays in Imported" : "")}${
     option("imported", "Imported")}</span>`;
+}
+
+function originRow(preview, hint) {
+  const address = preview.imported ? preview.file : preview.address;
+  const items = address ? [{ text: address, code: true }] : [];
+  // Imported playgrounds show the file the person selected.
+  return preview.imported ? { label: "From", items } : { label: "From", items, hint };
 }
 
 // What the preview of a catalog says it adds, in a fixed order, a row omitted when it is empty
@@ -118,6 +128,7 @@ function previewRows(p, allow, all = false) {
   if (!all && toPersonal(p)) return personalRows(p);
   const r = p.rows || {}, c = p.catalog || {}, uses = r.uses_machine || [], list = (names) => names.map((name) => ({ text: name }));
   const builds = r.builds || {}, blocked = cannot(p.blocked, uses, allow);
+  const visibility = c.kind === "folder" ? "On this machine" : own({ public: "Public", private: "Private" }, p.audience) || "";
   const built = (builds.local ? [plural(builds.local, "image from source", "images from source")] : [])
     .concat((builds.remote || []).map((source) => `Builds from ${source}`));
   return [
@@ -128,9 +139,7 @@ function previewRows(p, allow, all = false) {
       hint: `From ${[...new Set((p.reused || []).map((one) => one.catalog))].join(", ")}` },
     // The settings kept from a removed import of that name: only the same file takes them, any other leaves them where they are
     { label: "Kept settings", items: p.kept ? [{ text: "From an earlier import" }] : [], hint: p.kept?.used ? "Used" : "Not used by this file" },
-    // An imported playground comes from the file the person chose: where the Lab keeps it is the Lab's own business
-    p.imported ? { label: "From", items: p.file ? [{ text: p.file, code: true }] : [] }
-      : { label: "From", items: p.address ? [{ text: p.address, code: true }] : [], hint: c.kind === "folder" ? "On this machine" : p.audience === "public" ? "Public" : p.audience === "private" ? "Private" : "" },
+    originRow(p, visibility),
     // The newest version needs a newer Lab: the one installed is older
     { label: "Version", items: p.newer && c.version ? [{ text: c.version, code: true }] : [], hint: "Newer ones need a newer Gravitee Lab" },
     { label: "Runs", html: `<span>Containers on this machine</span>${mark(RUNS, "Runs")}` },
@@ -173,7 +182,14 @@ const changeLine = ({ name, fact, value }) => (own(CHANGES, fact) ? CHANGES[fact
 // moved). A version that is no release (a catalog that makes none) says so: the update is then the commits since, which it does not tell apart
 function versionItems(p) {
   if (!p.version) return [];
-  const hint = !p.release ? "Unreleased" : p.version_from === p.version ? "Unchanged" : "";
+  let hint = "Unreleased";
+  if (p.release) {
+    if (p.version_from === p.version) {
+      hint = "Unchanged";
+    } else {
+      hint = "";
+    }
+  }
   if (p.version_from && p.version_from !== p.version) return [{ text: p.version_from, code: true }, { text: "→", plain: true }, { text: p.version, code: true, hint }];
   return [{ text: p.version, code: true, hint: p.version_from || !p.release ? hint : "" }];
 }
@@ -196,10 +212,10 @@ function lines(it) {
 
 function planItem([it, word, tone]) {
   const said = lines(it), files = it.what || [];
-  const tags = `<span class="pill${tone === "err" ? " err" : tone === "ok" ? " ok" : ""}">${word}</span>${it.on ? '<span class="pill warn">On</span>' : ""}`;
-  return `<li><span class="plan-item-head"><span class="step-name">${esc(it.name)}</span>${tags}${
-    own(KIND, it.kind) ? `<span class="step-kind">${KIND[it.kind]}</span>` : ""}</span>${said.length ? sentences(said) : ""}${
-    files.length ? `<span class="plan-item-files">${files.map((f) => `<code>${esc(f)}</code>`).join("")}</span>` : ""}</li>`;
+  const badge = tone === "err" || tone === "ok" ? " " + tone : "";
+  const tags = `<span class="pill${badge}">${word}</span>${it.on ? '<span class="pill warn">On</span>' : ""}`;
+  const fileList = files.length ? `<span class="plan-item-files">${files.map((f) => "<code>" + esc(f) + "</code>").join("")}</span>` : "";
+  return `<li><span class="plan-item-head"><span class="step-name">${esc(it.name)}</span>${tags}${kindLabel(it.kind)}</span>${said.length ? sentences(said) : ""}${fileList}</li>`;
 }
 
 const planItems = (p) => STATUS_OF.flatMap(([key, word, tone]) => (p[key] || []).map((it) => [it, word, tone]));
@@ -296,16 +312,23 @@ const addressTerm = (host) => (host
   : "A Git address you can read, such as owner/repo or a folder on this machine. Private catalogs use the Git sign-in of this machine.");
 
 // The host that the examples of an address are written with is the first catalog's: it comes from the data, never from this page's words
-const exampleHost = () => String((catalogRows().find((c) => c.kind === "git" && c.address) || {}).address ?? "").split("/")[0];
+const exampleHost = () => String(catalogRows().find((c) => c.kind === "git" && c.address)?.address ?? "").split("/")[0];
 
 const address = () => $("#catalog-input", dialog).value.trim();
-const whyNot = () => (!address() ? "Enter an address" : /[\s\u0000-\u001f\u007f]/.test(address()) ? "This is not an address Git can read" : "");
+const whyNot = () => {
+  if (address()) {
+    if (/[\s\u0000-\u0008\u000e-\u001f\u007f]/.test(address())) return "This is not an address Git can read";
+    return "";
+  }
+  return "Enter an address";
+};
 
 // Continue waits for an address Git can read; at work it reads "Reading"
 function drawContinue(reading = false) {
   const why = reading ? "Reading the catalog" : whyNot();
+  const disabled = why ? `aria-disabled="true" data-why="${esc(why)}"` : "";
   slot("primary", reading ? waiting("Reading", why)
-    : `<button class="btn" type="submit" id="catalog-go" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}>Continue</button>`);
+    : `<button class="btn" type="submit" id="catalog-go" ${disabled}>Continue</button>`);
   slot("secondary", "");
 }
 
@@ -337,7 +360,16 @@ function drawChoice(uses) {
 }
 
 function drawRows() {
-  const uses = shown.preview ? (toPersonal(shown.preview) ? [] : shown.preview.rows?.uses_machine || []) : shown.plan.uses_machine || [];
+  let uses;
+  if (shown.preview) {
+    if (toPersonal(shown.preview)) {
+      uses = [];
+    } else {
+      uses = shown.preview.rows?.uses_machine || [];
+    }
+  } else {
+    uses = shown.plan.uses_machine || [];
+  }
   drawChoice(uses);
   const rows = shown.preview ? previewRows(shown.preview, allowing()) : planRows(shown.plan, allowing(), shown.kind);
   setHTML(rowsEl, rows.map(row).join(""));
@@ -392,6 +424,23 @@ async function read(text, branch, direct, host = false) {
   }
 }
 
+async function allowAddedCatalog(id) {
+  try {
+    await api(`/api/catalogs/${id}/allow`, { enabled: true });
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function showAddError(err, active, imported) {
+  if (!active) toast(err.message, true);
+  else if (expired(err)) {
+    if (imported) fileScreen();
+    else addressScreen(asked.text);
+    problem(err.message);
+  } else problem(err.message);
+}
+
 // Adds the catalog the preview showed; with the choice made to allow, then the allowance. The dialog may be closed while the request is at
 // work: the catalog is added all the same and that is said, but the allowance the person chose is not given once they walked away from the
 // dialog that asked for it, and the page does not move under whatever they have opened since.
@@ -402,13 +451,7 @@ async function add() {
   sending = true;
   try {
     const answer = await busy(`catalog-op:${id}`, preview.imported ? "import" : "add", api("/api/catalogs", { ticket: preview.ticket }));
-    if (allow && live() && answer.catalog?.host !== "allowed") {
-      try {
-        await api(`/api/catalogs/${id}/allow`, { enabled: true });
-      } catch (err) {
-        toast(err.message, true);
-      }
-    }
+    if (allow && live() && answer.catalog?.host !== "allowed") await allowAddedCatalog(id);
     const stay = live(), imported = !!preview.imported;
     if (stay) dialog.close();
     toast(imported ? "Imported" : "Added");
@@ -416,12 +459,7 @@ async function add() {
     if (stay && imported) openImported(id);
     else if (stay) reveal(id);
   } catch (err) {
-    if (!live()) toast(err.message, true);
-    else if (expired(err)) {
-      if (preview.imported) fileScreen();
-      else addressScreen(asked.text);
-      problem(err.message);
-    } else problem(err.message);
+    showAddError(err, live(), preview.imported);
     store.refresh();
   } finally {
     if (live()) sending = false;   // an attempt that was left is no longer the one that is sending
@@ -559,7 +597,14 @@ async function ask(row, route, title, word) {
   // The one button that acts names what it leads to ("Update to 1.3.3"); beside it, the version Go back returns to afterwards
   const back = route === "update" ? p.version_from || p.from : "";
   $("#catalog-note", dialog).textContent = back ? `Go back to ${back} anytime` : "";
-  const label = danger ? `${word} anyway` : p.version ? `${word} to ${p.version}` : word;
+  let label;
+  if (danger) {
+    label = `${word} anyway`;
+  } else if (p.version) {
+    label = `${word} to ${p.version}`;
+  } else {
+    label = word;
+  }
   // The dialog's button has a key of its own: a dialog opened while the check still holds the row's key at work does not open at work too
   slot("primary", actionButton({ key: `catalog-dialog:${row.id}`, verb: "update", label, cls: danger ? "danger" : "primary",
     attrs: why ? `aria-disabled="true" data-why="${esc(why)}"` : "" }));
@@ -597,7 +642,8 @@ async function applyShown() {
         toast(err.message, true);
       }
     }
-    toast(plan.version ? `${kind === "undo" ? "Back to" : "Updated to"} ${plan.version}` : "Updated");   // the version the catalog is on now
+    const change = kind === "undo" ? "Back to" : "Updated to";
+    toast(plan.version ? `${change} ${plan.version}` : "Updated");   // the version the catalog is on now
     store.refresh();
     if (live()) dialog.close();
   } catch (err) {
@@ -635,7 +681,9 @@ function kindsOf(lines) {
       return "hunk";
     }
     if (!inHunk && /^(\+\+\+|---)/.test(line)) return "meta";
-    return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+    if (line.startsWith("+")) return "add";
+    if (line.startsWith("-")) return "del";
+    return "ctx";
   });
 }
 let files = [];
@@ -735,7 +783,7 @@ export function openAdd({ address: known = "", name = "", host = false } = {}) {
 const announced = new Map();
 
 store.subscribe(() => {
-  for (const [id, one] of [...announced]) {
+  for (const [id, one] of announced) {
     const found = catalogRows().find((c) => c.id === id && c.kind !== "suggested");
     if (found?.commit && typeof found.progress !== "number") {
       announced.delete(id);
@@ -874,7 +922,10 @@ const NEW_FIELDS = `
   <dl class="pairs" id="catalog-new-agent" hidden></dl>`;
 
 let how = "form";
-const line = (name, value, copy) => `<div><dt>${name}</dt><dd>${value}${copy ? copyButton(copy, `Copy ${name.toLowerCase()}`) : ""}</dd></div>`;
+const line = (name, value, copy) => {
+  const label = `Copy ${name.toLowerCase()}`;
+  return `<div><dt>${name}</dt><dd>${value}${copy ? copyButton(copy, label) : ""}</dd></div>`;
+};
 
 // The form or the prompt: a prompt is copied, there is nothing to create here
 function drawNew() {
@@ -895,7 +946,8 @@ function drawNew() {
   links.hidden = !agent;
   if (!agent) return;
   const task = $("#catalog-task").value.trim();
-  const prompt = forAgent(`Use the ${skill.split("/").slice(-2)[0]} skill (${skill}) to create a catalog.${task ? ` What it should hold: ${task}` : ""}`);
+  const contents = task ? ` What it should hold: ${task}` : "";
+  const prompt = forAgent(`Use the ${skill.split("/").slice(-2)[0]} skill (${skill}) to create a catalog.${contents}`);
   $("#catalog-new-agent").innerHTML = line("Prompt", `<code class="snippet">${esc(prompt)}</code>`, prompt) + (root ? line("Folder", `<code>${esc(root)}</code>`, root) : "");
   setHTML(links, agentLinks(prompt, root));
 }

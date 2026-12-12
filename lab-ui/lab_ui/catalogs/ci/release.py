@@ -203,7 +203,7 @@ def read_records(where: str) -> List[dict]:
         return []
     try:
         records = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         raise Unavailable("the records of the images are not JSON") from None
     if not isinstance(records, list):
         raise Unavailable("the records of the images are not a list")

@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
+from .arguments import ArgumentExit
 from . import gitx, settings, standard as standards
 from .report import escape_data
 from .rules import say
@@ -310,7 +311,9 @@ def _upgrade(work: _Work, repo: str, branch: str, folder: Path) -> Upgraded:
     work.run(["checkout", "--quiet", "-b", name], cwd=str(folder))
     work.run(["add", "-A", "--", "."], cwd=str(folder))
     # The commit is the maintainer's own, unsigned (a branch is not required to be signed), with no trailer
-    notes = "\n".join(lines[1:]) + (("\n\n" if len(lines) > 1 else "") + log if log else "")
+    notes = "\n".join(lines[1:])
+    if log:
+        notes += ("\n\n" if len(lines) > 1 else "") + log
     work.run(["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", subject] + (["-m", notes] if notes else []), cwd=str(folder))
     now = work.run(["ls-remote", "--", url, f"refs/heads/{branch}"]).split()
     if not now or now[0] != base:
@@ -433,8 +436,8 @@ def main(argv: Optional[List[str]] = None, runner: Optional[Callable] = None, st
         results = upgrade_fleet(args.fleet, runner or settings.Gh(), args.lab_ref, **seams)
         print(render_upgrade(results, args.format), file=out)
         return upgrade_exit_code(results)
-    except SystemExit as leave:
-        return leave.code if isinstance(leave.code, int) else 2
+    except ArgumentExit as leave:
+        return leave.code
     except Unusable as problem:
         print(problem, file=err)
         return 2

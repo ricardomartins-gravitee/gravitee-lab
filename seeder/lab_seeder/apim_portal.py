@@ -243,8 +243,17 @@ def portal_body(scope, path, theme):
     active = spec.get("activeThemeHrid") or (theme and theme["hrid"])
     if active and not (theme and theme["hrid"] == active):
         raise SeedError(f"{shown(path)}: activeThemeHrid {active} is no theme of this folder")
+    entries, titles = _top_navbar((spec.get("structure") or {}).get("topNavbar") or [], path)
+    body = {"hrid": hrid, "name": spec["name"], "structure": {"topNavbar": entries}}
+    if active:
+        body["activeThemeHrid"] = active
+    return body, titles
+
+
+
+def _top_navbar(navbar, path):
     entries, listed, titles = [], set(), {}
-    for entry in (spec.get("structure") or {}).get("topNavbar") or []:
+    for entry in navbar:
         where = normal(entry.get("path") if isinstance(entry, dict) else None)
         if where is None:
             raise SeedError(f"{shown(path)}: a path of structure.topNavbar is missing or has a segment with no letter or digit")
@@ -259,10 +268,7 @@ def portal_body(scope, path, theme):
             titles.setdefault(folder, words_of.strip())   # a folder the path goes through: the platform names it for its words
         titles[where] = entry.get("displayName") or words[-1].strip()
         entries.append({**{key: value for key, value in entry.items() if key != "path"}, "path": where, "displayName": titles[where]})
-    body = {"hrid": hrid, "name": spec["name"], "structure": {"topNavbar": entries}}
-    if active:
-        body["activeThemeHrid"] = active
-    return body, titles
+    return entries, titles
 
 
 def page_body(scope, path, known, seen):
@@ -360,19 +366,12 @@ class Folder:
 
     def read(self):
         scope, folder = Scope(self.env, self.name), common.SEED_DIR.joinpath(*self.parts, "portal")
-        for path in sorted(folder.iterdir()) if folder.is_dir() else []:
-            if path.is_file() and not path.name.startswith(".") and path.name not in ("theme.yaml", "portal.yaml", OVERVIEW, DETAILS):
-                raise SeedError(f"{shown(path)}: " + ("a second portal: there is one portal for an environment"
-                                                      if path.stem.startswith("portal") else
-                                                      f"a portal folder has theme.yaml, portal.yaml, {OVERVIEW}, {DETAILS}, pages/, content/, "
-                                                      f"listings/ and {DOCS}/"))
+        _check_portal_files(folder)
         theme, portal = seed_file(*self.parts, "portal", "theme.yaml"), seed_file(*self.parts, "portal", "portal.yaml")
         overview, details = seed_file(*self.parts, "portal", OVERVIEW), seed_file(*self.parts, "portal", DETAILS)
         pages, listings = (files(*self.parts, "portal", name) for name in ("pages", "listings"))
         docs = files(*self.parts, "portal", DOCS, suffixes=(".yaml", ".yml"))
-        for path in sorted((folder / DOCS).iterdir()) if (folder / DOCS).is_dir() else []:
-            if path.is_file() and not path.name.startswith(".") and path not in docs:
-                raise SeedError(f"{shown(path)}: {DOCS}/ holds the AsyncAPI or OpenAPI document of an API, <feed>.yaml")
+        _check_document_files(folder, docs)
         if not (theme or portal or overview or details or pages or listings or docs):
             return self
         if not portal:
@@ -389,18 +388,12 @@ class Folder:
         crosses = cross_ids(scope, self.parts) if listings else set()
         for path in listings:
             self.listings.append(listing_body(scope, path, known, crosses, seen["listing"]))
-        if overview:
-            if not listings:
-                raise SeedError(f"{shown(overview)}: it is the Overview page of the APIs a listing shows, and this portal has no listing")
-            self.overview = scope.text(overview)
-            if not self.overview.strip():
-                raise SeedError(f"{shown(overview)}: it is empty")
-        if details:
-            if not listings:
-                raise SeedError(f"{shown(details)}: it is the Details tab of the APIs a listing shows, and this portal has no listing")
-            self.details = scope.text(details)
-            if not self.details.strip():
-                raise SeedError(f"{shown(details)}: it is empty")
+        self.overview = _listing_text(scope, overview, listings, "the Overview page")
+        self.details = _listing_text(scope, details, listings, "the Details tab")
+        self._read_documents(scope, folder, docs, listings)
+        return self
+
+    def _read_documents(self, scope, folder, docs, listings):
         if docs and not listings:
             raise SeedError(f"{shown(folder / DOCS)}: they are the documents of the APIs a listing shows, and this portal has no listing")
         listed = {entry["apiHrid"] for listing in self.listings for entry in listing["apis"]}
@@ -411,7 +404,33 @@ class Folder:
             if cross in self.docs:
                 raise SeedError(f"{shown(path)}: {cross} has its document in {self.sources[cross]} already")
             (self.kinds[cross], self.docs[cross]), self.sources[cross] = api_document(scope, path), shown(path)
-        return self
+
+
+def _check_portal_files(folder):
+    for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if not (path.is_file() and not path.name.startswith(".") and path.name not in ("theme.yaml", "portal.yaml", OVERVIEW, DETAILS)):
+            continue
+        raise SeedError(f"{shown(path)}: " + ("a second portal: there is one portal for an environment"
+                                              if path.stem.startswith("portal") else
+                                              f"a portal folder has theme.yaml, portal.yaml, {OVERVIEW}, {DETAILS}, pages/, content/, "
+                                              f"listings/ and {DOCS}/"))
+
+
+def _check_document_files(folder, docs):
+    for path in sorted((folder / DOCS).iterdir()) if (folder / DOCS).is_dir() else []:
+        if path.is_file() and not path.name.startswith(".") and path not in docs:
+            raise SeedError(f"{shown(path)}: {DOCS}/ holds the AsyncAPI or OpenAPI document of an API, <feed>.yaml")
+
+
+def _listing_text(scope, path, listings, description):
+    if path is None:
+        return None
+    if not listings:
+        raise SeedError(f"{shown(path)}: it is {description} of the APIs a listing shows, and this portal has no listing")
+    text = scope.text(path)
+    if not text.strip():
+        raise SeedError(f"{shown(path)}: it is empty")
+    return text
 
 
 def folders():
@@ -682,30 +701,10 @@ class Portals:
             record(SECTION, "portal-api-page", KINDS["portal-api-page"][1], name, str(uuid.uuid5(IDS, f"{env}/{portal}/{hrid}/pages")),
                    env=env, hrid=hrid, portal=portal, items=list(pages), legacy=own, count=len(pages) + len(own))
 
-        tree.items = self.navigation(env).items   # read again: unpublishing an item, as a move does, unpublishes its children
-        lacking = [item_id for item_id in wanted if not tree.child(item_id, OVERVIEW_TITLE)]
-        changed = bool(lacking)
-        for item_id in lacking:
-            ours = tree.child(item_id, ASYNCAPI_TITLE) or tree.child(item_id, OPENAPI_TITLE)
-            if ours and ours["id"] in before:   # the platform makes the Overview of an item that has no page: this one is made again after it
-                self.ask(what, self.console, "DELETE", f"{base}/{ours['id']}", passed=(404,))
-                tree.items.pop(ours["id"], None)
-        if lacking:
-            self.ask(what, self.console, "POST", f"{base}/_default-pages", json={"ids": lacking})
-            tree.items = self.navigation(env).items
+        changed = self._default_overviews(env, what, base, tree, wanted, before)
         for item_id, want in wanted.items():
-            page = tree.child(item_id, OVERVIEW_TITLE)
-            if not page:
-                other = any(i.get("parentId") == item_id for i in tree.items.values())   # the platform makes the page of an item that has none
-                raise SeedError(f"{what}: " + (f"{want['api']['name']} has a page that is not called {OVERVIEW_TITLE}, so the platform made no "
-                                               f"{OVERVIEW_TITLE} page for it" if other else
-                                               f"the platform made no {OVERVIEW_TITLE} page for {want['api']['name']}"))
-            if folder.overview is not None:   # before it is published: the default text is never shown
-                changed |= self.page_text(env, f"Overview page of {want['api']['name']} in {env} (portal/{OVERVIEW})", page, PAGE_TYPES[0],
-                                          folder.overview, "the platform cannot render it")
-            if not (page.get("published") and page.get("visibility") == want["visibility"]):
-                self.put(env, what, page, {"published": True, "visibility": want["visibility"]})
-                changed = True
+            page, touched = self._publish_overview(folder, what, tree, item_id, want)
+            changed |= touched
             pages.append(page["id"])
             document, touched = self.document(folder, what, tree, item_id, want, before)
             pages += [document] if document else []
@@ -716,16 +715,49 @@ class Portals:
 
         own, touched = self.own_pages(folder, what, wanted, lambda own: write(carried(own)))
         changed |= touched
-        for stale in [e for e in before_own if e["page"] not in {o["page"] for o in own}]:
-            held = any(e == stale for x in created() if (x["product"], x["kind"]) == (SECTION, "portal-api-page") and x["name"] != name
-                       for e in x.get("legacy", []))   # another listing of the same API keeps it
-            if not held:
-                self.ask(what, self.console, "DELETE", f"{self.v2(env)}/apis/{stale['api']}/pages/{stale['page']}", passed=(404,))
+        self._remove_stale_api_pages(env, what, name, before_own, own)
         if changed or not old or before != pages or before_own != own:
             write(own)
             log(SECTION, f"✓ API pages {'updated' if old else 'created'}: {name} ({len(pages) + len(own)})")
         else:
             log(SECTION, f"API pages exist: {name}")
+
+    def _default_overviews(self, env, what, base, tree, wanted, before):
+        tree.items = self.navigation(env).items   # read again: unpublishing an item, as a move does, unpublishes its children
+        lacking = [item_id for item_id in wanted if not tree.child(item_id, OVERVIEW_TITLE)]
+        for item_id in lacking:
+            ours = tree.child(item_id, ASYNCAPI_TITLE) or tree.child(item_id, OPENAPI_TITLE)
+            if ours and ours["id"] in before:   # the platform makes the Overview of an item that has no page: this one is made again after it
+                self.ask(what, self.console, "DELETE", f"{base}/{ours['id']}", passed=(404,))
+                tree.items.pop(ours["id"], None)
+        if lacking:
+            self.ask(what, self.console, "POST", f"{base}/_default-pages", json={"ids": lacking})
+            tree.items = self.navigation(env).items
+        return bool(lacking)
+
+    def _publish_overview(self, folder, what, tree, item_id, want):
+        env = folder.env
+        page = tree.child(item_id, OVERVIEW_TITLE)
+        if not page:
+            other = any(i.get("parentId") == item_id for i in tree.items.values())   # the platform makes the page of an item that has none
+            raise SeedError(f"{what}: " + (f"{want['api']['name']} has a page that is not called {OVERVIEW_TITLE}, so the platform made no "
+                                           f"{OVERVIEW_TITLE} page for it" if other else
+                                           f"the platform made no {OVERVIEW_TITLE} page for {want['api']['name']}"))
+        changed = False
+        if folder.overview is not None:   # before it is published: the default text is never shown
+            changed |= self.page_text(env, f"Overview page of {want['api']['name']} in {env} (portal/{OVERVIEW})", page, PAGE_TYPES[0],
+                                      folder.overview, "the platform cannot render it")
+        if not (page.get("published") and page.get("visibility") == want["visibility"]):
+            self.put(env, what, page, {"published": True, "visibility": want["visibility"]})
+            changed = True
+        return page, changed
+
+    def _remove_stale_api_pages(self, env, what, name, before_own, own):
+        for stale in [e for e in before_own if e["page"] not in {o["page"] for o in own}]:
+            held = any(e == stale for x in created() if (x["product"], x["kind"]) == (SECTION, "portal-api-page") and x["name"] != name
+                       for e in x.get("legacy", []))   # another listing of the same API keeps it
+            if not held:
+                self.ask(what, self.console, "DELETE", f"{self.v2(env)}/apis/{stale['api']}/pages/{stale['page']}", passed=(404,))
 
     def document(self, folder, what, tree, item_id, want, before):
         """The AsyncAPI or OpenAPI page of an API item: made when the API has a document, written, then published. A page the seed
@@ -782,47 +814,60 @@ class Portals:
         mine = {e["page"] for x in created() if (x["product"], x["kind"]) == (SECTION, "portal-api-page") for e in x.get("legacy", [])}
         for want in wanted.values():
             api = want["api"]
-            asked = ([("MARKDOWN", OVERVIEW_TITLE, folder.details, True, f"Details tab of {api['name']} in {env} (portal/{DETAILS})")]
-                     if folder.details is not None else [])
-            if api["crossId"] in folder.docs:
-                title, _, page_type = DOC_KINDS[folder.kinds[api["crossId"]]]
-                asked.append((page_type, title, folder.docs[api["crossId"]], False,
-                              f"Documentation tab of {api['name']} in {env} ({folder.sources[api['crossId']]})"))
+            asked = self._asked_api_pages(folder, api)
             if not asked:
                 continue
             address = f"{self.v2(env)}/apis/{api['id']}/pages"
             live = self.ask(what, self.console, "GET", address).json().get("pages", [])
             for kind, title, content, homepage, label in asked:
-                page = next((p for p in live if p.get("type") == kind and p.get("name") == title), None)
-                body = {"type": kind, "name": title, "visibility": API_PAGE_VISIBILITY, "homepage": homepage, "content": content}
-                if kind == "SWAGGER":
-                    configuration = (page or {}).get("configuration")
-                    body["configuration"] = {**(configuration or {}), **SWAGGER_VIEWER}
-                if page and page["id"] not in mine and not claimed(SECTION, "portal-api-page", label):
-                    raise SeedError(f"{label}: the page is taken by one the seed did not create")
-                if not page:
-                    with making(SECTION, "portal-api-page", KINDS["portal-api-page"][1], label):   # the listing's record holds it once it is made
-                        page = self.refusable(label, "POST", address, body)
-                        mine.add(page["id"])
-                        own.append({"api": api["id"], "page": page["id"]})
-                        note(own)
-                    unmade(SECTION, "portal-api-page", label)
-                    changed = True
-                else:
-                    own.append({"api": api["id"], "page": page["id"]})
-                    if page["id"] not in mine:   # claimed: in the listing's record at once, as a page just made
-                        mine.add(page["id"])
-                        note(own)
-                    same = (page.get("content"), page.get("visibility"), bool(page.get("homepage"))) == (content, API_PAGE_VISIBILITY, homepage)
-                    if kind == "SWAGGER":
-                        same = same and contains(page.get("configuration"), SWAGGER_VIEWER)
-                    if not same:
-                        page = self.refusable(label, "PUT", f"{address}/{page['id']}", {**body, "order": page.get("order", 0)})
-                        changed = True
-                if not page.get("published"):
-                    self.ask(label, self.console, "POST", f"{address}/{page['id']}/_publish", idempotent=True)
-                    changed = True
+                changed |= self._publish_api_page(api, address, live, kind, title, content, homepage, label, mine, own, note)
         return own, changed
+
+    def _asked_api_pages(self, folder, api):
+        env = folder.env
+        asked = ([("MARKDOWN", OVERVIEW_TITLE, folder.details, True, f"Details tab of {api['name']} in {env} (portal/{DETAILS})")]
+                 if folder.details is not None else [])
+        if api["crossId"] in folder.docs:
+            title, _, page_type = DOC_KINDS[folder.kinds[api["crossId"]]]
+            asked.append((page_type, title, folder.docs[api["crossId"]], False,
+                          f"Documentation tab of {api['name']} in {env} ({folder.sources[api['crossId']]})"))
+        return asked
+
+    def _publish_api_page(self, api, address, live, kind, title, content, homepage, label, mine, own, note):
+        page = next((p for p in live if p.get("type") == kind and p.get("name") == title), None)
+        body = {"type": kind, "name": title, "visibility": API_PAGE_VISIBILITY, "homepage": homepage, "content": content}
+        if kind == "SWAGGER":
+            configuration = (page or {}).get("configuration")
+            body["configuration"] = {**(configuration or {}), **SWAGGER_VIEWER}
+        if page and page["id"] not in mine and not claimed(SECTION, "portal-api-page", label):
+            raise SeedError(f"{label}: the page is taken by one the seed did not create")
+        page, changed = self._set_owned_api_page(api, address, page, body, mine, own, note, label)
+        if not page.get("published"):
+            self.ask(label, self.console, "POST", f"{address}/{page['id']}/_publish", idempotent=True)
+            changed = True
+        return changed
+
+    def _set_owned_api_page(self, api, address, page, body, mine, own, note, label):
+        if not page:
+            with making(SECTION, "portal-api-page", KINDS["portal-api-page"][1], label):   # the listing's record holds it once it is made
+                page = self.refusable(label, "POST", address, body)
+                mine.add(page["id"])
+                own.append({"api": api["id"], "page": page["id"]})
+                note(own)
+            unmade(SECTION, "portal-api-page", label)
+            return page, True
+        kind, content, homepage = body["type"], body["content"], body["homepage"]
+        own.append({"api": api["id"], "page": page["id"]})
+        if page["id"] not in mine:   # claimed: in the listing's record at once, as a page just made
+            mine.add(page["id"])
+            note(own)
+        same = (page.get("content"), page.get("visibility"), bool(page.get("homepage"))) == (content, API_PAGE_VISIBILITY, homepage)
+        if kind == "SWAGGER":
+            same = same and contains(page.get("configuration"), SWAGGER_VIEWER)
+        if not same:
+            page = self.refusable(label, "PUT", f"{address}/{page['id']}", {**body, "order": page.get("order", 0)})
+            return page, True
+        return page, False
 
     def refusable(self, what, method, address, body):
         """What the platform answers to a page of an API it is given: it renders the template of a Markdown page and checks its

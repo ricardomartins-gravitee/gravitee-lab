@@ -49,14 +49,23 @@ function checkPill(check) {
   return `<span class="pill ${tone}">${esc(word)}</span>`;
 }
 
-const stateCell = (id) => (!checks.has(id) ? loading("Loading") : asked.has(id) ? loading("Checking") : checkPill(checks.get(id)));
+const stateCell = (id) => {
+  if (checks.has(id)) {
+    if (asked.has(id)) return loading("Checking");
+    return checkPill(checks.get(id));
+  }
+  return loading("Loading");
+};
 
 // The address without its scheme: where the platform is
 function host(url) {
   try { return new URL(url).host; } catch { return url; }
 }
 
-const moreButton = (attrs, label) => `<button class="btn plat-more-btn" ${attrs} aria-haspopup="true" aria-label="${esc(label)}">More${icon("chevron")}</button>`;
+function moreButton(attribute, id, name) {
+  const label = `More for ${name}`;
+  return `<button class="btn plat-more-btn" ${attribute}="${esc(id)}" aria-haspopup="true" aria-label="${esc(label)}">More${icon("chevron")}</button>`;
+}
 
 // Who it is and whether it answers: the account's name (the page says it is Gravitee Cloud), where its console is, its state, and what
 // is always to do with an account: its connection (the key, as every connection's settings), open its console, and the rest in a menu
@@ -67,7 +76,7 @@ function head(p) {
     <span class="plat-state">${stateCell(p.id)}</span>
     <span class="plat-tools"><button class="icon-btn" data-connection="${esc(p.id)}" aria-haspopup="dialog" data-tip="Manage connection" aria-label="Manage connection, ${esc(p.name)}">${icon("key")}</button>
       <a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open console, ${esc(p.name)}">${icon("external")}Open console</a>
-      ${moreButton(`data-account-more="${esc(p.id)}"`, `More for ${p.name}`)}</span>`;
+      ${moreButton("data-account-more", p.id, p.name)}</span>`;
 }
 
 // What an account that cannot say what it holds says, and what to do about it: the cause first. One that answered before keeps its
@@ -92,7 +101,13 @@ function primary(p, env, st) {
   const data = `data-do="${action.do}" data-p="${esc(p.id)}" data-env="${esc(env.id)}"`;
   if (["start-gateway", "stop-gateway"].includes(action.do)) {
     const swap = action.do === "start-gateway" && !st.gateway.here ? holder(p, checks.get(p.id), env.id) : "";
-    const said = action.disabled ? `aria-disabled="true" data-why="${esc(action.reason)}"` : swap ? `data-tip="${esc(`Stops the gateway of ${swap}`)}"` : "";
+    let said = "";
+    if (action.disabled) {
+      said = `aria-disabled="true" data-why="${esc(action.reason)}"`;
+    } else if (swap) {
+      const note = `Stops the gateway of ${swap}`;
+      said = `data-tip="${esc(note)}"`;
+    }
     // Its Stop runs by the project's name and reads no file: it does not wait for an entry of the on file, as the gateway's own does
     const busyAttr = action.do === "stop-gateway" ? 'data-busy="name"' : "data-busy";
     return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: action.label, cls: "plat-primary",
@@ -110,7 +125,11 @@ const NO_MORE = '<span class="plat-more-gap"></span>';
 // the environments
 function countButton(p, env, st) {
   const n = st.gateway.count;
-  return n > (st.gateway.name ? 1 : 0) ? `<button type="button" class="plat-count" data-gateways="${esc(p.id)}" aria-label="${esc(`${gatewayCount(n)} in ${env.name}`)}">${gatewayCount(n)}</button>` : "";
+  const current = st.gateway.name ? 1 : 0;
+  if (n <= current) return "";
+  const count = gatewayCount(n);
+  const label = `${count} in ${env.name}`;
+  return `<button type="button" class="plat-count" data-gateways="${esc(p.id)}" aria-label="${esc(label)}">${count}</button>`;
 }
 
 // An environment in use: its name, then its gateway and its deploys, then what to do
@@ -119,7 +138,7 @@ function row(p, env, st, first, more) {
     <strong class="plat-env" role="rowheader" data-tip="${esc(env.name)}" data-tip-cut>${esc(env.name)}</strong>
     <span class="plat-gateway" role="cell">${termLabel("Gateway", first && "gateway")}<span class="plat-cell">${gatewayCell(st.gateway, countButton(p, env, st))}</span></span>
     <span class="plat-deploys" role="cell">${termLabel("Deploys", first && "deploys")}<span class="plat-cell">${deployCell(st, seeded)}</span></span>
-    <span class="plat-actions" role="cell">${primary(p, env, st)}${more ? moreButton(`data-env-more="${esc(env.id)}"`, `More for ${env.name}`) : NO_MORE}</span></div>`;
+    <span class="plat-actions" role="cell">${primary(p, env, st)}${more ? moreButton("data-env-more", env.id, env.name) : NO_MORE}</span></div>`;
 }
 
 // An environment that is not set up: a line, and the way in
@@ -137,14 +156,19 @@ const heads = () => `<div class="plat-grid plat-heads" role="row">
 
 const group = (label, inner) => `<div role="rowgroup" aria-label="${label}"><div class="stack-sep" aria-hidden="true">${label}</div>${inner}</div>`;
 
+function environmentToggle(id, expanded, hidden) {
+  const noun = hidden === 1 ? "environment" : "environments";
+  const label = expanded ? "Show fewer environments" : `Show ${hidden} more ${noun}`;
+  return `<div role="row"><div role="cell"><button class="plat-toggle" data-show="${esc(id)}" aria-expanded="${expanded}">${icon("chevron")}${label}</button></div></div>`;
+}
+
 // The environments of an account: those in use under their own label, then those not set up
 function table(p, check) {
   const late = (waits.get(p.id) || 0) >= SLOW;
   const { used, idle } = splitEnvironments(p, check, { late });
   // A line that hides one only would take the room of the one it hides
   const folds = idle.length > SHOWN + 1, listed = wide.has(p.id) || !folds ? idle : idle.slice(0, SHOWN), hidden = idle.length - listed.length;
-  const toggle = folds ? `<div role="row"><div role="cell"><button class="plat-toggle" data-show="${esc(p.id)}" aria-expanded="${wide.has(p.id)}">${icon("chevron")}${
-    wide.has(p.id) ? "Show fewer environments" : `Show ${hidden} more environment${hidden === 1 ? "" : "s"}`}</button></div></div>` : "";
+  const toggle = folds ? environmentToggle(p.id, wide.has(p.id), hidden) : "";
   return `<div class="plat-table" role="table" aria-label="Environments of ${esc(p.name)}">
     ${used.length ? heads() + group("In use", used.map(({ env, st }, i) => row(p, env, st, i === 0, menuOf(p, env, st).length > 0)).join("")) : ""}
     ${idle.length ? group("Not set up", listed.map(({ env }) => quiet(p, env)).join("") + toggle) : ""}</div>`;
@@ -158,15 +182,24 @@ function table(p, check) {
 function gatewayAction(p, g) {
   const addon = addonOf(p);
   if (!addon) return "";
-  const data = (what, label) => `data-gw-do="${what}" data-gw="${esc(g.id)}" aria-label="${esc(`${label}, ${g.name}`)}"`;
+  const data = (what, label) => {
+    const name = `${label}, ${g.name}`;
+    return `data-gw-do="${what}" data-gw="${esc(g.id)}" aria-label="${esc(name)}"`;
+  };
   if (g.orphan) return `<button class="btn plat-primary" ${data("replace", "Replace gateway")}>Replace gateway</button>`;
   if (g.here && runs(addon)) {
-    const stop = stopOf(addon), off = !stop?.enabled ? `aria-disabled="true" data-why="${esc(stop?.reason || "")}"` : "";
+    const stop = stopOf(addon), off = stop?.enabled ? "" : `aria-disabled="true" data-why="${esc(stop?.reason || "")}"`;
     return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: "Stop gateway", cls: "plat-primary", attrs: `data-busy="name" ${data("stop", "Stop gateway")} ${off}` });
   }
   if (!(g.here || g.kept)) return "";
-  const swap = !g.here ? holder(p, checks.get(p.id), g.env?.id) : "";
-  const said = unlicensed(addon) ? `aria-disabled="true" data-why="${esc(addon.note)}"` : swap ? `data-tip="${esc(`Stops the gateway of ${swap}`)}"` : "";
+  const swap = g.here ? "" : holder(p, checks.get(p.id), g.env?.id);
+  let said = "";
+  if (unlicensed(addon)) {
+    said = `aria-disabled="true" data-why="${esc(addon.note)}"`;
+  } else if (swap) {
+    const note = `Stops the gateway of ${swap}`;
+    said = `data-tip="${esc(note)}"`;
+  }
   return actionButton({ key: `addon:${addon.id}`, verb: ["stop", "start"], label: "Start gateway", cls: "plat-primary", attrs: `data-busy ${data("start", "Start gateway")} ${said}` });
 }
 
@@ -186,7 +219,7 @@ function gatewayMenu(p, g) {
 // The state of a gateway: the dot and the word of an environment's Gateway, what else is known of it in its popover (the version and the
 // domains have their columns)
 function gatewayState(g) {
-  const tip = Array.isArray(g.st.tip) ? (g.st.tip.length > 1 ? g.st.tip.slice(1) : []) : g.st.tip;
+  const tip = Array.isArray(g.st.tip) ? g.st.tip.slice(1) : g.st.tip;
   return statusHtml(g.st.dot, g.st.word, { tip, quiet: !g.st.dot || ["stopped", "off"].includes(g.st.dot) });
 }
 
@@ -201,7 +234,7 @@ function gatewayRow(p, g) {
     ${cell("plat-gw-state", "State", gatewayState(g))}
     ${cell("plat-gw-ver", "Version", mono(g.version))}
     ${cell("plat-gw-dom", "Domains", mono(g.domains.join(", ")))}
-    <span class="plat-actions" role="cell">${gatewayAction(p, g)}${more ? moreButton(`data-gw-more="${esc(g.id)}"`, `More for ${g.name}`) : NO_MORE}</span></div>`;
+    <span class="plat-actions" role="cell">${gatewayAction(p, g)}${more ? moreButton("data-gw-more", g.id, g.name) : NO_MORE}</span></div>`;
 }
 
 // Every hybrid gateway of the account under the environments, in a table of its own under its band: the one that runs here first, then
@@ -225,8 +258,8 @@ function body(p) {
   if (!check) return `<div class="plat-table" aria-busy="true">${bare()}</div>`;
   if (check.state !== "ok") return check.stale ? problem(p, check, true) + table(p, check) + gateways(p, check) : problem(p, check);
   if (!check.environments.length) {
-    return `<div class="plat-notice">${noticeHtml({ tone: "calm", title: "No environment in this account",
-      action: `<button class="btn" data-recheck="${esc(p.id)}">Check again</button>` })}</div>`;
+    const action = `<button class="btn" data-recheck="${esc(p.id)}">Check again</button>`;
+    return `<div class="plat-notice">${noticeHtml({ tone: "calm", title: "No environment in this account", action })}</div>`;
   }
   return table(p, check) + gateways(p, check);
 }
@@ -256,9 +289,13 @@ function keyOf(el) {
   const control = el.closest?.("button, a"), attr = control && CONTROLS.find((name) => control.hasAttribute(name));
   if (!attr) return "";
   const card = control.closest(".plat-card")?.dataset.key, value = control.getAttribute(attr);
-  return `${card ? `.plat-card[data-key="${CSS.escape(card)}"] ` : ""}[${attr}${value ? `="${CSS.escape(value)}"` : ""}]${
-    attr === "data-do" ? `[data-env="${CSS.escape(control.dataset.env)}"]` : attr === "data-gw-do" ? `[data-gw="${CSS.escape(control.dataset.gw)}"]`
-      : attr === "data-gateways" ? `[aria-label="${CSS.escape(control.getAttribute("aria-label"))}"]` : ""}`;
+  const parent = card ? `.plat-card[data-key="${CSS.escape(card)}"] ` : "";
+  const match = value ? `="${CSS.escape(value)}"` : "";
+  let detail = "";
+  if (attr === "data-do") detail = `[data-env="${CSS.escape(control.dataset.env)}"]`;
+  else if (attr === "data-gw-do") detail = `[data-gw="${CSS.escape(control.dataset.gw)}"]`;
+  else if (attr === "data-gateways") detail = `[aria-label="${CSS.escape(control.getAttribute("aria-label"))}"]`;
+  return `${parent}[${attr}${match}]${detail}`;
 }
 
 function draw() {
@@ -321,6 +358,17 @@ function gatewayJob(p) {
   return !!job && !job.done && !!addon && job.for === `addon:${addon.id}`;
 }
 
+function pollConnection(p, was) {
+  const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0;
+  let every = 1;
+  if (n > FAST) every = n < SLOW ? 2 : 6;
+  if (n) waits.set(p.id, n);
+  else waits.delete(p.id);
+  if (n === SLOW) draw();   // it has waited long enough to be said
+  const lost = checks.get(p.id)?.state === "unreachable" && ticks % 6 === 0;
+  if ((n && n % every === 0) || working || was || lost) check(p.id);
+}
+
 // What the page reads again: a gateway that has not connected yet, every 5 seconds for a minute, every 10 for another, then every 30 and
 // said not to be connected; an account that does not answer, every 30; all of them while a gateway job runs and once more after it
 function poll() {
@@ -329,12 +377,7 @@ function poll() {
   const was = working;
   working = (platforms || []).some(gatewayJob);
   for (const p of platforms || []) {
-    const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0, every = n <= FAST ? 1 : n < SLOW ? 2 : 6;
-    if (n) waits.set(p.id, n);
-    else waits.delete(p.id);
-    if (n === SLOW) draw();   // it has waited long enough to be said
-    const lost = checks.get(p.id)?.state === "unreachable" && ticks % 6 === 0;
-    if ((n && n % every === 0) || working || was || lost) check(p.id);
+    pollConnection(p, was);
   }
 }
 
@@ -468,11 +511,12 @@ function tokenState(p) {
 function openConnection(p) {
   connected = p;
   const kind = kindOf(p), row = (label, value) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`, id = p.account?.id || "";
+  const copyLabel = `Copy the ${kind.account}`;
   $("#connection-title", connection).textContent = `Connection of ${p.name}`;
   $("[data-connection-replace]", connection).textContent = `Replace ${kind.token}`;
   $("#connection-facts", connection).innerHTML = [
     row("Account", `<span>${esc(p.account?.name || p.name)}</span>`),
-    row(kind.account, id ? `<code>${esc(id)}</code>${copyButton(id, `Copy the ${kind.account}`)}` : '<span class="muted">—</span>'),
+    row(kind.account, id ? `<code>${esc(id)}</code>${copyButton(id, copyLabel)}` : '<span class="muted">—</span>'),
     row("Address", `<code>${esc(p.url)}</code>`),
     row(kind.token, tokenState(p)),
   ].join("");
@@ -499,6 +543,24 @@ function accountMenu(p) {
   ];
 }
 
+function environmentRemovals(p, env, st) {
+  const g = st.gateway, removals = [], own = kept(p, env), token = st.deploy.key !== "unset";
+  if (token) removals.push({ label: "Remove Cloud Token", danger: true, hint: "Deploys stop", onSelect: () => removeToken(p, env.id) });
+  if (g.id && g.key !== "orphan") removals.push({ label: "Remove gateway", danger: true, hint: "Deleted in Gravitee Cloud", onSelect: () => removeGateway(p, g.id) });
+  if (token && own.length) removals.push({ label: `Stop using ${env.name}`, danger: true, hint: "Removes its token and gateway", onSelect: () => stopUsing(p, env) });
+  return removals;
+}
+
+function gatewayWhileReplacing(p, env, gateway, action, addon) {
+  if (action !== "replace-token" || !addon) return [];
+  if (!gateway.here && !gateway.kept) {
+    const label = gateway.id || gateway.key === "orphan" ? "Replace gateway" : "Create gateway";
+    return [{ label, onSelect: () => perform(p, env, "create-gateway") }];
+  }
+  if (gateway.here && runs(addon)) return [];
+  return [{ label: "Start gateway", onSelect: () => perform(p, env, "start-gateway") }];
+}
+
 // What an environment offers besides its one action, in groups: its gateway, its Cloud Token, then what removes. The console is the
 // account's: Gravitee Cloud has no address for an environment that the Lab knows.
 function menuOf(p, env, st = environmentStatus(p, checks.get(p.id), env)) {
@@ -510,18 +572,12 @@ function menuOf(p, env, st = environmentStatus(p, checks.get(p.id), env)) {
   // A Cloud Token that expired or is refused is the row's action: what the gateway needs comes here meanwhile. These entries exist only with
   // the add-on that runs the gateway (`addon`), which is what the server names only when one can: no hold for want of one is possible here (the
   // page offers Add catalog in the cell of an environment that has none)
-  if (now === "replace-token" && addon) {
-    if (!(g.here || g.kept)) add({ label: g.id || g.key === "orphan" ? "Replace gateway" : "Create gateway", onSelect: () => perform(p, env, "create-gateway") });
-    else if (!(g.here && runs(addon))) add({ label: "Start gateway", onSelect: () => perform(p, env, "start-gateway") });
-  }
+  items.push(...gatewayWhileReplacing(p, env, g, now, addon));
   if (st.deploy.key === "unset" && now !== "add-token") add({ label: "Add Cloud Token", onSelect: () => perform(p, env, "add-token") });
   if (["ready", "gateway"].includes(st.deploy.key) || (["expired", "refused"].includes(st.deploy.key) && now !== "replace-token")) {
     add({ label: "Replace Cloud Token", onSelect: () => perform(p, env, "replace-token") });
   }
-  const removals = [], own = kept(p, env), token = st.deploy.key !== "unset";
-  if (token) removals.push({ label: "Remove Cloud Token", danger: true, hint: "Deploys stop", onSelect: () => removeToken(p, env.id) });
-  if (g.id && g.key !== "orphan") removals.push({ label: "Remove gateway", danger: true, hint: "Deleted in Gravitee Cloud", onSelect: () => removeGateway(p, g.id) });
-  if (token && own.length) removals.push({ label: `Stop using ${env.name}`, danger: true, hint: "Removes its token and gateway", onSelect: () => stopUsing(p, env) });
+  const removals = environmentRemovals(p, env, st);
   return removals.length && items.length ? [...items, { separator: true }, ...removals] : [...items, ...removals];
 }
 
@@ -545,23 +601,26 @@ function init(el) {
       || e.target.closest(".plat-card")?.dataset.key));
     if ("new" in data) connectAccount(load);
     else if ("reload" in data) load();
-    else if (!p) return;
-    else if ("accountMore" in data) openMenu(button, accountMenu(p));
-    else if ("connection" in data) openConnection(p);
-    else if ("recheck" in data) check(p.id, true);
-    else if ("account" in data) openReplaceToken({ platform: p, done: () => check(p.id, false, true) });
-    else if ("show" in data) {
-      if (!wide.delete(p.id)) wide.add(p.id);
-      draw();
-    } else if ("envMore" in data) openMenu(button, menuOf(p, byId(checks.get(p.id).environments, data.envMore)));
-    else if ("gateways" in data) showGateways(p.id);
-    else if ("gwDo" in data) gatewayDo(p, data.gw, data.gwDo);
-    else if ("gwMore" in data) {
-      const g = byId(gatewayList(p, checks.get(p.id)), data.gwMore);
-      if (g) openMenu(button, gatewayMenu(p, g));
-    }
-    else if ("do" in data) perform(p, byId(checks.get(p.id).environments, data.env), data.do);
+    else if (p) platformAction(button, data, p);
   });
+}
+
+function platformAction(button, data, p) {
+  if ("accountMore" in data) openMenu(button, accountMenu(p));
+  else if ("connection" in data) openConnection(p);
+  else if ("recheck" in data) check(p.id, true);
+  else if ("account" in data) openReplaceToken({ platform: p, done: () => check(p.id, false, true) });
+  else if ("show" in data) {
+    if (!wide.delete(p.id)) wide.add(p.id);
+    draw();
+  } else if ("envMore" in data) openMenu(button, menuOf(p, byId(checks.get(p.id).environments, data.envMore)));
+  else if ("gateways" in data) showGateways(p.id);
+  else if ("gwDo" in data) gatewayDo(p, data.gw, data.gwDo);
+  else if ("gwMore" in data) {
+    const g = byId(gatewayList(p, checks.get(p.id)), data.gwMore);
+    if (g) openMenu(button, gatewayMenu(p, g));
+  }
+  else if ("do" in data) perform(p, byId(checks.get(p.id).environments, data.env), data.do);
 }
 
 // The page reads every platform as it opens, and again the ones that wait for a gateway to connect. An address that names a platform

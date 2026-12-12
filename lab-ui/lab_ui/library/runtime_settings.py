@@ -31,8 +31,13 @@ def read():
             or any(not paths.is_id(pid) or mode not in ("shared", "independent") for pid, mode in value["playgrounds"].items())
             or not isinstance(value.get("instances", {}), dict)):
         raise ValueError("Playground sandbox registry is damaged")
+    _check_identities(value.get("instances", {}))
+    return value
+
+
+def _check_identities(rows):
     identities, names, projects = set(), set(), set()
-    for rid, row in value.get("instances", {}).items():
+    for rid, row in rows.items():
         if (not paths.is_id(rid) or not isinstance(row, dict) or not paths.is_id(row.get("playground"))
                 or not isinstance(row.get("name"), str) or not row["name"].strip() or len(row["name"]) > 60
                 or not paths.is_id(row.get("storage", rid))):
@@ -47,7 +52,6 @@ def read():
             raise ValueError("Named sandbox identities are ambiguous")
         identities.add(identity)
         names.add(named)
-    return value
 
 
 def _write(value):
@@ -105,7 +109,7 @@ def initialize(ids):
             identity = old.get("id")
             if not paths.is_id(identity):
                 continue
-            if paths.is_id(identity) and identity not in stored:
+            if identity not in stored:
                 rid = "runtime-" + uuid.uuid4().hex
                 pid = old.get("playground", identity)
                 label, index = "Independent", 1
@@ -117,11 +121,12 @@ def initialize(ids):
                 stored[identity] = rid
             row = rows[stored[identity]]
             project = old.get("project")
-            if "project" not in row and project:
-                if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
-                    row["project"] = project
+            if "project" in row or not project:
+                continue
+            if project in (legacy_project(identity, root), legacy_project(identity, _legacy_root(root))):
+                row["project"] = project
         value["default"] = "shared"
-        value["playgrounds"] = {pid: "shared" for pid in ids}
+        value["playgrounds"] = dict.fromkeys(ids, "shared")
         if json.dumps(value, sort_keys=True) != before or not (paths.ROOT / FILE).exists():
             _write(value)
 

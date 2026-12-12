@@ -38,6 +38,8 @@ from .catalogs import gitx, manifest, registry
 from .catalogs.report import escape_data, escape_property
 from .paths import ON_FILE, ROOT
 
+UNVERIFIED_CLEANUP_PREFIX = "Docker could not verify cleanup ownership: "
+
 OK, FAILED, CANNOT = 0, 1, 2
 POLL = 3            # seconds between two readings of the state while waiting
 START = 1800        # seconds a start has to end
@@ -122,18 +124,23 @@ def versions(unit, index, known=None, given=None):
     elif index is None:
         return {}
     else:
-        sets = [tested for tested in unit.get("tested") or [] if tested]
-        if not sets:
-            raise ValueError(f"{unit['name']} says no versions it was tested with: it has no set {index}")
-        if not 0 <= index < len(sets):
-            raise ValueError(f"{unit['name']} was tested with {len(sets)} set{'s' if len(sets) != 1 else ''} of versions: "
-                             f"choose from 0 to {len(sets) - 1}")
-        chosen = {str(key): str(value) for key, value in sets[index].items()}
+        chosen = _tested_versions(unit, index)
     for key in chosen:
         if not SETTING.fullmatch(key) or PROCESS.fullmatch(key) or (known is not None and key not in known):
             raise ValueError(f"{unit['name']} sets {shortened(key)} in its versions, which is not the version or the "
                              "registry of an image: a run takes nothing else")
     return chosen
+
+
+def _tested_versions(unit, index):
+    sets = [tested for tested in unit.get("tested") or [] if tested]
+    if not sets:
+        raise ValueError(f"{unit['name']} says no versions it was tested with: it has no set {index}")
+    if not 0 <= index < len(sets):
+        raise ValueError(f"{unit['name']} was tested with {len(sets)} set{'s' if len(sets) != 1 else ''} of versions: "
+                         f"choose from 0 to {len(sets) - 1}")
+    return {str(key): str(value) for key, value in sets[index].items()}
+
 
 
 def keep_on_file():
@@ -164,37 +171,54 @@ def clean_machine(files=None, environ=None):
             return (f"This machine already has {what} of the lab ({name}): a run starts from nothing and removes what it made, "
                     "so that it does not touch yours. Run it in CI, or remove the lab first (make reset)")
     if files is not None:
-        try:
-            resolved = compose.config_json(compose.all_files(files), environ=environ)
-        except compose.ComposeError as error:
-            return "The test's Compose files could not be checked: " + str(error)
-        if resolved.get("name", name) != name:
-            return "The test project name does not match the Lab; nothing was started or removed"
-        for kind in ("volumes", "networks"):
-            for row in resolved.get(kind, {}).values():
-                if row.get("external") or row.get("driver_opts"):
-                    return "An end-to-end test cannot use external or host-backed volumes or networks"
-        for service in resolved.get("services", {}).values():
-            if service.get("privileged") or service.get("network_mode") == "host" or service.get("volumes_from"):
-                return "An end-to-end test cannot share host or foreign container access"
-            for mount in service.get("volumes", []):
-                if mount.get("type") == "bind" and not mount.get("read_only"):
-                    source = Path(mount["source"])
-                    if source.exists() and (not source.is_dir() or any(source.iterdir())):
-                        return "An end-to-end test cannot use existing data in a writable host mount"
-        # Explicit names can belong to another project or have no Compose labels at all.
-        expected = {"volume": {row["name"] for row in resolved.get("volumes", {}).values()},
-                    "network": {row["name"] for row in resolved.get("networks", {}).values()},
-                    "container": {row["container_name"] for row in resolved.get("services", {}).values() if row.get("container_name")}}
-        for kind, names in expected.items():
-            if not names:
+        return _check_e2e_compose(name, files, environ)
+    return None
+
+
+def _check_e2e_compose(name, files, environ):
+    """Resolve the test project before checking its host and Docker resources."""
+    try:
+        resolved = compose.config_json(compose.all_files(files), environ=environ)
+    except compose.ComposeError as error:
+        return "The test's Compose files could not be checked: " + str(error)
+    if resolved.get("name", name) != name:
+        return "The test project name does not match the Lab; nothing was started or removed"
+    for kind in ("volumes", "networks"):
+        for row in resolved.get(kind, {}).values():
+            if row.get("external") or row.get("driver_opts"):
+                return "An end-to-end test cannot use external or host-backed volumes or networks"
+    return _check_e2e_mounts(resolved) or _check_e2e_names(resolved)
+
+
+def _check_e2e_mounts(resolved):
+    """Refuse resources that depend on or hold existing host data."""
+    for service in resolved.get("services", {}).values():
+        if service.get("privileged") or service.get("network_mode") == "host" or service.get("volumes_from"):
+            return "An end-to-end test cannot share host or foreign container access"
+        for mount in service.get("volumes", []):
+            if mount.get("type") != "bind" or mount.get("read_only"):
                 continue
-            rc, out, err = compose.run(["docker", kind, "ls", *(["-a"] if kind == "container" else []),
-                                       "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"], timeout=30)
-            if rc:
-                return "Docker could not check existing " + kind + " names: " + (err or out).strip()
-            if names & set(out.split()):
-                return "An end-to-end test would reuse an existing " + kind + "; nothing was started or removed"
+            source = Path(mount["source"])
+            if source.exists() and (not source.is_dir() or any(source.iterdir())):
+                return "An end-to-end test cannot use existing data in a writable host mount"
+    return None
+
+
+def _check_e2e_names(resolved):
+    """Refuse collisions with objects that may have a different owner."""
+    # Explicit names can belong to another project or have no Compose labels at all.
+    expected = {"volume": {row["name"] for row in resolved.get("volumes", {}).values()},
+                "network": {row["name"] for row in resolved.get("networks", {}).values()},
+                "container": {row["container_name"] for row in resolved.get("services", {}).values() if row.get("container_name")}}
+    for kind, names in expected.items():
+        if not names:
+            continue
+        rc, out, err = compose.run(["docker", kind, "ls", *(["-a"] if kind == "container" else []),
+                                   "--format", "{{.Names}}" if kind == "container" else "{{.Name}}"], timeout=30)
+        if rc:
+            return "Docker could not check existing " + kind + " names: " + (err or out).strip()
+        if names & set(out.split()):
+            return "An end-to-end test would reuse an existing " + kind + "; nothing was started or removed"
     return None
 
 
@@ -204,24 +228,32 @@ def cleanup_machine(shell):
     rc, out, err = shell(["docker", "container", "ls", "-aq", "--no-trunc", "--filter",
                           f"label=com.docker.compose.project={name}"], timeout=30)
     if rc:
-        return "Docker could not verify cleanup ownership: " + (err or out).strip()
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
     ids = out.split()
-    if ids:
-        rc, out, err = shell(["docker", "container", "inspect", *ids], timeout=30)
-        if rc:
-            return "Docker could not verify cleanup ownership: " + (err or out).strip()
-        try:
-            rows = json.loads(out)
-            if {row["Id"] for row in rows} != set(ids):
-                return "Docker returned incomplete cleanup ownership information"
-            for row in rows:
-                labels = row["Config"].get("Labels") or {}
-                directory = labels.get("com.docker.compose.project.working_dir")
-                if (labels.get("com.docker.compose.project") != name or not directory
-                        or Path(directory).resolve() != ROOT.resolve()):
-                    return "Cleanup refused: this project contains containers from another Lab folder"
-        except (KeyError, TypeError, ValueError):
-            return "Docker returned invalid cleanup ownership information"
+    reason = _check_cleanup_containers(shell, name, ids) if ids else None
+    return reason or _check_cleanup_resources(shell, name, set(ids))
+
+
+def _check_cleanup_containers(shell, name, ids):
+    rc, out, err = shell(["docker", "container", "inspect", *ids], timeout=30)
+    if rc:
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
+    try:
+        rows = json.loads(out)
+        if {row["Id"] for row in rows} != set(ids):
+            return "Docker returned incomplete cleanup ownership information"
+        for row in rows:
+            labels = row["Config"].get("Labels") or {}
+            directory = labels.get("com.docker.compose.project.working_dir")
+            if (labels.get("com.docker.compose.project") != name or not directory
+                    or Path(directory).resolve() != ROOT.resolve()):
+                return "Cleanup refused: this project contains containers from another Lab folder"
+    except (KeyError, TypeError, ValueError):
+        return "Docker returned invalid cleanup ownership information"
+    return None
+
+
+def _check_cleanup_resources(shell, name, ids):
     try:
         resolved = compose.config_json(["-f", compose.CORE_FILE, "-f", ON_FILE])
         for kind in ("volume", "network"):
@@ -229,17 +261,25 @@ def cleanup_machine(shell):
             rc, out, err = shell(["docker", kind, "ls", "--format", "{{.Name}}"], timeout=30)
             if rc:
                 return "Docker could not verify cleanup resource names: " + (err or out).strip()
-            for resource in sorted(expected & set(out.split())):
-                rc, out, err = shell(["docker", kind, "inspect", resource], timeout=30)
-                if rc:
-                    return "Docker could not verify cleanup ownership: " + (err or out).strip()
-                rows = json.loads(out)
-                if len(rows) != 1 or (rows[0].get("Labels") or {}).get("com.docker.compose.project") != name:
-                    return "Cleanup refused: a declared " + kind + " belongs to another project"
-                if kind == "network" and set(rows[0].get("Containers") or {}) - set(ids):
-                    return "Cleanup refused: a declared network has foreign containers"
+            common = sorted(expected & set(out.split()))
+            for resource in common:
+                reason = _check_cleanup_resource(shell, kind, resource, name, ids)
+                if reason:
+                    return reason
     except (compose.ComposeError, KeyError, TypeError, ValueError):
         return "Docker returned invalid cleanup resource information"
+    return None
+
+
+def _check_cleanup_resource(shell, kind, resource, name, ids):
+    rc, out, err = shell(["docker", kind, "inspect", resource], timeout=30)
+    if rc:
+        return UNVERIFIED_CLEANUP_PREFIX + (err or out).strip()
+    rows = json.loads(out)
+    if len(rows) != 1 or (rows[0].get("Labels") or {}).get("com.docker.compose.project") != name:
+        return "Cleanup refused: a declared " + kind + " belongs to another project"
+    if kind == "network" and set(rows[0].get("Containers") or {}) - ids:
+        return "Cleanup refused: a declared network has foreign containers"
     return None
 
 
@@ -440,7 +480,7 @@ class Run:
         found = {}
         for name in names:
             container = (state["services"].get(name) or {}).get("container") or name
-            rc, out, err = self.shell(["docker", "logs", "--tail", str(LOG_LINES), container], timeout=30)
+            _, out, err = self.shell(["docker", "logs", "--tail", str(LOG_LINES), container], timeout=30)
             found[name] = (out + err).strip()
         return found
 
@@ -615,7 +655,7 @@ ENGINE_PATHS = ("docker-compose.yml", ".env.example", "Makefile", "contract.lock
                 "lab-ui/lab_ui/", "lab-ui/server.py", "lab-ui/catalog.py", "certs/", "lab-ui/frames/", ".github/actions/",
                 ".github/workflows/e2e.yml", ".github/scripts/e2e_matrix.py", ".github/scripts/image_manifests.py")
 # A commit or a branch, as git is asked for it: no option can start with one of these characters
-REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./@^~-]{0,199}")
+REF = re.compile(r"\w[A-Za-z0-9_./@^~-]{0,199}", flags=re.ASCII)
 
 
 class PlanError(Exception):

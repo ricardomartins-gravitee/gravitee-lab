@@ -48,17 +48,23 @@ from pathlib import Path
 
 import yaml
 
+YAML_SUFFIX = ".yaml"
+JSON_SUFFIX = ".json"
+MISSING_MESSAGE = "does not exist"
+USERS_FILE = "users.yaml"
+MCP_STUDIO_LABEL = "MCP studio"
+
 try:
     from . import aim_agents, aim_guardrails, aim_proxies, apim, common
 except ImportError as e:
     raise ImportError("seedlint reads the seed as the seeder does and needs its requirements: pip install -r "
                       "seeder/requirements.txt (Python 3.10 or later), or run make setup") from e
 
-TEXT = (".yaml", ".yml", ".json", ".md", ".gapl", ".cedar", ".txt")   # whatever the seed may read, not only what it parses
+TEXT = (YAML_SUFFIX, ".yml", JSON_SUFFIX, ".md", ".gapl", ".cedar", ".txt")   # whatever the seed may read, not only what it parses
 # The pattern of Compose for a value of the seed service: ${NAME}, ${NAME-default}, ${NAME:-default}, and $$ for a dollar
 COMPOSE_VARIABLE = re.compile(r"\$(?:\$|\{[A-Za-z_]\w*(?::?-([^}]*))?\})")
 # A default opened and, when nothing closes it, read to the end of the text by every pattern of the seeder
-OPENING = re.compile(r"\$\$?\{[A-Za-z_][A-Za-z0-9_]*:-")
+OPENING = re.compile(r"\$\$?\{[A-Za-z_]\w*:-", flags=re.ASCII)
 
 SMALL = 256 * 1024         # the most an image of a theme may weigh: a theme is one document of the database
 LIMIT = 1024 * 1024        # the most of a file that is read, as the Lab's readers do (Tree.read)
@@ -232,7 +238,7 @@ def _slow(path, text):
     """How many characters the seeder's loader would read for the defaults that nothing closes, when it is more than SLOW
     (a JSON file is read string by string, so its strings are counted as the loader reads them), else 0."""
     texts = [text]
-    if str(path).endswith(".json"):
+    if str(path).endswith(JSON_SUFFIX):
         try:
             texts = list(_strings(_parsed(text)))
         except (ValueError, RecursionError):
@@ -248,10 +254,11 @@ def _uses(path, text):
     is written in the string, else, when an escape wrote it, where the string starts."""
     if "$" not in text and "\\" not in text:   # no variable, and no escape to write one: nothing to compose
         return []
-    if path.suffix in (".yaml", ".yml") and not any(a == "portal" and b in TEXTS for a, b in zip(path.parts, path.parts[1:])):
+    if path.suffix in (YAML_SUFFIX, ".yml") and not any(a == "portal" and b in TEXTS for a, b in zip(path.parts, path.parts[1:])):
         try:
             root = yaml.compose(text, Loader=yaml.SafeLoader)
-        except Exception:  # noqa: BLE001 - a text that does not compose is replaced as text by the seeder
+        # a text that does not compose is replaced as text by the seeder
+        except Exception:  # noqa: BLE001
             pass
         else:
             found = [(m, max(text.find(m.group(0), node.start_mark.index, node.end_mark.index), node.start_mark.index))
@@ -327,7 +334,7 @@ def _holdable(name, value):
     try:
         os.fsencode(name)
         os.fsencode(value)
-    except (UnicodeError, ValueError):
+    except ValueError:
         return False
     return True
 
@@ -343,7 +350,8 @@ def _seeded(folder):
         environment = seed_environment(service) if service else None
     except Unreadable as e:
         return None, [Problem("playground", str(compose), 0, e.why)]
-    except Exception as e:  # noqa: BLE001 - whatever a stranger's compose file makes the parser do is a finding, never a crash
+    # whatever a stranger's compose file makes the parser do is a finding, never a crash
+    except Exception as e:  # noqa: BLE001
         return None, [Problem("playground", str(compose), _line_of(e), "does not parse: " + _short(_flat(e)))]
     if environment is None:
         return None, []
@@ -392,7 +400,7 @@ def _referred(folder, base, name):
     """(file, why) a file of `base` names with `name`: the file, when it is a regular file of `folder` that no link leads
     to, else (None, "is outside the folder") or (None, "does not exist"), a link counting as no file."""
     if not isinstance(name, str) or not name or "\0" in name:
-        return None, "does not exist"
+        return None, MISSING_MESSAGE
     root = Path(os.path.normpath(folder))
     try:
         parts = Path(os.path.normpath(os.path.join(base, name))).relative_to(root).parts
@@ -405,10 +413,10 @@ def _referred(folder, base, name):
         here = here / part
         try:
             if stat.S_ISLNK(os.lstat(here).st_mode):
-                return None, "does not exist"
+                return None, MISSING_MESSAGE
         except OSError:
-            return None, "does not exist"
-    return (here, None) if here.is_file() else (None, "does not exist")
+            return None, MISSING_MESSAGE
+    return (here, None) if here.is_file() else (None, MISSING_MESSAGE)
 
 
 def _loaded(path, provided=None):
@@ -449,7 +457,7 @@ def _reader(folder, variables, found):
     def says(path, text):
         found.append((str(path.relative_to(folder)), text))
 
-    def specs(*parts, suffixes=(".yaml", ".yml", ".json")):
+    def specs(*parts, suffixes=(YAML_SUFFIX, ".yml", JSON_SUFFIX)):
         folders = folder.joinpath(*parts)
         if folders.is_symlink():
             says(folders, "is a link. Fix: a seed holds files, not links: copy the folder")
@@ -459,14 +467,19 @@ def _reader(folder, variables, found):
     return rendered, says, specs
 
 
+def _environment_users(folder, given, rendered, says):
+    users = set()
+    if _present(folder / USERS_FILE):
+        for user in rendered(folder / USERS_FILE, given).get("users") or []:
+            if not (user.get("source") and user.get("sourceId")):
+                says(folder / USERS_FILE, f"a user needs a source and a sourceId: {_brief(user)}")
+            users.add(user.get("sourceId"))
+    return users
+
+
 def _people(folder, given, rendered, says, specs):
     """The users.yaml and groups/ of an environment's folder, checked against one another: the hrids of its groups."""
-    users = set()
-    if _present(folder / "users.yaml"):
-        for user in rendered(folder / "users.yaml", given).get("users") or []:
-            if not (user.get("source") and user.get("sourceId")):
-                says(folder / "users.yaml", f"a user needs a source and a sourceId: {_brief(user)}")
-            users.add(user.get("sourceId"))
+    users = _environment_users(folder, given, rendered, says)
     hrids = set()
     for path in specs("groups"):
         group = rendered(path, given)
@@ -500,7 +513,7 @@ def _own_findings(folder, variables, found=None):
         if name in names:
             says(path, f"two categories are named {_brief(category['name'])}")
         names.add(name)
-    definitions = [(rendered(path, None), path) for path in specs("apis", suffixes=(".json",))]
+    definitions = [(rendered(path, None), path) for path in specs("apis", suffixes=(JSON_SUFFIX,))]
     for definition, path in definitions:
         _owner(definition, path, says)
     _policy_groups(None, rendered, says, specs, definitions)
@@ -510,7 +523,7 @@ def _own_findings(folder, variables, found=None):
 def _policy_groups(given, rendered, says, specs, definitions):
     """The shared-policy-groups/ of a folder, checked as the seed checks them (apim.policy_group_problems) against its API
     exports (`definitions`, [(definition, path)])."""
-    groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(".json",))]
+    groups = [(rendered(path, given), path) for path in specs("shared-policy-groups", suffixes=(JSON_SUFFIX,))]
     for path, text in apim.policy_group_problems(groups, definitions):
         says(path, text)
 
@@ -523,29 +536,41 @@ def _owner(definition, path, says):
         says(path, str(e))
 
 
+def _environment_values(folder_id, path, rendered, says):
+    identity = rendered(path, {"ENV_ID": folder_id})
+    if identity.get("id") != folder_id:
+        says(path, f"id is {_brief(identity.get('id'), quoted=True)}, the folder is {folder_id!r}")
+    if not identity.get("name"):
+        says(path, "name is missing")
+    if not re.fullmatch(r"[a-z0-9-]+", folder_id) or folder_id in ("default", "local"):
+        says(path, "an environment is named with lowercase letters, digits and dashes, and is not `local` or the platform's own")
+    return {"ENV_ID": folder_id, "ENV_NAME": identity.get("name") or ""}
+
+
 def _environment_findings(folder, variables, found=None):
     """[(path under the folder, what is wrong)] in one folder of seed/environments, read as the seed reads it (its variables
     replaced, ENV_ID and ENV_NAME given): the problems the files have with one another. They are added to `found` as they
     come, so that a caller that stops on a file of a shape nobody expected keeps those that came before it."""
     found = [] if found is None else found
-    id = folder.name
+    folder_id = folder.name
     rendered, says, specs = _reader(folder, variables, found)
 
     path = folder / "environment.yaml"
     if not _present(path):
         found.append(("environment.yaml", "missing"))
         return found
-    identity = rendered(path, {"ENV_ID": id})
-    if identity.get("id") != id:
-        says(path, f"id is {_brief(identity.get('id'), quoted=True)}, the folder is {id!r}")
-    if not identity.get("name"):
-        says(path, "name is missing")
-    if not re.fullmatch(r"[a-z0-9-]+", id) or id in ("default", "local"):
-        says(path, "an environment is named with lowercase letters, digits and dashes, and is not `local` or the platform's own")
-    given = {"ENV_ID": id, "ENV_NAME": identity.get("name") or ""}
+    given = _environment_values(folder_id, path, rendered, says)
     hrids = _people(folder, given, rendered, says, specs)
+    apis, cross_ids = _environment_apis(given, hrids, rendered, says, specs)
+    applications = _environment_applications(given, hrids, rendered, says, specs)
+    _environment_subscriptions(given, apis, applications, rendered, says, specs)
+    _environment_portal(folder, given, cross_ids, rendered, says, specs)
+    return found
+
+
+def _environment_apis(given, hrids, rendered, says, specs):
     apis, cross_ids, definitions = {}, set(), []
-    for path in specs("apis", suffixes=(".json",)):
+    for path in specs("apis", suffixes=(JSON_SUFFIX,)):
         definition = rendered(path, given)
         definitions.append((definition, path))
         _owner(definition, path, says)
@@ -559,6 +584,10 @@ def _environment_findings(folder, variables, found=None):
             if hrid not in hrids:
                 says(path, f"api.groups names {_brief(hrid)}, which is no group of the folder")
     _policy_groups(given, rendered, says, specs, definitions)
+    return apis, cross_ids
+
+
+def _environment_applications(given, hrids, rendered, says, specs):
     applications = {}
     for path in specs("applications"):
         application = rendered(path, given)
@@ -568,6 +597,10 @@ def _environment_findings(folder, variables, found=None):
         for hrid in application.get("groups") or []:
             if hrid not in hrids:
                 says(path, f"groups names {_brief(hrid)}, which is no group of the folder")
+    return applications
+
+
+def _environment_subscriptions(given, apis, applications, rendered, says, specs):
     for path in specs("subscriptions"):
         for sub in rendered(path, given).get("subscriptions") or []:
             where = f"{_brief(sub.get('application'))} → {_brief(sub.get('api'))} ({_brief(sub.get('plan'))})"
@@ -580,12 +613,24 @@ def _environment_findings(folder, variables, found=None):
                 says(path, f"{where}: no such plan on that API")
             else:
                 says_about_subscription(path, where, sub, plan, says)
+
+
+def _environment_portal(folder, given, cross_ids, rendered, says, specs):
     for path in specs("portal", "pages"):
         page = rendered(path, given)
-        if page.get("file"):
-            _, why = _referred(folder, path.parent, page["file"])
-            if why:
-                says(path, f"file {_brief(page['file'])} {why}")
+        if not page.get("file"):
+            continue
+        _, why = _referred(folder, path.parent, page["file"])
+        if why:
+            says(path, f"file {_brief(page['file'])} {why}")
+    _portal_assets(folder, given, rendered, says)
+    for path in specs("portal", "listings"):
+        for item in rendered(path, given).get("apis") or []:
+            if item.get("apiHrid") not in cross_ids:
+                says(path, f"apiHrid {_brief(item.get('apiHrid'))} is the crossId of no API of the folder")
+
+
+def _portal_assets(folder, given, rendered, says):
     theme = folder / "portal" / "theme.yaml"
     if _present(theme):
         for what, asset in (rendered(theme, given).get("assets") or {}).items():
@@ -594,24 +639,22 @@ def _environment_findings(folder, variables, found=None):
                 says(theme, f"assets.{_brief(what)} {_brief(asset)} {why}")
             elif image.stat().st_size > SMALL:
                 says(theme, f"assets.{_brief(what)} {_brief(asset)} weighs more than {SMALL // 1024} KB")
-    for path in specs("portal", "listings"):
-        for item in rendered(path, given).get("apis") or []:
-            if item.get("apiHrid") not in cross_ids:
-                says(path, f"apiHrid {_brief(item.get('apiHrid'))} is the crossId of no API of the folder")
-    return found
+
+
+def _consumer_problems(configuration, pushes):
+    if pushes and not configuration:
+        yield "a push plan needs a consumerConfiguration"
+    if configuration and not pushes:
+        yield "only a push plan takes a consumerConfiguration"
+    token = ((configuration or {}).get("entrypointConfiguration") or {}).get("auth", {}).get("token")
+    if token is not None and not (isinstance(token, dict) and token.get("value")):
+        yield "the token of a webhook is an object, token: {value: ...}"
 
 
 def says_about_subscription(path, where, sub, plan, says):
     """What the platform refuses of a subscription to this plan, from its file."""
-    pushes = plan.get("mode") == "PUSH"
-    configuration = sub.get("consumerConfiguration")
-    if pushes and not configuration:
-        says(path, f"{where}: a push plan needs a consumerConfiguration")
-    if configuration and not pushes:
-        says(path, f"{where}: only a push plan takes a consumerConfiguration")
-    token = ((configuration or {}).get("entrypointConfiguration") or {}).get("auth", {}).get("token")
-    if token is not None and not (isinstance(token, dict) and token.get("value")):
-        says(path, f"{where}: the token of a webhook is an object, token: {{value: ...}}")
+    for why in _consumer_problems(sub.get("consumerConfiguration"), plan.get("mode") == "PUSH"):
+        says(path, f"{where}: {why}")
     if sub.get("pending") and plan.get("validation") != "MANUAL":
         says(path, f"{where}: a subscription stays pending only on a plan that validates by hand")
     if sub.get("pending") and sub.get("apiKey"):
@@ -627,6 +670,72 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
+def _studio_definition_problems(spec):
+    given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
+    found = [] if len(given) == 1 else [f"it gives {' or '.join(aim_proxies.VERSION_KEYS)}, one of the two"]
+    if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
+        found.append("a protocol version is text: quote it")
+    if "primaryOwner" in spec:
+        try:
+            apim.owner_named(spec["primaryOwner"], MCP_STUDIO_LABEL)
+        except common.SeedError as e:
+            found.append(str(e))
+    try:
+        aim_proxies.check_upstream_auth(spec, MCP_STUDIO_LABEL)
+    except common.SeedError as e:
+        found.append(str(e))
+    try:
+        aim_proxies.check_category_keys(spec)
+    except common.SeedError as e:
+        found.append(str(e))
+    try:
+        aim_proxies.check_studio_flows(spec, MCP_STUDIO_LABEL)
+    except common.SeedError as e:
+        found.append(str(e))
+    try:
+        aim_proxies.read_authorization(spec, spec.get("name"))
+    except common.SeedError as e:
+        found.append(str(e))
+    return found
+
+
+def _studio_subscription_problems(sub):
+    unknown = sorted(set(sub) - set(aim_proxies.SUBSCRIPTION_KEYS), key=str)
+    if unknown:
+        yield (f"subscriptions: {_brief(', '.join(map(str, unknown)))} is not a key of a subscription "
+               f"({', '.join(aim_proxies.SUBSCRIPTION_KEYS)})")
+    if not (isinstance(sub.get("application"), str) and sub["application"]):
+        yield "subscriptions: each names its application"
+    elif "plan" in sub and not (isinstance(sub["plan"], str) and sub["plan"]):
+        yield f"subscriptions: the plan of {_brief(sub['application'])} is the name of a plan of the studio"
+    elif "apiKey" in sub and not isinstance(sub["apiKey"], str):
+        yield (f"subscriptions: the apiKey of {_brief(sub['application'])} is read as {type(sub['apiKey']).__name__}, "
+               "not as text: quote the variable in the file, '${NAME}'")
+    elif "apiKey" in sub and not sub["apiKey"]:
+        yield f"subscriptions: the apiKey of {_brief(sub['application'])} is empty"
+
+
+def _studio_plan_problems(spec, listed):
+    if "access" in spec:
+        plan_name, security = _mapping(_mapping(spec["access"]).get("agents")).get("name"), "JWT"
+    else:
+        plan = _mapping(spec.get("plan"))
+        plan_name, security = plan.get("name"), _mapping(plan.get("security")).get("type")
+    if not isinstance(plan_name, str) or not plan_name.strip():
+        return ["subscriptions: the plan must have a name"]
+    found = []
+    for sub in listed:
+        where = f"subscriptions: {_brief(sub['application'])}"
+        name = sub.get("plan", plan_name)
+        if name != plan_name:
+            found.append(f"{where}: {_brief(name, quoted=True)} is no plan of the studio that takes subscriptions")
+        elif security in ("KEYLESS", "KEY_LESS"):   # a studio's plan says KEYLESS (Agent Management), an API's KEY_LESS
+            found.append(f"{where}: a keyless plan takes no subscription")
+        elif sub.get("apiKey") and security != "API_KEY":
+            found.append(f"{where}: an apiKey needs a plan with API keys")
+    return found
+
+
 def studio_problems(spec):
     """What the seed or the platform refuses of a studio's file (seed/aim/studios), read as the seed reads it: its protocol
     versions (aim_proxies.protocol_versions), its primary owner, its upstream authentication, the shape of its `categories`,
@@ -635,70 +744,15 @@ def studio_problems(spec):
     built in steps (`access`), whose registration plan is closed."""
     if not isinstance(spec, dict):
         return []
-    given = [spec[key] for key in aim_proxies.VERSION_KEYS if key in spec]
-    found = [] if len(given) == 1 else [f"it gives {' or '.join(aim_proxies.VERSION_KEYS)}, one of the two"]
-    if len(given) == 1 and not all(isinstance(v, str) for v in (given[0] if isinstance(given[0], list) else [given[0]])):
-        found.append("a protocol version is text: quote it")
-    if "primaryOwner" in spec:
-        try:
-            apim.owner_named(spec["primaryOwner"], "MCP studio")
-        except common.SeedError as e:
-            found.append(str(e))
-    try:
-        aim_proxies.check_upstream_auth(spec, "MCP studio")
-    except common.SeedError as e:
-        found.append(str(e))
-    try:
-        aim_proxies.check_category_keys(spec)
-    except common.SeedError as e:
-        found.append(str(e))
-    try:
-        aim_proxies.check_studio_flows(spec, "MCP studio")
-    except common.SeedError as e:
-        found.append(str(e))
-    try:
-        aim_proxies.read_authorization(spec, spec.get("name"))
-    except common.SeedError as e:
-        found.append(str(e))
+    found = _studio_definition_problems(spec)
     listed = spec.get("subscriptions")
     if listed is None:   # no `subscriptions`, or `subscriptions:` with nothing under it, which the seed reads as none
         return found
     if not isinstance(listed, list) or not all(isinstance(sub, dict) for sub in listed):
         return [*found, "subscriptions is a list of {application, plan, apiKey}"]
     for sub in listed:
-        unknown = sorted(set(sub) - set(aim_proxies.SUBSCRIPTION_KEYS), key=str)
-        if unknown:
-            found.append(f"subscriptions: {_brief(', '.join(map(str, unknown)))} is not a key of a subscription "
-                         f"({', '.join(aim_proxies.SUBSCRIPTION_KEYS)})")
-        if not (isinstance(sub.get("application"), str) and sub["application"]):
-            found.append("subscriptions: each names its application")
-        elif "plan" in sub and not (isinstance(sub["plan"], str) and sub["plan"]):
-            found.append(f"subscriptions: the plan of {_brief(sub['application'])} is the name of a plan of the studio")
-        elif "apiKey" in sub and not isinstance(sub["apiKey"], str):
-            found.append(f"subscriptions: the apiKey of {_brief(sub['application'])} is read as {type(sub['apiKey']).__name__}, "
-                         "not as text: quote the variable in the file, '${NAME}'")
-        elif "apiKey" in sub and not sub["apiKey"]:
-            found.append(f"subscriptions: the apiKey of {_brief(sub['application'])} is empty")
-    if found:
-        return found
-    if "access" in spec:
-        plan_name, security = _mapping(_mapping(spec["access"]).get("agents")).get("name"), "JWT"
-    else:
-        plan = _mapping(spec.get("plan"))
-        plan_name, security = plan.get("name"), _mapping(plan.get("security")).get("type")
-    if not isinstance(plan_name, str) or not plan_name.strip():
-        return ["subscriptions: the plan must have a name"]
-    plans = {plan_name: security}
-    for sub in listed:
-        where = f"subscriptions: {_brief(sub['application'])}"
-        name = sub.get("plan", next(iter(plans)))
-        if name not in plans:
-            found.append(f"{where}: {_brief(name, quoted=True)} is no plan of the studio that takes subscriptions")
-        elif plans[name] in ("KEYLESS", "KEY_LESS"):   # a studio's plan says KEYLESS (Agent Management), an API's KEY_LESS
-            found.append(f"{where}: a keyless plan takes no subscription")
-        elif sub.get("apiKey") and plans[name] != "API_KEY":
-            found.append(f"{where}: an apiKey needs a plan with API keys")
-    return found
+        found.extend(_studio_subscription_problems(sub))
+    return found or _studio_plan_problems(spec, listed)
 
 
 # --- One playground, and a folder of them -----------------------------------------------
@@ -716,7 +770,8 @@ def _parse(path, text, matches, environment, provided):
             return None, _loaded(path, dict.fromkeys(provided, "x"))
     except Unreadable as e:
         return Problem("read", str(path), 0, e.why), None
-    except Exception as e:  # noqa: BLE001 - whatever a stranger's file makes the loader do is a finding, never a crash
+    # whatever a stranger's file makes the loader do is a finding, never a crash
+    except Exception as e:  # noqa: BLE001
         return Problem("parse", str(path), _line_of(e), "does not parse once its variables are replaced: " + _short(_flat(e))), None
 
 
@@ -724,6 +779,68 @@ def _front_matter(text):
     """The front matter of a SKILL.md, as the seeder of the skills reads it, else an empty text."""
     head = FRONT_MATTER.match(text)
     return head.group(1) if head else ""
+
+
+def _seed_document(path, text, folder, environment, out):
+    matches = _variables(text)
+    provided = provided_to(path, folder)
+    if _slow(path, text):
+        out.append(Problem("read", str(path), 0, UNCLOSED))
+        return True, None
+    unset = _first_uses(_uses(path, text), environment, provided)
+    for name, offset in unset[:MANY]:
+        out.append(Problem("variable", str(path), text.count("\n", 0, offset) + 1,
+                           f"{name} has no value: the seed service sets none. Fix: set it, with a value, in the seed "
+                           f"service's environment, or give it a default (${{{name}:-default}})."))
+    if len(unset) > MANY:
+        out.append(Problem("variable", str(path), 0, f"{len(unset) - MANY} more variables have no value."))
+    if unset:
+        return True, None
+    if path.suffix not in (YAML_SUFFIX, ".yml", JSON_SUFFIX):
+        return False, None
+    failure, spec = _parse(path, text, matches, environment, provided)
+    if failure:
+        out.append(failure)
+    return bool(failure), spec
+
+
+def _domain_findings(path, folder, spec, out):
+    if path.suffix not in (YAML_SUFFIX, ".yml"):
+        return
+    aim = folder / "seed" / "aim"
+    if path.parent == aim / "studios":
+        out.extend(Problem("studio", str(path), 0, _short(said)) for said in studio_problems(spec))
+    elif path.parent == aim / "agents" and isinstance(spec, dict):
+        try:
+            aim_agents.agent_fields(spec, path.name)
+        except common.SeedError as e:
+            out.append(Problem("agent", str(path), 0, _short(_flat(e))))
+    elif path.parent == aim / "guardrails":
+        try:
+            if not isinstance(spec, dict):
+                raise common.SeedError("seed fields need an object")
+            aim_guardrails.definition(spec, str(path.name))
+        # malformed seed fields are findings, never a crash
+        except Exception as e:  # noqa: BLE001
+            out.append(Problem("fields", str(path), 0, _short(_flat(e))))
+
+
+def _environment_cross_checks(folder, environment, unread, out):
+    # The files of an environment agree with one another only once each of them can be read: the platform's own, then the others
+    checked, environments = [(folder / "seed" / "apim", _own_findings)], folder / "seed" / "environments"
+    if environments.is_dir() and not environments.is_symlink():
+        checked += [(each, _environment_findings) for each in _playgrounds(environments)[0]]
+    for each, findings in checked:
+        if not each.is_dir() or each.is_symlink() or any(each in path.parents for path in unread):
+            continue
+        told = []
+        try:
+            findings(each, environment, told)
+        # a stranger's file of any shape is a finding, never a crash
+        except Exception as e:  # noqa: BLE001
+            told.append(("", "cannot be checked: " + f"{type(e).__name__}: {_flat(e)}"))
+        out.extend(Problem("environment", str(each / relative) if relative else str(each), 0, _short(text))
+                   for relative, text in told)
 
 
 def _lint(folder):
@@ -748,57 +865,12 @@ def _lint(folder):
             if path.name == "SKILL.md" and path.parent.parent == skills and common.merged_pairs(_front_matter(text)) > common.COPIED:
                 out.append(Problem("read", str(path), 0, common.MERGES))
             continue
-        matches = _variables(text)
-        provided = provided_to(path, folder)
-        blocked = False
-        if _slow(path, text):
-            out.append(Problem("read", str(path), 0, UNCLOSED))
-            blocked = True
-        else:
-            unset = _first_uses(_uses(path, text), environment, provided)
-            for name, offset in unset[:MANY]:
-                out.append(Problem("variable", str(path), text.count("\n", 0, offset) + 1,
-                                   f"{name} has no value: the seed service sets none. Fix: set it, with a value, in the seed "
-                                   f"service's environment, or give it a default (${{{name}:-default}})."))
-            if len(unset) > MANY:
-                out.append(Problem("variable", str(path), 0, f"{len(unset) - MANY} more variables have no value."))
-            blocked = bool(unset)
-        spec = None
-        if not blocked and path.suffix in (".yaml", ".yml", ".json"):
-            failure, spec = _parse(path, text, matches, environment, provided)
-            if failure:
-                out.append(failure)
-                blocked = True
+        blocked, spec = _seed_document(path, text, folder, environment, out)
         if blocked:
             unread.add(path)
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "studios":
-            out.extend(Problem("studio", str(path), 0, _short(said)) for said in studio_problems(spec))
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "agents" and isinstance(spec, dict):
-            try:
-                aim_agents.agent_fields(spec, path.name)
-            except common.SeedError as e:
-                out.append(Problem("agent", str(path), 0, _short(_flat(e))))
-        elif path.suffix in (".yaml", ".yml") and path.parent == folder / "seed" / "aim" / "guardrails":
-            try:
-                if not isinstance(spec, dict):
-                    raise common.SeedError("seed fields need an object")
-                aim_guardrails.definition(spec, str(path.name))
-            except Exception as e:  # noqa: BLE001 - malformed seed fields are findings, never a crash
-                out.append(Problem("fields", str(path), 0, _short(_flat(e))))
-    # The files of an environment agree with one another only once each of them can be read: the platform's own, then the others
-    checked, environments = [(folder / "seed" / "apim", _own_findings)], folder / "seed" / "environments"
-    if environments.is_dir() and not environments.is_symlink():
-        checked += [(each, _environment_findings) for each in _playgrounds(environments)[0]]
-    for each, findings in checked:
-        if not each.is_dir() or each.is_symlink() or any(each in path.parents for path in unread):
-            continue
-        told = []
-        try:
-            findings(each, environment, told)
-        except Exception as e:  # noqa: BLE001 - a stranger's file of any shape is a finding, never a crash
-            told.append(("", "cannot be checked: " + f"{type(e).__name__}: {_flat(e)}"))
-        out.extend(Problem("environment", str(each / relative) if relative else str(each), 0, _short(text))
-                   for relative, text in told)
+        else:
+            _domain_findings(path, folder, spec, out)
+    _environment_cross_checks(folder, environment, unread, out)
     return Report(sorted(out, key=lambda p: (p.path, p.line, p.check, p.message)), 1, read)
 
 
@@ -891,6 +963,15 @@ def _n(count, noun):
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
+def _folder_summary(folder, report):
+    read = f"{_n(report.files, 'seed file')} of {_n(report.playgrounds, 'playground')} ({folder})"
+    if report.problems:
+        return f"{_n(len(report.problems), 'problem')} in {read}"
+    if report.playgrounds:
+        return f"All good: {read}"
+    return f"Nothing to lint: no playground of {folder} has a seed."
+
+
 def main(argv=None, out=None):
     """The command. `out` is where it prints (sys.stdout)."""
     parser = argparse.ArgumentParser(prog="seedlint.py", description="Lints the seed files of playgrounds, as the seeder reads them.",
@@ -910,13 +991,7 @@ def main(argv=None, out=None):
             continue
         report = lint(folder)
         found.extend(report.problems)
-        read = f"{_n(report.files, 'seed file')} of {_n(report.playgrounds, 'playground')} ({folder})"
-        if report.problems:
-            lines.append(f"{_n(len(report.problems), 'problem')} in {read}")
-        elif report.playgrounds:
-            lines.append(f"All good: {read}")
-        else:
-            lines.append(f"Nothing to lint: no playground of {folder} has a seed.")
+        lines.append(_folder_summary(folder, report))
     shown = found[:SHOWN]
     if args.format == "github":
         shown = [problem._replace(path=_in_repository(problem.path)) for problem in shown]

@@ -316,7 +316,7 @@ class Moving(Base):
     def test_a_running_job_refuses_the_move_before_anything_moves(self):
         self.patch(jobs, "JOBS", jobs.Jobs())
         job = jobs.Job("Start Acme", [["true"]], key="addon:x", verb="start")
-        jobs.JOBS.jobs.append(job)
+        jobs.JOBS.history.append(job)
         jobs.JOBS.current = job
         self.assertEqual(moving.plan("playground", "@sandbox/sandbox")["alone"]["held"], "Wait for Start Acme",
                          "the dialog says it first")

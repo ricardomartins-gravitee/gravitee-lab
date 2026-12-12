@@ -32,8 +32,16 @@ function place(trigger, size, win, { align = "start", minWidth = 0, side: kept =
   const room = { below: win.height - MARGIN - (trigger.bottom + GAP), above: trigger.top - GAP - MARGIN };
   const fits = (side) => size.height <= room[side];
   const more = room.below >= room.above ? "below" : "above";
-  const side = kept && kept !== "over" && fits(kept) ? kept : fits("below") ? "below" : fits("above") ? "above"
-    : room[more] >= MIN ? more : "over";
+  let side = "over";
+  if (kept && kept !== "over" && fits(kept)) {
+    side = kept;
+  } else if (fits("below")) {
+    side = "below";
+  } else if (fits("above")) {
+    side = "above";
+  } else if (room[more] >= MIN) {
+    side = more;
+  }
   const start = align === "end" ? trigger.right - width : trigger.left;
   const left = Math.max(MARGIN, Math.min(start, win.width - MARGIN - width));
   if (side === "over") {
@@ -70,7 +78,7 @@ function clipped(pop) {
    first placing. `scroller` is what scrolls in it when it is cut (the picker's list; the menu itself): its natural height is read
    from it, so that a placing never moves what was scrolled to. Answers {update(), stop()}. */
 function attach(pop, trigger, { align = "start", minWidth = 0, scroller = pop, away }) {
-  const host = trigger.closest("dialog[open]") || document.body;
+  const host = trigger.closest("dialog[open]:not([data-inline-dialog])") || document.body;
   if (pop.parentElement !== host) host.append(pop);
   let side = null, queued = false, open = true;
   const stop = () => {

@@ -34,6 +34,8 @@ from . import gitx, registry, understood
 from . import store as bare
 from .registry import CatalogError
 
+CATALOG_UNREADABLE = "catalog.yml: it could not be read."
+
 SCHEMA = 1   # the format of catalog.yml and of the layout that this Lab reads
 LEGACY_NOTE = "# For older Gravitee Labs: written by catalog.py"   # the comment of their lines in a file catalog.py writes
 # The versions of a catalog whose files `searched` reads to find one this Lab understands, and the seconds it spends on them: a real
@@ -68,10 +70,10 @@ _ODD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]")
 # A line at the left edge that is a key of the block (or any `x-` extension, which Compose ignores), quoted or not
 _EXTENSION = re.compile(r"""["']?x-""")
 _START = re.compile(r"---(?:[ \t]+#.*|[ \t]*)")   # the line that opens a document, alone or with a comment
-_VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}")
+_VERSION = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}", flags=re.ASCII)
 _NS = re.compile(paths.NS)
 _LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]*)*")
-_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+")
+_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)
 _SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _UNIT = re.compile(r"(addon|setup|playground):[a-z0-9-]+")
 
@@ -92,7 +94,11 @@ def compat(level: int, contract: int, contract_min: int) -> str:
     high, low = _level(contract, 1), _level(contract_min, 1)
     if type(level) is not int:
         return "old"
-    return "new" if level > high else "old" if level < low else "ok"
+    if level > high:
+        return "new"
+    if level < low:
+        return "old"
+    return "ok"
 
 
 def searched(levels: list, contract: int, contract_min: int, readable) -> tuple:
@@ -198,6 +204,13 @@ def _names(value, pattern, limit):
     return list(dict.fromkeys(value))
 
 
+def _required_text(meta, key, meaning, problems):
+    if key not in meta:
+        problems.append(f"{key} is required")
+    elif not _text(meta[key]) or not registry.shown(meta[key], 1 << 16):
+        problems.append(f"{key} must be text: {meaning}")
+
+
 def _required(meta, problems):
     """The checks of the fields every catalog.yml has (id, name, description, version) and of the legacy fields when they are
     there (schema, lab): older Gravitee Labs read them, this Lab does not need them."""
@@ -209,11 +222,8 @@ def _required(meta, problems):
         problems.append("id is required")
     elif not (isinstance(meta["id"], str) and _NS.fullmatch(meta["id"])):
         problems.append(NAMESPACE_PROBLEM)
-    for key, what in (("name", "the name that is shown"), ("description", "one line that says what it holds")):
-        if key not in meta:
-            problems.append(f"{key} is required")
-        elif not _text(meta[key]) or not registry.shown(meta[key], 1 << 16):
-            problems.append(f"{key} must be text: {what}")
+    _required_text(meta, "name", "the name that is shown", problems)
+    _required_text(meta, "description", "one line that says what it holds", problems)
     if "version" not in meta:
         problems.append("version is required")
     elif not (isinstance(meta["version"], str) and _VERSION.fullmatch(meta["version"])):
@@ -239,6 +249,10 @@ def _optional(meta, problems, lenient=False):
     if meta.get("host_access") is not None and not isinstance(meta["host_access"], bool) \
             and f"host_access={meta['host_access']}" not in odd:
         problems.append("host_access must be true or false")
+    _optional_unit_names(meta, problems, odd)
+
+
+def _optional_unit_names(meta, problems, odd):
     for key in ("moved_from", "canary"):
         value = meta.get(key)
         if isinstance(value, list) and odd:
@@ -300,18 +314,22 @@ def _renamed(renamed, problems, odd=frozenset()):
                 or not all(isinstance(one, str) and pattern.fullmatch(one) for pair in pairs.items() for one in pair):
             problems.append(f"{where} must map old names to new ones, both {what}, at most {RENAMED_LIMIT}")
             continue
-        for old, new in pairs.items():
-            if old == new:
-                problems.append(f"{where}: {old} is renamed to itself")
-            elif part == "items" and old.partition(":")[0] != new.partition(":")[0]:
-                problems.append(f"{where}: {old} cannot become {new}, an item of another kind")
-        looping = sorted(old for old, new in pairs.items() if old != new and chain_end(pairs, old) is None)
-        if looping:
-            problems.append(f"{where}: {looping[0]} is renamed in a circle")
-            continue
-        for first, second in _merged(pairs):
-            problems.append(f"{where}: {first} and {second} are both renamed to {chain_end(pairs, first)}: two names become one "
-                            "only when one was renamed to the other before")
+        _rename_graph_problems(part, where, pairs, problems)
+
+
+def _rename_graph_problems(part, where, pairs, problems):
+    for old, new in pairs.items():
+        if old == new:
+            problems.append(f"{where}: {old} is renamed to itself")
+        elif part == "items" and old.partition(":")[0] != new.partition(":")[0]:
+            problems.append(f"{where}: {old} cannot become {new}, an item of another kind")
+    looping = sorted(old for old, new in pairs.items() if old != new and chain_end(pairs, old) is None)
+    if looping:
+        problems.append(f"{where}: {looping[0]} is renamed in a circle")
+        return
+    for first, second in _merged(pairs):
+        problems.append(f"{where}: {first} and {second} are both renamed to {chain_end(pairs, first)}: two names become one "
+                        "only when one was renamed to the other before")
 
 
 def _required_catalogs(requires, problems):
@@ -334,13 +352,17 @@ def _required_catalogs(requires, problems):
         elif not isinstance(want, dict):
             problems.append(f"{where} must hold url and min")
         else:
-            if not _address_ok(want.get("url")):
-                problems.append(f"{where}.url must be a Git address without a user name, such as "
-                                "https://github.com/owner/repo.git")
-            if not (isinstance(want.get("min"), str) and _VERSION.fullmatch(want["min"])):
-                problems.append(f"{where}.min must be three numbers with dots, such as 1.0.0")
-            if want.get("name") is not None and not _text(want["name"]):
-                problems.append(f"{where}.name must be text")
+            _catalog_dependency_problems(where, want, problems)
+
+
+def _catalog_dependency_problems(where, want, problems):
+    if not _address_ok(want.get("url")):
+        problems.append(f"{where}.url must be a Git address without a user name, such as "
+                        "https://github.com/owner/repo.git")
+    if not (isinstance(want.get("min"), str) and _VERSION.fullmatch(want["min"])):
+        problems.append(f"{where}.min must be three numbers with dots, such as 1.0.0")
+    if want.get("name") is not None and not _text(want["name"]):
+        problems.append(f"{where}.name must be text")
 
 
 def _address_ok(value) -> bool:
@@ -412,11 +434,19 @@ def unknown_values(meta: dict) -> List[str]:
     items = renamed.get("items") if isinstance(renamed.get("items"), dict) else {}
     for key, listed in (("canary", meta.get("canary")), ("moved_from", meta.get("moved_from")),
                         ("renamed.items", [one for pair in items.items() for one in pair])):
-        for one in listed if isinstance(listed, list) else ():
-            kind, _, name = one.partition(":") if isinstance(one, str) else ("", "", "")
-            if kind not in paths.KINDS and _VALUE_SHAPE.fullmatch(kind) and re.fullmatch(r"[a-z0-9-]+", name):
-                found.append(f"{key}={one}")
+        found.extend(f"{key}={one}" for one in _unknown_kinds(listed))
     return sorted(set(found))
+
+
+def _unknown_kinds(listed):
+    if not isinstance(listed, list):
+        return
+    for one in listed:
+        if not isinstance(one, str):
+            continue
+        kind, _, name = one.partition(":")
+        if kind not in paths.KINDS and _VALUE_SHAPE.fullmatch(kind) and re.fullmatch(r"[a-z0-9-]+", name):
+            yield one
 
 
 def _kinds_known(value) -> list:
@@ -487,11 +517,11 @@ def _screen(file) -> None:
     or a file without end would hold or fill the process that reads it."""
     data, _ = registry._read(os.fspath(file), FILE_LIMIT, follow=False)
     if data is None:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400)
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400) from None
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400) from None
     text = text.lstrip("\ufeff")
     if _ODD.search(text):
         raise CatalogError("catalog_invalid", "catalog.yml: it holds a control character or an unusual line break.", 400)
@@ -522,7 +552,7 @@ def read_catalog(path: str, address: Optional[gitx.Address] = None, borrowed: It
     try:
         config = compose.raw(str(path), timeout=20)
     except compose.ComposeError as error:
-        raise CatalogError("catalog_invalid", "catalog.yml: it could not be read.", 400, output=str(error)) from None
+        raise CatalogError("catalog_invalid", CATALOG_UNREADABLE, 400, output=str(error)) from None
     block = config.get(BLOCK) if isinstance(config, dict) else None
     if block is None:
         raise CatalogError("catalog_invalid", f"catalog.yml: it has no {BLOCK} block.", 400)
@@ -583,17 +613,14 @@ def with_legacy(text: str, lab: Optional[int]) -> str:
     have = found.get("lab")
     if lab is None:
         written = have[1].group("value").strip().strip("\"'") if have else ""
-        lab = int(written) if re.fullmatch(r"[0-9]+", written) else 1   # isdigit takes ², which int refuses
+        lab = int(written) if re.fullmatch(r"\d+", written, flags=re.ASCII) else 1   # isdigit takes ², which int refuses
     wanted = {"schema": SCHEMA, "lab": lab}
     for key, (at, match) in found.items():
         lines[at] = f"{match.group('head')}{wanted[key]}{match.group('tail')}"
     pad = " " * indent
     end_of_line = "\r" if lines[start].endswith("\r") else ""   # a file written with CRLF stays so
     if "lab" not in found:
-        after = next((at for at in range(end - 1, start, -1) if re.match(rf"{pad}[\"']?version[\"']?[ \t]*:", lines[at])), None)
-        place = after + 1 if after is not None else end
-        while after is None and place > start + 1 and not lines[place - 1].strip():
-            place -= 1   # before the blank lines that end the block
+        place = _legacy_level_line(lines, start, end, pad)
         lines.insert(place, f"{pad}lab: {lab}   {LEGACY_NOTE}{end_of_line}")
     if "schema" not in found:
         lines.insert(start + 1, f"{pad}schema: {SCHEMA}   {LEGACY_NOTE}{end_of_line}")
@@ -601,6 +628,14 @@ def with_legacy(text: str, lab: Optional[int]) -> str:
 
 
 # ---------------------------------------------------------------- the versions of a catalog
+
+def _legacy_level_line(lines, start, end, pad):
+    after = next((at for at in range(end - 1, start, -1) if re.match(rf"{pad}[\"']?version[\"']?[ \t]*:", lines[at])), None)
+    place = after + 1 if after is not None else end
+    while after is None and place > start + 1 and not lines[place - 1].strip():
+        place -= 1   # before the blank lines that end the block
+    return place
+
 
 def _lab_of(data) -> Optional[int]:
     """The `lab` a catalog.yml states, from its bytes, read the way the registry reads the file of an install; 0 (a

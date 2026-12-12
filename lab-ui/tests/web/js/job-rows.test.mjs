@@ -19,8 +19,11 @@ const running = (id) => ({ job: { id, title: "Start the stack", done: false, sta
 globalThis.fetch = async () => ({ status: 200, ok: true, headers: { get: () => "" }, json: async () => running("j1") });
 
 const { store } = await import("../../../web/js/core.js");
-const { initJobs } = await import("../../../web/js/activity/jobs.js");
-page.el("drawer").hidden = true;
+const { initJobs, showOutput } = await import("../../../web/js/activity/jobs.js");
+const rawLabel = page.doc.createElement("label");
+rawLabel.append(page.el("job-raw"));
+page.el("job-log-head").append(rawLabel);
+page.el("drawer").append(page.el("drawer-close"), page.el("job-log-head"));
 initJobs();
 await store.refresh();
 await flush();
@@ -32,6 +35,16 @@ const steps = () => page.el("job-steps");
 
 test("the job is followed on its stream", () => {
   assert.equal(stream.url, "/api/jobs/j1");
+});
+
+test("opening the activity drawer moves focus to Close and returns it to the opener", () => {
+  const opener = page.el("activity");
+  opener.hidden = false;
+  opener.focus();
+  showOutput("j1");
+  assert.deepEqual([page.el("drawer").open, page.doc.activeElement.id], [true, "drawer-close"]);
+  page.el("drawer-close").click();
+  assert.deepEqual([page.el("drawer").open, page.doc.activeElement.id], [false, "activity"]);
 });
 
 test("a row keeps its spinner while the bytes of its image change", () => {

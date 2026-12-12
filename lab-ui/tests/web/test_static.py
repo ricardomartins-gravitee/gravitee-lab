@@ -249,7 +249,7 @@ class Styles(Case):
                     selector = stack.pop()
                     if head.strip() and not selector.startswith("@"):
                         context = tuple(item for item in stack if item.startswith("@"))
-                        self.assertFalse((selector, context) in seen, f"{name(sheet)} declares {selector} twice {' '.join(context)}")
+                        self.assertNotIn((selector, context), seen, f"{name(sheet)} declares {selector} twice {' '.join(context)}")
                         seen.add((selector, context))
                     head = ""
                 else:
@@ -290,7 +290,7 @@ class Libraries(Case):
 
     def test_loadscript_asks_the_browser_to_check_the_hash(self):
         core = (WEB / "js" / "core.js").read_text()
-        self.assertTrue("export function loadScript(src, integrity) {" in core, "loadScript takes the hash of the file")
+        self.assertIn("export function loadScript(src, integrity) {", core, "loadScript takes the hash of the file")
         self.assertTrue(re.search(r'\{\s*src, integrity, crossOrigin: "anonymous"', core), "and asks the browser to check it")
 
 

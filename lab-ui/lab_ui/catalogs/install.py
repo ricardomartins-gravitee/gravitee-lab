@@ -35,6 +35,7 @@ The locks are the advisory lock of the catalogs (`registry.flock`), then `projec
 what a reader reads, in that order."""
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -52,6 +53,11 @@ from .. import paths
 from . import defaults, gitx, manifest, registry, renames, resolve, trust, understood
 from . import store as bare
 from .registry import CatalogError
+
+STAGING_PREFIX = ".stage-"
+CATALOG_GROUP = "@catalog"
+INSTALL_TIMEOUT = "This took too long. Start again."
+UNREAD_INSTALL_CONTENT = "the install does not read"
 
 # A test sets it to a callable that takes the label of the step about to be taken and raises to stop the run there
 STEP = None
@@ -155,14 +161,32 @@ def _owner(path) -> Optional[str]:
         first = os.path.relpath(path, os.path.join(paths.ROOT, paths.CATALOGS_DIR)).split(os.sep)[0]
     except ValueError:
         return None
-    first = first[len(".stage-"):] if first.startswith(".stage-") else first
+    first = first[len(STAGING_PREFIX):] if first.startswith(STAGING_PREFIX) else first
     return first if _NS.fullmatch(first) else None
+
+
+def _make_child_dir(fd: int, part: str) -> int:
+    """Open a new catalog directory without undoing the user's group or other umask settings."""
+    try:
+        os.mkdir(part, 0o755, dir_fd=fd)
+    except FileExistsError:
+        return os.open(part, _DIR, dir_fd=fd)
+    below = os.open(part, _DIR, dir_fd=fd)
+    try:
+        mode = stat.S_IMODE(os.fstat(below).st_mode)
+        if mode & 0o700 != 0o700:
+            os.fchmod(below, mode | 0o700)
+    except BaseException:
+        os.close(below)
+        raise
+    return below
 
 
 def _open_dir(root, parts, create, follow_root=False) -> Optional[int]:
     """A descriptor for the folder `root/parts`, every component opened without following a link, so that what a
-    container planted in a state folder can never redirect a write. The missing ones are made 0755 when `create` (None
-    when they are not and it is not). A link or a file where a folder must be is `Unsafe`. The caller closes it."""
+    container planted in a state folder can never redirect a write. When `create`, make missing folders with
+    owner access and group/other access limited by the umask. Otherwise return None for a missing folder. A link or
+    a file where a folder must be is `Unsafe`. The caller closes it."""
     flags = _DIR if not follow_root else _DIR & ~os.O_NOFOLLOW
     try:
         fd = os.open(os.fspath(root), flags)
@@ -180,12 +204,7 @@ def _open_dir(root, parts, create, follow_root=False) -> Optional[int]:
                 if not create:
                     os.close(fd)
                     return None
-                try:
-                    os.mkdir(part, 0o755, dir_fd=fd)
-                except FileExistsError:
-                    pass
-                below = os.open(part, _DIR, dir_fd=fd)
-                os.fchmod(below, 0o755)   # whatever the umask: the Lab UI writes a .env beside a unit
+                below = _make_child_dir(fd, part)
             except OSError as error:   # a link (ELOOP) or a file (ENOTDIR)
                 raise Unsafe(f"{part} is not a folder: {error.strerror}", _owner(root)) from None
             os.close(fd)
@@ -275,44 +294,46 @@ def _unlink(root, rel) -> bool:
 def _remove_tree(path) -> int:
     """Removes a file, a link or a folder with all it holds, without following a link and without stopping at what it
     cannot remove (a file Docker made as root): answers how many entries are left."""
-    left = 0
     info = _lstat(path)
     if info is None:
         return 0
     if not stat.S_ISDIR(info.st_mode):
-        try:
-            os.unlink(path)
-            return 0
-        except OSError:
-            return 1
-    stack = [(os.fspath(path), False)]
+        return _remove_entry(path, os.unlink)
+    left, stack = 0, [(os.fspath(path), False)]
     while stack:
         folder, visited = stack.pop()
         if visited:
-            try:
-                os.rmdir(folder)
-            except OSError:
-                left += 1
+            left += _remove_entry(folder, os.rmdir)
             continue
         stack.append((folder, True))
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            left += 1
-            continue
-        for name in names:
-            child = os.path.join(folder, name)
-            entry = _lstat(child)
-            if entry is None:
-                continue
-            if stat.S_ISDIR(entry.st_mode):
-                stack.append((child, False))
-            else:
-                try:
-                    os.unlink(child)
-                except OSError:
-                    left += 1
+        left += _remove_tree_children(folder, stack)
     return left
+
+
+def _remove_tree_children(folder, stack):
+    left = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 1
+    for name in names:
+        child = os.path.join(folder, name)
+        entry = _lstat(child)
+        if entry is None:
+            continue
+        if stat.S_ISDIR(entry.st_mode):
+            stack.append((child, False))
+        else:
+            left += _remove_entry(child, os.unlink)
+    return left
+
+
+def _remove_entry(path, remove):
+    try:
+        remove(path)
+        return 0
+    except OSError:
+        return 1
 
 
 def _safe(rel) -> bool:
@@ -379,21 +400,27 @@ def _audit(root, kept: List[bare.Entry]) -> Dict[str, str]:
                 raise Unsafe(f"a link in the staging folder: {name}", _owner(root))
         if rel != "." and rel.replace(os.sep, "/") not in folders:
             raise Unsafe(f"a folder that was not judged: {rel}", _owner(root))
-        for name in files:
-            path = (name if rel == "." else f"{rel}/{name}").replace(os.sep, "/")
-            if path == paths.MANIFEST and rel == ".":
-                continue
-            entry = expected.get(path)
-            if entry is None:
-                raise Unsafe(f"a file that was not judged: {path}", _owner(root))
-            data = _read(os.path.join(here, name))
-            if _oid(data) != entry.oid or len(data) != entry.size \
-                    or stat.S_IMODE(os.lstat(os.path.join(here, name)).st_mode) != _perm(entry):
-                raise Unsafe(f"{path} is not what was judged", _owner(root))
-            found[path] = hashlib.sha256(data).hexdigest()
+        found.update(_audited_files(root, here, rel, files, expected))
     gone = sorted(set(expected) - set(found))
     if gone:
         raise Unsafe(f"{gone[0]} is missing from the staging folder", _owner(root))
+    return found
+
+
+def _audited_files(root, here, rel, files, expected):
+    found = {}
+    for name in files:
+        path = (name if rel == "." else f"{rel}/{name}").replace(os.sep, "/")
+        if path == paths.MANIFEST and rel == ".":
+            continue
+        entry = expected.get(path)
+        if entry is None:
+            raise Unsafe(f"a file that was not judged: {path}", _owner(root))
+        full = os.path.join(here, name)
+        data = _read(full)
+        if _oid(data) != entry.oid or len(data) != entry.size or stat.S_IMODE(os.lstat(full).st_mode) != _perm(entry):
+            raise Unsafe(f"{path} is not what was judged", _owner(root))
+        found[path] = hashlib.sha256(data).hexdigest()
     return found
 
 
@@ -410,7 +437,7 @@ def _document(ns, commit, kept, ignored, shas) -> dict:
     they can be had for any commit from a listing alone; the id of catalog.yml is in `files`."""
     files = {entry.path: {"mode": entry.mode, "oid": entry.oid, "sha256": shas[entry.path], "size": entry.size}
              for entry in sorted(kept, key=lambda one: one.path)}
-    units = {key: digest for key, digest in bare.unit_digests(kept).items() if key != "@catalog"}
+    units = {key: digest for key, digest in bare.unit_digests(kept).items() if key != CATALOG_GROUP}
     return {"schema": 1, "catalog": ns, "commit": commit, "files": files, "units": units, "ignored": int(ignored)}
 
 
@@ -444,8 +471,8 @@ def _write_stage(target, store_path, kept) -> Dict[str, str]:
     folder it made; a stop (not an error) leaves it, which is what the sweeper is for."""
     _remove_tree(target)
     os.makedirs(os.path.dirname(os.fspath(target)), exist_ok=True)
-    os.mkdir(target, 0o755)
-    os.chmod(target, 0o755)
+    os.mkdir(target, 0o700)
+    os.chmod(target, 0o700)
     ordered = sorted(kept, key=lambda entry: (entry.path != manifest.FILE, entry.path))
     shas = {}
     try:
@@ -513,7 +540,7 @@ def walk(folder: str) -> list:
     followed. More than WALK_LIMIT entries is `too_large`."""
     folder = os.fspath(folder)
     found, count = [], 0
-    todo = [name for name in ("catalog.yml", "addons", "setups", "playgrounds")]
+    todo = ["catalog.yml", "addons", "setups", "playgrounds"]
     while todo:
         rel = todo.pop(0)
         info = _lstat(os.path.join(folder, rel))
@@ -527,13 +554,18 @@ def walk(folder: str) -> list:
                 todo[0:0] = sorted(f"{rel}/{name}" for name in os.listdir(os.path.join(folder, rel)))
             except OSError:
                 continue
-        elif stat.S_ISLNK(info.st_mode):
-            found.append(bare.Entry("120000", "0" * 40, info.st_size, rel))
-        elif stat.S_ISREG(info.st_mode):
-            found.append(bare.Entry("100755" if info.st_mode & 0o111 else "100644", "0" * 40, info.st_size, rel))
         else:
-            found.append(bare.Entry("010000", "0" * 40, 0, rel))
+            found.append(_folder_entry(rel, info))
     return found
+
+
+def _folder_entry(rel, info):
+    if stat.S_ISLNK(info.st_mode):
+        return bare.Entry("120000", "0" * 40, info.st_size, rel)
+    if stat.S_ISREG(info.st_mode):
+        mode = "100755" if info.st_mode & 0o111 else "100644"
+        return bare.Entry(mode, "0" * 40, info.st_size, rel)
+    return bare.Entry("010000", "0" * 40, 0, rel)
 
 
 # ---------------------------------------------------------------- reading an install: content or machine
@@ -554,33 +586,42 @@ def _scan(root, listed: Optional[Set[str]]) -> List[str]:
     file."""
     root = os.fspath(root)
 
-    def look(rel, depth):
-        content, tops = 0, []
-        here = os.path.join(root, rel) if rel else root
-        try:
-            names = sorted(os.listdir(here))
-        except OSError:   # what cannot be listed cannot be vouched for
-            return 0, [rel] if rel else []
-        for name in names:
-            path = f"{rel}/{name}" if rel else name
-            if path == paths.MANIFEST:
-                continue
-            info = _lstat(os.path.join(root, path))
-            if info is None:
-                continue
-            if stat.S_ISDIR(info.st_mode):
-                if name.lower() in _SECRET_DIRS or depth >= DEEP:
-                    tops.append(path)
-                    continue
-                inner, below = look(path, depth + 1)
-                content += inner
-                tops += [path] if inner == 0 and below else below
-            elif (path not in listed) if listed is not None else machine_name(path):
-                tops.append(path)
-            else:
-                content += 1
-        return content, tops
-    return look("", 0)[1]
+    def is_machine(path):
+        return machine_name(path) if listed is None else path not in listed
+
+    return _machine_tree(root, "", 0, is_machine)[1]
+
+
+def _machine_tree(root, rel, depth, is_machine):
+    content, tops = 0, []
+    here = os.path.join(root, rel) if rel else root
+    try:
+        names = sorted(os.listdir(here))
+    except OSError:   # what cannot be listed cannot be vouched for
+        return 0, [rel] if rel else []
+    for name in names:
+        path = f"{rel}/{name}" if rel else name
+        if path == paths.MANIFEST:
+            continue
+        info = _lstat(os.path.join(root, path))
+        if info is None:
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            inner, below = _machine_directory(root, path, name, depth, is_machine)
+            content += inner
+            tops.extend(below)
+        elif is_machine(path):
+            tops.append(path)
+        else:
+            content += 1
+    return content, tops
+
+
+def _machine_directory(root, path, name, depth, is_machine):
+    if name.lower() in _SECRET_DIRS or depth >= DEEP:
+        return 0, [path]
+    content, below = _machine_tree(root, path, depth + 1, is_machine)
+    return content, [path] if content == 0 and below else below
 
 
 def _manifest_in(root, ns) -> Optional[dict]:
@@ -780,7 +821,7 @@ def commit_add(staged: Staged, address: gitx.Address, branch: Optional[str], aud
         entry, held = registry.entry(ns), registry.lock_of(ns)
         _free(ns, entry, held, address)
         if not _real_dir(staged.path) and not os.path.islink(staged.path):
-            raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+            raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
         if meta.get("id") != ns:
             raise not_expected(address.repo or address.display)
         if staged.kind == "folder":
@@ -843,7 +884,7 @@ def _commit_folder(staged, address, audience, meta):
     ns = staged.ns
     stage_dir = os.fspath(staged.path)
     if not os.path.islink(stage_dir) or os.readlink(stage_dir) != address.path:
-        raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+        raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
     root = os.fspath(registry.install_dir(ns))
     info = _lstat(root)
     if info is not None and stat.S_ISDIR(info.st_mode):
@@ -919,18 +960,25 @@ def movable(ns: str, frm: str, to: str, label: str) -> dict:
     return found
 
 
+def _unit_text(ns, commit, inside, path):
+    """Read the selected catalog version or a file outside that catalog from the working tree."""
+    try:
+        if path.startswith(inside):
+            data = bare.read(registry.store_dir(ns), commit, path[len(inside):])
+        else:
+            local = paths.ROOT / path
+            data = local.read_bytes() if local.is_file() else None
+        return data.decode("utf-8") if data else ""
+    except (CatalogError, OSError, ValueError):
+        return ""
+
+
 def _unit_at(ns, key, commit) -> dict:
     """A unit (`kind:name`) in the version `commit` of its catalog: {services: those it runs itself (`compose.own_services`:
     not the core's nor those of what it includes, which it may extend), name: what it is called, None when not said}."""
     file, inside = renames.file_of(ns, key), f"{paths.CATALOGS_DIR}/{ns}/"
 
-    def text(path):   # a file of the catalog as that version has it, any other as it is on disk
-        try:
-            data = bare.read(registry.store_dir(ns), commit, path[len(inside):]) if path.startswith(inside) \
-                else (paths.ROOT / path).read_bytes() if (paths.ROOT / path).is_file() else None
-            return data.decode("utf-8") if data else ""
-        except (CatalogError, OSError, ValueError):
-            return ""
+    text = functools.partial(_unit_text, ns, commit, inside)
     own = text(file) if commit else ""
     theirs = {service for target in trust.include_targets(own, file) or () for service in compose.top_keys(text(target), "services")}
     try:
@@ -949,7 +997,7 @@ def _damaged(ns, error=None):
 
 
 def _turn_off(keys):
-    name = sorted(keys)[0].partition(":")[2]
+    name = min(keys).partition(":")[2]
     return CatalogError("held", f"Turn off {name} first.", 409, units=sorted(keys))
 
 
@@ -1006,25 +1054,9 @@ def unknown_at(store_path, commit) -> Optional[list]:
     from ..library import project   # here and not above: the project reads this package
     try:
         with probe(store_path, commit) as ns:
-            try:
-                meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
-            except CatalogError as error:
-                meta = None
-                if error.code == "schema_new":
-                    found = [("catalog.key", "schema")]
-                elif compose.missing(str((error.detail or {}).get("output") or "")):
-                    return None
-                else:
-                    found = []   # not a catalog this Lab reads at all: the strict reading refuses it with the reason
-            if meta is not None:
-                found = manifest.unread(meta)
-                held = understood.lock()
-                if held and isinstance(meta["lab"], int) and manifest.compat(meta["lab"], held.contract, held.contract_min) == "new":
-                    found.append(("catalog.key", "lab"))   # a legacy level the tolerant reading could not be sure of
-            units = project.staged_unknown(ns) if meta is not None else []
-            if units is None:
+            found = _staged_unknown_at(ns, project.staged_unknown)
+            if found is None:
                 return None
-            found += units
     except TROUBLE:
         return None
     with _versions_lock:
@@ -1032,6 +1064,34 @@ def unknown_at(store_path, commit) -> Optional[list]:
             _versions.clear()
         _versions[key] = list(found)
     return found
+
+
+def _staged_unknown_at(ns, staged_unknown):
+    found, meta = _catalog_unknown(ns)
+    if found is None:
+        return None
+    units = staged_unknown(ns) if meta is not None else []
+    if units is None:
+        return None
+    found.extend(units)
+    return found
+
+
+def _catalog_unknown(ns):
+    try:
+        meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
+    except CatalogError as error:
+        if error.code == "schema_new":
+            return [("catalog.key", "schema")], None
+        elif compose.missing(str((error.detail or {}).get("output") or "")):
+            return None, None
+        else:
+            return [], None   # not a catalog this Lab reads at all: the strict reading refuses it with the reason
+    found = manifest.unread(meta)
+    held = understood.lock()
+    if held and isinstance(meta["lab"], int) and manifest.compat(meta["lab"], held.contract, held.contract_min) == "new":
+        found.append(("catalog.key", "lab"))   # a legacy level the tolerant reading could not be sure of
+    return found, meta
 
 
 def readable(store_path):
@@ -1070,12 +1130,12 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
         _settle(ns)
         held, old = registry.lock_of(ns), registry.manifest(ns)
         if not held.get("pin") or old is None:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         store_path = _need(ns, target)
         kept, ignored = bare.selected(bare.listing(store_path, target))
         digests = bare.unit_digests(kept)
-        after = {key: value for key, value in digests.items() if key != "@catalog"}
-        same = after == old["units"] and digests.get("@catalog") == _rec(old["files"], manifest.FILE).get("oid")
+        after = {key: value for key, value in digests.items() if key != CATALOG_GROUP}
+        same = after == old["units"] and digests.get(CATALOG_GROUP) == _rec(old["files"], manifest.FILE).get("oid")
         if target == held["pin"]:
             return {"upToDate": True}
         if same and not _rewritten(store_path, held, target):   # the same files on another history are still news
@@ -1083,17 +1143,7 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
         op = "undo" if target == held.get("previous") else "update"
         _write_stage(registry.stage_dir(ns), store_path, kept)
         try:
-            meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
-            if meta["id"] != ns:
-                raise not_expected(_entry_name(registry.entry(ns)))
-            # `searched` chose from a tolerant reading that may be unsure of the level: the strict one is where it is known
-            contract = context.get("contract")
-            refusal = manifest.compat_error(meta["lab"], contract["contract"], contract["contract_min"],
-                                            defaults.listed(registry.entry(ns))) if contract else None
-            if refusal is not None:
-                raise refusal
-            if manifest.unread(meta):   # a published catalog: what this Lab does not read in it needs a newer Gravitee Lab
-                raise manifest.not_understood(manifest.unread(meta))
+            meta = _validate_staged_upgrade(ns, context)
         except CatalogError:
             _remove_tree(registry.stage_dir(ns))   # what was refused is not left to be installed
             raise
@@ -1120,6 +1170,21 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
                 "release": manifest.release_of(store_path, target, meta["version"]), "whatsnew": news, "notes": notes, "ignored": ignored,
                 "kept": kept,
                 "meta": meta, "context": context}
+
+
+def _validate_staged_upgrade(ns, context):
+    meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
+    if meta["id"] != ns:
+        raise not_expected(_entry_name(registry.entry(ns)))
+    # `searched` chose from a tolerant reading that may be unsure of the level: the strict one is where it is known
+    contract = context.get("contract")
+    refusal = manifest.compat_error(meta["lab"], contract["contract"], contract["contract_min"],
+                                    defaults.listed(registry.entry(ns))) if contract else None
+    if refusal is not None:
+        raise refusal
+    if manifest.unread(meta):   # a published catalog: what this Lab does not read in it needs a newer Gravitee Lab
+        raise manifest.not_understood(manifest.unread(meta))
+    return meta
 
 
 def _renamed_units(items, before, after) -> Dict[str, str]:
@@ -1179,11 +1244,18 @@ def _in_the_way(root, path, going, ours, wanted=None) -> Optional[str]:
         if stat.S_ISDIR(info.st_mode):
             if last and not _only(here, rel, going):
                 return rel
-        elif last:
-            return None if rel in ours or (wanted and rel in wanted and _matches(here, wanted[rel]) is not None) else rel
-        else:
+            continue
+        if not last:
             return None if rel in going else rel
+        return _unowned_target(here, rel, ours, wanted)
     return None
+
+
+def _unowned_target(here, rel, ours, wanted):
+    if rel in ours:
+        return None
+    known = wanted and rel in wanted and _matches(here, wanted[rel]) is not None
+    return None if known else rel
 
 
 def apply_update(ns: str, plan: dict, confirm_history: bool = False) -> None:
@@ -1202,7 +1274,7 @@ def apply_update(ns: str, plan: dict, confirm_history: bool = False) -> None:
         _settle(ns)
         held = registry.lock_of(ns)
         if plan.get("ns") != ns or held.get("pin") != plan.get("from"):
-            raise CatalogError("ticket_expired", "This took too long. Start again.", 409)
+            raise CatalogError("ticket_expired", INSTALL_TIMEOUT, 409)
         _need(ns, plan["to"])
         busy = _held(ns, list(plan["updates"]) + list(plan["removes"]) + list(plan.get("hold") or ()), plan.get("context"))
         if busy:
@@ -1298,8 +1370,8 @@ def _apply(ns, kept, label, prepared):
     root, old, wanted = registry.install_dir(ns), registry.read_manifest(ns), {entry.path: entry for entry in kept}
     _step(f"{label}:apply")
     if _lstat(root) is None:
-        os.mkdir(root, 0o755)
-        os.chmod(root, 0o755)
+        os.mkdir(root, 0o700)
+        os.chmod(root, 0o700)
     elif not _real_dir(root):
         raise Unsafe("the install is not a folder", ns)
     gone = sorted(set(old["files"]) - set(wanted)) if old else []
@@ -1322,7 +1394,7 @@ def _moving(ns, store_path, frm, to, label):
     base = frm if frm != to else ((registry.read_manifest(ns) or {}).get("commit") or frm)
     found = renames.between(store_path, base, to, label == "undo" or base != frm)
     if found["items"] and base != to:
-        before = set(bare.unit_digests(bare.selected(bare.listing(store_path, base))[0])) - {"@catalog"}
+        before = set(bare.unit_digests(bare.selected(bare.listing(store_path, base))[0])) - {CATALOG_GROUP}
         found = {**found, "items": {old: new for old, new in found["items"].items() if new not in before}}
     return found, base
 
@@ -1398,35 +1470,12 @@ def remove(ns: str, keep_settings: bool = True) -> dict:
         raise ValueError(f"{ns!r} is not a catalog")
     with registry.flock():
         entry, held = registry.entry(ns), registry.lock_of(ns)
-        if entry is not None:
-            refuse_linked(entry, held)
-        if entry is None and registry.config_problem():
-            raise Unsafe("the file that lists the catalogs cannot be read", ns)
-        if entry is not None:
-            try:
-                _settle(ns)
-            except CatalogError as error:
-                if not _transient(error):
-                    raise   # a Remove needs no git: what was under way without it goes with the catalog
-            busy = on_units(ns)
-            if busy:
-                raise _turn_off(busy)
+        _check_remove(ns, entry, held)
         units = [(kind, name) for kind, names in registry.units_of(ns).items() for name in names]
         if entry is not None:
             _step("remove:config")
             registry.change_entries(lambda entries: [one for one in entries if one["id"] != ns])
-        root, warning = os.fspath(registry.install_dir(ns)), None
-        with _exclusive():
-            _step("remove:store")
-            _remove_tree(registry.store_dir(ns))
-            _remove_tree(registry.stage_dir(ns))
-            _step("remove:files")
-            if os.path.islink(root):
-                os.unlink(root)   # the link and nothing it points to
-            elif keep_settings and _real_dir(root):
-                _leave(ns, root)
-            elif _real_dir(root) and _remove_tree(root):
-                warning = PARTIAL.format(id=ns)
+        warning = _remove_catalog_storage(ns, keep_settings)
         _step("remove:lock")
         registry.drop_lock(ns)
         _step("remove:stars")
@@ -1434,6 +1483,38 @@ def remove(ns: str, keep_settings: bool = True) -> dict:
             starred.moved(kind, paths.unit_id(ns, name))
         _step("remove:done")
         return {"warning": warning}
+
+
+def _check_remove(ns, entry, held):
+    if entry is not None:
+        refuse_linked(entry, held)
+    if entry is None and registry.config_problem():
+        raise Unsafe("the file that lists the catalogs cannot be read", ns)
+    if entry is not None:
+        try:
+            _settle(ns)
+        except CatalogError as error:
+            if not _transient(error):
+                raise   # a Remove needs no git: what was under way without it goes with the catalog
+        busy = on_units(ns)
+        if busy:
+            raise _turn_off(busy)
+
+
+def _remove_catalog_storage(ns, keep_settings):
+    root, warning = os.fspath(registry.install_dir(ns)), None
+    with _exclusive():
+        _step("remove:store")
+        _remove_tree(registry.store_dir(ns))
+        _remove_tree(registry.stage_dir(ns))
+        _step("remove:files")
+        if os.path.islink(root):
+            os.unlink(root)   # the link and nothing it points to
+        elif keep_settings and _real_dir(root):
+            _leave(ns, root)
+        elif _real_dir(root) and _remove_tree(root):
+            warning = PARTIAL.format(id=ns)
+    return warning
 
 
 # ---------------------------------------------------------------- a working copy in place of a git install
@@ -1482,7 +1563,7 @@ def shadow(ns: str, folder: str) -> dict:
         entry = registry.entry(ns)
         _settle(ns)
         if not registry.lock_of(ns).get("pin") or registry.manifest(ns) is None:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         address = gitx.parse_address(folder)
         if address.kind != "folder":
             raise gitx.fail("bad_address")
@@ -1533,6 +1614,16 @@ def _shadow_run(ns, record) -> dict:
     again from the top. What a machine entry becomes is in the record before it moves: a stop between the rename and the
     record's write would otherwise leave an entry in the working copy that no unlink takes back."""
     root, target = os.fspath(registry.install_dir(ns)), record["folder"]
+    _move_shadow_files(ns, record, root, target)
+    _link_shadow(ns, record, root, target)
+    record["phase"] = "linked"
+    _write_record(ns, record)
+    _step("shadow:done")
+    return {"moved": [one["path"] for one in record["moves"] if one["result"] in ("moved", "copied")],
+            "kept": [one["path"] for one in record["moves"] if one["result"] == "kept"], "folder": target}
+
+
+def _move_shadow_files(ns, record, root, target):
     for one in record["moves"]:   # planned before a stop: finished by the disk
         if one["result"] in ("moving", "keeping"):
             _carry(ns, root, target, one)
@@ -1551,6 +1642,9 @@ def _shadow_run(ns, record) -> dict:
                 _carry(ns, root, target, one)
                 done.add(one["path"])
             _write_record(ns, record)
+
+
+def _link_shadow(ns, record, root, target):
     with _exclusive():   # the install, the link, the entry and the lock change together for a reader
         if _real_dir(root):
             _step("shadow:install")
@@ -1570,11 +1664,6 @@ def _shadow_run(ns, record) -> dict:
         registry.change_entries(lambda entries: [row if one["id"] == ns else one for one in entries])
         _step("shadow:lock")
         registry.set_lock(ns, shadowed=True)
-    record["phase"] = "linked"
-    _write_record(ns, record)
-    _step("shadow:done")
-    return {"moved": [one["path"] for one in record["moves"] if one["result"] in ("moved", "copied")],
-            "kept": [one["path"] for one in record["moves"] if one["result"] == "kept"], "folder": target}
 
 
 def unshadow(ns: str) -> dict:
@@ -1590,7 +1679,7 @@ def unshadow(ns: str) -> dict:
             raise ValueError(f"{ns} is not a git catalog that a working copy stands in for")
         pin = registry.lock_of(ns).get("pin")
         if not pin:
-            raise Unsafe("the install does not read", ns)
+            raise Unsafe(UNREAD_INSTALL_CONTENT, ns)
         _need(ns, pin)   # the store holds the pin or nothing is started: the link stays, and the caller fetches again
         record = _read_record(ns) or {"schema": 1, "folder": entry["path"], "moves": [], "git": dict(entry["shadows"])}
         record["phase"] = "unlinking"
@@ -1705,7 +1794,7 @@ def _sweep_stale() -> None:
     """
     base = os.path.join(paths.ROOT, paths.CATALOGS_DIR)
     cache = os.path.join(paths.ROOT, registry.STORE_DIR)
-    for folder, wanted in ((base, lambda name: name.startswith(".stage-") or name.endswith(".partial")),
+    for folder, wanted in ((base, lambda name: name.startswith(STAGING_PREFIX) or name.endswith(".partial")),
                            (cache, lambda name: name.startswith(".new-") and name.endswith(".git"))):
         try:
             names = sorted(os.listdir(folder))
@@ -1732,19 +1821,23 @@ def sweep() -> None:
             return
         have = {one["id"] for one in registry.entries()}
         for name in names:
-            root = os.path.join(base, name)
-            if not _real_dir(root):
-                continue
-            try:
-                if name not in have:
-                    _sweep_install(name, root)
-                    continue
-                inside = sorted(os.listdir(root))
-            except OSError:   # a folder the Lab cannot read or rename is left for the person
-                continue
-            for one in inside:
-                if one.startswith(".share-") and _age(os.path.join(root, one)) > AGE:
-                    _remove_tree(os.path.join(root, one))
+            _sweep_folder(base, name, name in have)
+
+
+def _sweep_folder(base, name, installed):
+    root = os.path.join(base, name)
+    if not _real_dir(root):
+        return
+    try:
+        if not installed:
+            _sweep_install(name, root)
+            return
+        inside = sorted(os.listdir(root))
+    except OSError:   # a folder the Lab cannot read or rename is left for the person
+        return
+    for one in inside:
+        if one.startswith(".share-") and _age(os.path.join(root, one)) > AGE:
+            _remove_tree(os.path.join(root, one))
 
 
 def _sweep_install(ns, root) -> None:
@@ -1768,26 +1861,36 @@ def recover() -> None:
         _step("recover:begin")
         problem = registry.config_problem()
         for ns in sorted(registry.read_lock()["catalogs"]):
-            if registry.entry(ns) is not None and registry.lock_of(ns).get("pending"):
-                try:
-                    _finish(ns)
-                except TROUBLE as error:   # this catalog is damaged, the others are not
-                    if not _transient(error):   # without git it is not damaged, it waits
-                        _damaged(ns, error)
+            _resume_install(ns)
         for entry in registry.entries():
-            record = _read_record(entry["id"])
-            try:
-                if record and record.get("phase") == "linking":
-                    _shadow_run(entry["id"], record)
-                elif record and record.get("phase") == "unlinking":
-                    _unshadow_run(entry["id"], record)
-            except TROUBLE:   # the record stays: the person can unlink from a terminal
-                continue
+            _resume_shadow(entry["id"])
         _step("recover:sweep")
         sweep()
         if not problem:
             _orphans()
         _step("recover:done")
+
+
+def _resume_install(ns):
+    if registry.entry(ns) is None or not registry.lock_of(ns).get("pending"):
+        return
+    try:
+        _finish(ns)
+    except TROUBLE as error:
+        if not _transient(error):   # without git it waits
+            _damaged(ns, error)
+
+
+def _resume_shadow(ns):
+    record = _read_record(ns)
+    try:
+        if record and record.get("phase") == "linking":
+            _shadow_run(ns, record)
+        elif record and record.get("phase") == "unlinking":
+            _unshadow_run(ns, record)
+    except TROUBLE:
+        # The record stays so the person can unlink from a terminal.
+        return
 
 
 def _orphans():

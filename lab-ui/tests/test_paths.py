@@ -187,7 +187,7 @@ class Grammar(OnDisk):
         for ns in sorted(paths.RESERVED_NS):
             with self.subTest(ns=ns):
                 self.assertFalse(paths.is_id(f"@{ns}/x"))
-        self.assertTrue(paths.RESERVED_NS >= {"local", "gravitee", "official", "lab", "core", "builtin"})
+        self.assertGreaterEqual(paths.RESERVED_NS, {"local", "gravitee", "official", "lab", "core", "builtin"})
 
     def test_a_namespace_of_another_catalog_needs_no_default_file(self):
         os.remove(self.root / paths.DEFAULT_FILE)
@@ -446,7 +446,7 @@ class Names(OnDisk):
                     "@gravitee/kazoo\n", "", "*"):
             with self.subTest(uid=uid):
                 self.assertEqual(paths.canonical(uid), uid)
-        self.assertEqual(paths.canonical(None), None)
+        self.assertIsNone(paths.canonical(None))
         self.default("demos")
         self.assertEqual(paths.canonical("@demos/kazoo"), "kazoo")
         self.assertEqual(paths.canonical("@gravitee/kazoo"), "@gravitee/kazoo")

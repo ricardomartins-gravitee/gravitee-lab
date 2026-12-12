@@ -217,7 +217,7 @@ def newlines(text: str) -> List[int]:
 MAX_LINE = 65536     # a line longer than this is not read as YAML
 MAX_NODES = 200000   # nodes of one file
 MAX_JOIN = 100       # lines a flow collection or a quoted scalar may continue over
-_BLOCK = re.compile(r"[|>][+-]?[0-9]?[+-]?")
+_BLOCK = re.compile(r"[|>][+-]?\d?[+-]?", flags=re.ASCII)
 
 
 class Node:
@@ -342,6 +342,65 @@ def _balanced(text: str) -> bool:
     return True
 
 
+def _outline_entry(content: str, indent: int) -> Tuple[Optional[str], str, int, bool]:
+    """The key, value and effective indentation of a mapping, scalar or list item."""
+    dash = indent
+    item = False
+    while content == "-" or content.startswith("- "):
+        item = True
+        rest = content[1:].lstrip(" ")
+        indent += len(content) - len(rest)
+        content = rest
+    found = _split(content)
+    return (*found, indent, item) if found else (None, content, dash, item)
+
+
+def _outline_tags(value: str) -> Tuple[str, Optional[str]]:
+    anchor = None
+    if value.startswith("&"):
+        tag, _, value = value.partition(" ")
+        anchor = tag[1:]
+        value = value.strip()
+    while value.startswith("!"):
+        _, _, value = value.partition(" ")
+        value = value.strip()
+    return value, anchor
+
+
+def _outline_continuation(value: str, lines: List[str], at: int) -> Tuple[str, int]:
+    """Read at most MAX_JOIN additional lines. Flow brackets are tracked incrementally."""
+    flow = value[:1] in ("[", "{")
+    depth, quote = _depth(value) if flow else (0, None)
+    for index in range(at, min(at + MAX_JOIN, len(lines))):
+        more = _uncomment(lines[index].strip()).rstrip()
+        value += " " + more
+        at = index + 1
+        if flow:
+            depth, quote = _depth(" " + more, depth, quote)
+            if depth <= 0 and quote is None:
+                break
+        elif _balanced(value):
+            break
+    return value, at
+
+
+def _document_boundary(line: str) -> bool:
+    return line[:3] in ("---", "...") and line[3:4] in ("", " ", "\t")
+
+
+def _outline_value(value: str, indent: int, lines: List[str], at: int) -> Tuple[str, Optional[str], Optional[int], int]:
+    value, anchor = _outline_tags(value)
+    if _BLOCK.fullmatch(value):
+        return value, anchor, indent, at
+    if value and not _balanced(value):
+        value, at = _outline_continuation(value, lines, at)
+    return value, anchor, None, at
+
+
+def _outline_visible(line: str, indent: int, skip: Optional[int]) -> bool:
+    return bool(line) and not line.startswith("#") and (skip is None or indent <= skip)
+
+
 def outline(text: str) -> Outline:
     """The block-style YAML of `text` as a tree. It is a reader for the Compose files of a catalog, not a YAML parser: it
     knows mappings, lists, anchors, aliases, merge keys, comments, block scalars (their text is skipped), and flow collections
@@ -353,68 +412,29 @@ def outline(text: str) -> Outline:
     lines = text.split("\n")
     skip: Optional[int] = None
     at, count = 0, 0
-    while at < len(lines):
+    while at < len(lines) and count <= MAX_NODES:
         raw, number = lines[at].rstrip("\r"), at + 1
         at += 1
         stripped = raw.lstrip(" ")
-        if not stripped or stripped[0] == "#":
-            continue
         indent = len(raw) - len(stripped)
-        if skip is not None:
-            if indent > skip:
-                continue
-            skip = None
+        if not _outline_visible(stripped, indent, skip):
+            continue
+        skip = None
         if len(stripped) > MAX_LINE or stripped[0] == "\t":
             continue
-        if stripped[:3] in ("---", "...") and stripped[3:4] in ("", " ", "\t"):
+        if _document_boundary(stripped):
             del stack[1:]
             continue
-        content = _uncomment(stripped).rstrip()
-        dash = indent
-        item = False
-        while content == "-" or content.startswith("- "):
-            item = True
-            rest = content[1:].lstrip(" ")
-            indent += len(content) - len(rest)
-            content = rest
-        if item and not content:
-            node = Node(None, "", number, dash, item=True)
-            _attach(stack, node, dash, True)
+        key, value, column, item = _outline_entry(_uncomment(stripped).rstrip(), indent)
+        node = Node(key, value, number, column, item)
+        if item and not value and key is None:
+            _attach(stack, node, column, True)
             continue
-        found = _split(content)
-        key, value = found if found else (None, content)
-        anchor = None
-        if value.startswith("&"):
-            tag, _, value = value.partition(" ")
-            anchor = tag[1:]
-            value = value.strip()
-        while value.startswith("!"):
-            _, _, value = value.partition(" ")
-            value = value.strip()
-        if _BLOCK.fullmatch(value or "x"):
-            skip = indent if key is not None else dash
-        elif value and not _balanced(value):
-            flow = value[:1] in ("[", "{")
-            depth, quote = _depth(value) if flow else (0, None)
-            for _ in range(MAX_JOIN):
-                if at >= len(lines):
-                    break
-                more = _uncomment(lines[at].strip()).rstrip()
-                value += " " + more
-                at += 1
-                if flow:
-                    depth, quote = _depth(" " + more, depth, quote)
-                    if depth <= 0 and quote is None:
-                        break
-                elif _balanced(value):
-                    break
-        node = Node(key, value, number, indent if key is not None else dash, item)
-        _attach(stack, node, indent if key is not None else dash, key is None)
+        node.value, anchor, skip, at = _outline_value(value, column, lines, at)
+        _attach(stack, node, column, key is None)
         if anchor:
             anchors[anchor] = node
         count += 1
-        if count > MAX_NODES:
-            break
     return Outline(root, anchors)
 
 

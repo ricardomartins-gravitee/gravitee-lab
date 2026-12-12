@@ -21,6 +21,8 @@ from ..catalogs import registry
 from ..catalogs.resolve import shown
 from ..paths import CORE_FILE, ENV_FILE, ON_FILE, ROOT, write_atomic
 
+DOCKER_WARNING = "level=warning"
+
 SECTIONS = (("Secrets", "secret"), ("Settings", "setting"))
 POSITION = re.compile(r"L(\d+)\.C(\d+)")
 UNKNOWN_KEY = re.compile(r"additional propert(?:y|ies) '([^']+)'")
@@ -302,6 +304,12 @@ def validate(project, path, content):
     tmp = compose.scratch() / f"check-{hashlib.sha256(path.encode()).hexdigest()[:12]}.yml" if catalog \
         else target.with_name(f".{target.name}.check.yml")
     made = [tmp, tmp.with_suffix(".include.yml")] if catalog else [tmp]
+    rc, err, elsewhere = _validate_copy(path, content, on_top, tmp, made, catalog)
+    problems = _validation_problems(path, content, target, tmp, rc, err, elsewhere)
+    return {"valid": rc == 0, "problems": problems}
+
+
+def _validate_copy(path, content, on_top, tmp, made, catalog):
     elsewhere = ""
     with _checking:
         try:
@@ -325,6 +333,10 @@ def validate(project, path, content):
         finally:
             for file in made:
                 file.unlink(missing_ok=True)
+    return rc, err, elsewhere
+
+
+def _validation_problems(path, content, target, tmp, rc, err, elsewhere):
     # The copy's name means nothing to the reader: show the real one
     messages = [line.strip().replace(str(tmp), path).replace(tmp.name, target.name)
                 for line in err.splitlines() if line.strip()]
@@ -333,20 +345,20 @@ def validate(project, path, content):
     messages = [m for m in messages if _unset(m) is None or re.search(rf"\$\{{?{_unset(m)}\b", content)]
     severity = "error" if rc != 0 else "warning"
     # Every add-on is loaded with the file: a warning about one of them is not an error of this one
-    problems = [_problem(m, content, "warning" if "level=warning" in m else severity) for m in messages]
+    problems = [_problem(m, content, "warning" if DOCKER_WARNING in m else severity) for m in messages]
     if elsewhere:
         problems.append({"message": f"Another file does not load: {elsewhere}", "line": None, "column": None, "severity": "warning"})
-    return {"valid": rc == 0, "problems": problems}
+    return problems
 
 
 def _concerns(err, names):
     """Whether a line of Compose's errors names one of `names`: the file that was checked, or the copy that stands for it."""
-    return any(name in line for line in err.splitlines() if line.strip() and "level=warning" not in line for name in names)
+    return any(name in line for line in err.splitlines() if line.strip() and DOCKER_WARNING not in line for name in names)
 
 
 def _first_error(err):
     """The first line of Compose's errors that is not a warning, cut short."""
-    first = next((line.strip() for line in err.splitlines() if line.strip() and "level=warning" not in line), "")
+    first = next((line.strip() for line in err.splitlines() if line.strip() and DOCKER_WARNING not in line), "")
     return first.replace(f"{ROOT}/", "")[:300]   # the project's own folder says nothing to the reader
 
 
@@ -466,16 +478,7 @@ def draft_hashes(project, path, content):
             chain = _chain(path, entries)
             if not chain:
                 return None, True
-            if any(_in_catalog(file) for file in chain):
-                writes, files = _scratch_reads(path, content, entries, chain)
-            else:
-                texts = {file: compose.retargeted(file, (ROOT / file).read_text(encoding="utf-8"),
-                                                  {inner: _copy(inner) for inner in compose.includes(file)
-                                                   if inner in chain})
-                         for file in chain - {path}}
-                texts[path] = content
-                writes = {ROOT / _copy(file): text for file, text in texts.items()}
-                files = compose.all_files(entries, replace={entry: _copy(entry) for entry in entries if entry in chain})
+            writes, files = _draft_copies(path, content, entries, chain)
         except (OSError, ValueError):   # a file that includes it cannot be read (not UTF-8, gone): nothing is known
             return None, False
     with _checking:   # one at a time: the copies of a check or of another draft have the same names
@@ -487,6 +490,18 @@ def draft_hashes(project, path, content):
             for file in writes:
                 file.unlink(missing_ok=True)
     return (hashes, True) if hashes is not None else (None, False)
+
+
+def _draft_copies(path, content, entries, chain):
+    if any(_in_catalog(file) for file in chain):
+        return _scratch_reads(path, content, entries, chain)
+    texts = {file: compose.retargeted(file, (ROOT / file).read_text(encoding="utf-8"),
+                                      {inner: _copy(inner) for inner in compose.includes(file) if inner in chain})
+             for file in chain - {path}}
+    texts[path] = content
+    writes = {ROOT / _copy(file): text for file, text in texts.items()}
+    files = compose.all_files(entries, replace={entry: _copy(entry) for entry in entries if entry in chain})
+    return writes, files
 
 
 def _theirs(project, others):

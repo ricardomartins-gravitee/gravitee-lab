@@ -574,6 +574,16 @@ def seed():
         agents.apply(spec)
 
 
+def _close_subscription(agents, entry):
+    if entry.get("via") == apim.SECTION:   # to an API of seed/apim, closed where it was made
+        api, base = agents.g.v2, "apis"
+    else:
+        api, base = agents.aim, "mcp-proxies"
+    api.post(f"/{base}/{entry['api']}/subscriptions/{entry['id']}/_close", expect=apim.ENDED, idempotent=True)
+    forget(entry)
+    log(SECTION, f"✓ Closed subscription '{entry['name']}'")
+
+
 def remove(records):
     """Closes the subscriptions the seed made, then detaches the identity it attached when it can, then deletes the
     application: deleting it is what ends the link to an identity that stays. On the identity variant (a record
@@ -587,12 +597,7 @@ def remove(records):
     agents.connect()
     for x in mine:
         if x["kind"] == "subscription":
-            if x.get("via") == apim.SECTION:   # to an API of seed/apim, closed where it was made
-                agents.g.v2.post(f"/apis/{x['api']}/subscriptions/{x['id']}/_close", expect=apim.ENDED, idempotent=True)
-            else:
-                agents.aim.post(f"/mcp-proxies/{x['api']}/subscriptions/{x['id']}/_close", expect=apim.ENDED, idempotent=True)
-            forget(x)
-            log(SECTION, f"✓ Closed subscription '{x['name']}'")
+            _close_subscription(agents, x)
         elif x["kind"] == "identity-provider":
             if agents.aim.call("DELETE", f"{PROVIDERS}/{x['id']}", expect=UNREGISTERED).status_code == 409:
                 log(SECTION, f"! Agent Identity Provider '{x['name']}' kept: an agent's identity comes from it")

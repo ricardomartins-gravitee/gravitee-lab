@@ -231,7 +231,7 @@ test("every state is a dot and a word, with a popover of its title, its reason a
 test("a download shows how far it is under its word; a row with no copy that is not downloading offers Try again, and one that downloads offers nothing", () => {
   show([GIT("downloading", { id: "acme-hub", commit: "", progress: 0.42 })]);
   const li = row("Acme Hub"), bar = li.querySelector(".list-state .progress");
-  assert.deepEqual([bar.getAttribute("data-progress"), bar.hidden, bar.getAttribute("aria-valuenow")], ["catalog:acme-hub", false, "42"]);
+  assert.deepEqual([bar.getAttribute("data-progress"), bar.hidden, bar.querySelector("progress").getAttribute("value")], ["catalog:acme-hub", false, "42"]);
   assert.deepEqual(cells(li).buttons, [], "an attempt runs: a retry would collide with it");
   show([GIT("unreachable", { commit: "", progress: null })]);
   assert.deepEqual(cells(row("Acme Hub")).buttons, ["Try again"]);
@@ -272,7 +272,7 @@ test("an entry of the list that is not a catalog is no row: the progress of the 
   openAdd();
   paintProgress(adding());
   const bar = adding().querySelector("[data-progress]");
-  assert.deepEqual([bar.getAttribute("data-progress"), bar.hidden, bar.getAttribute("aria-valuenow")], ["catalog:check", false, "40"]);
+  assert.deepEqual([bar.getAttribute("data-progress"), bar.hidden, bar.querySelector("progress").getAttribute("value")], ["catalog:check", false, "40"]);
   shut();
 });
 

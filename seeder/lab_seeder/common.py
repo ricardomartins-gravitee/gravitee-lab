@@ -151,7 +151,7 @@ def setting(name, default=None):
 # --- Seed files -------------------------------------------------------------------------
 
 # ${VAR} or ${VAR:-default}, as in docker compose; $${ stays a literal ${
-VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_]\w*)(?::-([^}]*))?\}", flags=re.ASCII)
 # What render replaces: a variable, or any `$${` that is no variable's, which is how a page writes an expression of its own
 # (`$${api.name}`) and has it left as `${api.name}`
 TOKEN = re.compile(r"\$\$\{(?![A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\})|" + VARIABLE.pattern)
@@ -257,6 +257,21 @@ def _copied(root):
     pairs of the mappings it names into its own mapping, and each of those may have merged others before: the loader works
     on the pairs each time it reaches a mapping (the merge, the scan of the mapping it merges, the construction), so the
     count adds those. An anchor is walked once, whatever refers to it, and a cycle ends."""
+    mappings = _yaml_mappings(root)
+    own, merged = _merge_edges(mappings)
+    size = _merge_sizes(mappings, own, merged)
+    work = 0
+    for node in mappings:
+        if not merged[id(node)]:
+            continue
+        work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
+        if work > COPIED:
+            return COPIED + 1
+    return work
+
+
+
+def _yaml_mappings(root):
     mappings, seen, pending = [], set(), [root]
     while pending:   # the nodes of the document, once each: an alias is the node it names
         node = pending.pop()
@@ -269,6 +284,10 @@ def _copied(root):
                 pending.extend((key, value))
         elif isinstance(node, yaml.SequenceNode):
             pending.extend(node.value)
+    return mappings
+
+
+def _merge_edges(mappings):
     own, merged = {}, {}
     for node in mappings:
         pairs, names = 0, []
@@ -280,6 +299,10 @@ def _copied(root):
             elif isinstance(value, yaml.SequenceNode):
                 names.extend(each for each in value.value if isinstance(each, yaml.MappingNode))
         own[id(node)], merged[id(node)] = pairs, names
+    return own, merged
+
+
+def _merge_sizes(mappings, own, merged):
     size, entered = {}, set()   # the pairs a mapping holds once it has merged the others (a cycle counts as none)
     for start in mappings:
         pending = [(start, False)]
@@ -291,13 +314,7 @@ def _copied(root):
                 entered.add(id(node))
                 pending.append((node, True))
                 pending.extend((each, False) for each in merged[id(node)])
-    work = 0
-    for node in mappings:
-        if merged[id(node)]:
-            work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
-            if work > COPIED:
-                return COPIED + 1
-    return work
+    return size
 
 
 def merged_pairs(text):
@@ -529,17 +546,19 @@ class Api:
             try:
                 r = self.send(method, path, timeout=timeout, **kwargs)
             except requests.RequestException as e:
-                problem = trouble(e, timeout)
-                if attempt == tries or not (repeatable or unsent(e)):
-                    raise SeedError(f"{said}: {problem}{tried}") from None
+                problem = _send_retry(e, said, tried, timeout, attempt == tries, repeatable)
             else:
                 if r.status_code in expect:
                     return r
-                problem = f"HTTP {r.status_code}"
-                if attempt == tries or not (self.busy(r) and (repeatable or r.status_code in NOT_TAKEN)):
-                    raise HttpError(f"{said}: {problem} {excerpt(r.text)}".rstrip() + tried, r.status_code, r.text)
+                problem = self._response_retry(r, said, tried, attempt == tries, repeatable)
             log(self.section, f"! {said}: {problem}, trying again in {RETRY_PAUSE} s ({attempt}/{RETRIES})")
             pause(RETRY_PAUSE)
+
+    def _response_retry(self, r, said, tried, last_attempt, repeatable):
+        problem = f"HTTP {r.status_code}"
+        if last_attempt or not (self.busy(r) and (repeatable or r.status_code in NOT_TAKEN)):
+            raise HttpError(f"{said}: {problem} {excerpt(r.text)}".rstrip() + tried, r.status_code, r.text)
+        return problem
 
     def get(self, path, **kw):
         return self.call("GET", path, **kw)
@@ -556,6 +575,13 @@ class Api:
     def delete(self, path, **kw):
         """What is already gone counts as deleted; any other refusal is an error."""
         return self.call("DELETE", path, expect=(200, 202, 204, 404), **kw)
+
+
+def _send_retry(error, said, tried, timeout, last_attempt, repeatable):
+    problem = trouble(error, timeout)
+    if last_attempt or not (repeatable or unsent(error)):
+        raise SeedError(f"{said}: {problem}{tried}") from None
+    return problem
 
 
 def apim_sign_in(api):

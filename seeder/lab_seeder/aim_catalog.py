@@ -130,6 +130,9 @@ from .apim import ENDED, SECTION as APIM, digest_of, user_id, user_of
 from .common import Api, HttpError, SeedError, contains, excerpt, files, has_seed, load, log, owned, parallel, record, wait_until
 from .gamma import CATALOG, Gamma
 
+CATALOG_SOURCES_PATH = "/catalog/sources"
+UP_TO_DATE = "up to date"
+
 SECTION = "aim-catalog"
 LISTED = 60   # seconds the catalog has to list an API that API Management has just made
 # The folders of the seed it owns
@@ -146,8 +149,8 @@ ORDER = ["llm-proxy", "workflow-tool", "workflow-credential", "api-tools", "agen
 LABELS = {"llm-proxy": "LLM proxies", "workflow-tool": "workflow tools", "workflow-credential": "workflow credentials", "api-tools": "API tools", "agent": "agents", "skill": "skills", "knowledge": "knowledge documents",
           "mcp-server": "MCP servers", "model-source": "model sources", "model": "AI models", "provider": "AI providers",
           "credential": "credentials"}
-PATHS = {"llm-proxy": "/deployable", "workflow-tool": "/workflow-tools", "workflow-credential": "/auth-profiles", "api-tools": "/catalog/sources", "agent": "/catalog/agents", "skill": "/catalog/skills",
-         "knowledge": "/catalog/knowledge", "mcp-server": "/catalog/mcp-servers", "model-source": "/catalog/sources",
+PATHS = {"llm-proxy": "/deployable", "workflow-tool": "/workflow-tools", "workflow-credential": "/auth-profiles", "api-tools": CATALOG_SOURCES_PATH, "agent": "/catalog/agents", "skill": "/catalog/skills",
+         "knowledge": "/catalog/knowledge", "mcp-server": "/catalog/mcp-servers", "model-source": CATALOG_SOURCES_PATH,
          "model": "/catalog/models", "provider": "/providers", "credential": "/auth-profiles"}
 # What a model source may say of how its models are reached, as Gamma names it
 FORMATS = ("OPEN_AI", "OPEN_AI_COMPATIBLE", "GEMINI", "ANTHROPIC", "BEDROCK", "VERTEX_AI")
@@ -249,7 +252,7 @@ def seed_credentials(aim):
         digest = digest_of({"credentials": secret, "service": spec.get("service")})
         found, ours = find_credential(aim, name)
         if found and ours.get("digest") == digest:
-            say("credential", "up to date", name)
+            say("credential", UP_TO_DATE, name)
             continue
         service = {"serviceId": spec["service"]} if "service" in spec else {}
         if found:
@@ -316,7 +319,7 @@ def seed_providers(aim):
             found = aim.put(f"{PATHS['provider']}/{found['id']}", json={**body, "models": models}).json()
             say("provider", "updated", name)
         else:
-            say("provider", "up to date", name)
+            say("provider", UP_TO_DATE, name)
         sync_models(aim, found, models)
 
 
@@ -325,8 +328,8 @@ def seed_providers(aim):
 def manual_source(aim, name):
     """The source of what is made by hand. Gamma has a single one in the environment, named after the first item it held:
     `name` is for the seed to give it when there is none yet."""
-    found = next(iter(aim.rows("/catalog/sources", CATALOG, sourceKind="manual")), None)
-    return found or aim.post("/catalog/sources", json={"sourceKind": "manual", "definition": {"type": "manual", "name": name}}).json()
+    found = next(iter(aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="manual")), None)
+    return found or aim.post(CATALOG_SOURCES_PATH, json={"sourceKind": "manual", "definition": {"type": "manual", "name": name}}).json()
 
 
 def model_rows(rows, slug):
@@ -370,7 +373,7 @@ def seed_item(aim, kind, spec, name, body, source, **extra):
         record(SECTION, kind, LABELS[kind], name, found["id"], source=spec["source"], digest=digest, **extra)
         did = "updated"
     else:
-        did = "up to date"
+        did = UP_TO_DATE
     say(kind, did, name)
 
 
@@ -498,29 +501,36 @@ def model_sources():
         if spec.get("needs") and not os.getenv(spec["needs"]):
             skipped[name] = spec["needs"]
             continue
-        missing = [key for key in ("name", "kind", "baseUrl", "format", "auth") if key not in spec]
-        if missing:
-            raise SeedError(f"{path.name}: {', '.join(missing)} missing")
-        auth = spec["auth"]
-        if not isinstance(spec["kind"], str) or not SLUG.fullmatch(spec["kind"]):
-            raise SeedError(f"The model source '{name}': its kind is made of lower case letters, digits, - and _ (anthropic)")
-        if spec["format"] not in FORMATS:
-            raise SeedError(f"The model source '{name}': format {excerpt(spec['format'], 40)!r} is not one of {', '.join(FORMATS)}")
-        if not isinstance(auth, dict) or auth.get("type") not in AUTHS:
-            raise SeedError(f"The model source '{name}': auth is {{type, headerName}}, its type one of {', '.join(AUTHS)}")
-        unknown = [str(key) for key in auth if key not in ("type", "headerName")]
-        if unknown:   # Gamma drops them, so the source would differ from the file at every run
-            raise SeedError(f"The model source '{name}': auth cannot say {', '.join(unknown)}: only type, and headerName for API_KEY")
-        if auth["type"] == "API_KEY" and not (isinstance(auth.get("headerName"), str) and auth["headerName"].strip()):
-            raise SeedError(f"The model source '{name}': an API_KEY auth names the header of the key (headerName)")
-        if auth["type"] != "API_KEY" and "headerName" in auth:
-            raise SeedError(f"The model source '{name}': only an API_KEY auth names a header, a {auth['type']} one does not")
+        _validate_model_source(name, spec, path)
         if spec["kind"] in kinds:   # a create of a second source of a kind gives back the first one
             raise SeedError(f"The model sources '{kinds[spec['kind']]}' and '{name}' are both of kind {spec['kind']}: "
                             "Gamma keeps one source of each kind in an environment")
         kinds[spec["kind"]] = name
         found[name] = {**spec, "file": path.name}
     return found, skipped
+
+
+def _validate_model_source(name, spec, path):
+    missing = [key for key in ("name", "kind", "baseUrl", "format", "auth") if key not in spec]
+    if missing:
+        raise SeedError(f"{path.name}: {', '.join(missing)} missing")
+    if not isinstance(spec["kind"], str) or not SLUG.fullmatch(spec["kind"]):
+        raise SeedError(f"The model source '{name}': its kind is made of lower case letters, digits, - and _ (anthropic)")
+    if spec["format"] not in FORMATS:
+        raise SeedError(f"The model source '{name}': format {excerpt(spec['format'], 40)!r} is not one of {', '.join(FORMATS)}")
+    _validate_model_source_auth(name, spec["auth"])
+
+
+def _validate_model_source_auth(name, auth):
+    if not isinstance(auth, dict) or auth.get("type") not in AUTHS:
+        raise SeedError(f"The model source '{name}': auth is {{type, headerName}}, its type one of {', '.join(AUTHS)}")
+    unknown = [str(key) for key in auth if key not in ("type", "headerName")]
+    if unknown:   # Gamma drops them, so the source would differ from the file at every run
+        raise SeedError(f"The model source '{name}': auth cannot say {', '.join(unknown)}: only type, and headerName for API_KEY")
+    if auth["type"] == "API_KEY" and not (isinstance(auth.get("headerName"), str) and auth["headerName"].strip()):
+        raise SeedError(f"The model source '{name}': an API_KEY auth names the header of the key (headerName)")
+    if auth["type"] != "API_KEY" and "headerName" in auth:
+        raise SeedError(f"The model source '{name}': only an API_KEY auth names a header, a {auth['type']} one does not")
 
 
 def source_kind(spec):
@@ -535,7 +545,7 @@ def source_definition(spec):
 def find_model_source(aim, spec):
     """The source of the seed of that kind, with its record, (None, None) when there is none. It is looked up by its kind,
     not its name: Gamma keeps one source of each kind, and a create of another answers with the one it has, unchanged."""
-    rows = aim.rows("/catalog/sources", CATALOG, sourceKind=source_kind(spec))
+    rows = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind=source_kind(spec))
     return own("model-source", rows, f"The model source {source_kind(spec)} ({spec['name']})", spec["name"])
 
 
@@ -557,25 +567,29 @@ def seed_model_sources(aim):
         kind, definition, file = source_kind(spec), source_definition(spec), spec["file"]
         found, ours = find_model_source(aim, spec)
         if found is None:
-            # The one this file or this name made before, of another kind, goes: its models are made again in the new one
-            for x in [x for x in common.created() if (x["product"], x["kind"]) == (SECTION, "model-source")
-                      and (x["name"] == name or x.get("file") == file)]:
-                drop_model_source(aim, x)
-            with common.making(SECTION, "model-source", LABELS["model-source"], name, missing=True, file=file):
-                made = aim.post(PATHS["model-source"], json={"sourceKind": kind, "definition": definition}).json()
-                record(SECTION, "model-source", LABELS["model-source"], name, made["id"], file=file)
-            say("model-source", "created", name)
+            _create_model_source(aim, name, kind, definition, file)
             continue
         if {k: v for k, v in found["definition"].items() if k != "slug"} == definition:   # 4.14.x adds a slug of its own
             if ours.get("file") != file:   # a file renamed: the record follows, so a later change of kind finds it
                 record(SECTION, "model-source", LABELS["model-source"], name, found["id"], file=file)
-            say("model-source", "up to date", name)
+            say("model-source", UP_TO_DATE, name)
             continue
         aim.put(f"{PATHS['model-source']}/{found['id']}", json={"sourceKind": kind, "definition": definition})
         if ours["name"] != name:   # renamed: its record goes under the new name
             common.forget(ours)
         record(SECTION, "model-source", LABELS["model-source"], name, found["id"], file=file)
         say("model-source", "updated", name)
+
+
+def _create_model_source(aim, name, kind, definition, file):
+    # The one this file or this name made before, of another kind, goes: its models are made again in the new one
+    for x in [x for x in common.created() if (x["product"], x["kind"]) == (SECTION, "model-source")
+              and (x["name"] == name or x.get("file") == file)]:
+        drop_model_source(aim, x)
+    with common.making(SECTION, "model-source", LABELS["model-source"], name, missing=True, file=file):
+        made = aim.post(PATHS["model-source"], json={"sourceKind": kind, "definition": definition}).json()
+        record(SECTION, "model-source", LABELS["model-source"], name, made["id"], file=file)
+    say("model-source", "created", name)
 
 
 def drop_model_source(aim, x):
@@ -634,22 +648,30 @@ def provider_entries(spec, sources, skipped):
             continue
         if source not in sources:
             raise SeedError(f"The provider {source} of '{api}' names no model source of aim/model-sources")
-        credentials, models = entry.get("credentials") or {}, entry.get("models")
-        if not isinstance(credentials, dict) or not all(isinstance(v, str) for v in credentials.values()):
-            raise SeedError(f"The provider {source} of '{api}': credentials maps each key to a text (quote a variable)")
-        if not isinstance(models, list) or not models or not all(isinstance(m, dict) and isinstance(m.get("model"), str) for m in models):
-            raise SeedError(f"The provider {source} of '{api}': models is a list of {{model, aliases, parametersOverride}}")
-        for model in models:
-            unknown = [str(key) for key in model if key not in MODEL_KEYS]
-            if unknown or not isinstance(model.get("aliases", []), list) or not isinstance(model.get("parametersOverride", ""), str):
-                raise SeedError(f"The model {model['model']} of the provider {source} of '{api}': only a model, its aliases "
-                                "(a list) and its parametersOverride (JSON text)")
-        if "governance" in entry:
-            checked_governance(api, source, entry["governance"])
-        if "secondary" in entry and not isinstance(entry["secondary"], bool):
-            raise SeedError(f"The provider {source} of '{api}': secondary is true or false")
+        _validate_provider_fields(api, source, entry)
         kept.append(entry)
     return kept
+
+
+def _validate_provider_fields(api, source, entry):
+    credentials, models = entry.get("credentials") or {}, entry.get("models")
+    if not isinstance(credentials, dict) or not all(isinstance(v, str) for v in credentials.values()):
+        raise SeedError(f"The provider {source} of '{api}': credentials maps each key to a text (quote a variable)")
+    if not isinstance(models, list) or not models or not all(isinstance(m, dict) and isinstance(m.get("model"), str) for m in models):
+        raise SeedError(f"The provider {source} of '{api}': models is a list of {{model, aliases, parametersOverride}}")
+    _validate_provider_models(api, source, models)
+    if "governance" in entry:
+        checked_governance(api, source, entry["governance"])
+    if "secondary" in entry and not isinstance(entry["secondary"], bool):
+        raise SeedError(f"The provider {source} of '{api}': secondary is true or false")
+
+
+def _validate_provider_models(api, source, models):
+    for model in models:
+        unknown = [str(key) for key in model if key not in MODEL_KEYS]
+        if unknown or not isinstance(model.get("aliases", []), list) or not isinstance(model.get("parametersOverride", ""), str):
+            raise SeedError(f"The model {model['model']} of the provider {source} of '{api}': only a model, its aliases "
+                            "(a list) and its parametersOverride (JSON text)")
 
 
 def llm_proxy(aim, name):
@@ -856,11 +878,11 @@ def discover(url):
 
 def mcp_source(aim, endpoint):
     """The source a server is registered under, one for each server: it is named after the endpoint."""
-    sources = aim.rows("/catalog/sources", CATALOG, sourceKind="mcp.server")
+    sources = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="mcp.server")
     found = next((s for s in sources if s["definition"].get("name") == endpoint), None)
     if found:
         return found   # left by an import that failed: nothing is registered under it
-    return aim.post("/catalog/sources", json={"sourceKind": "mcp.server", "definition": {"type": "mcp-gateway", "name": endpoint}}).json()
+    return aim.post(CATALOG_SOURCES_PATH, json={"sourceKind": "mcp.server", "definition": {"type": "mcp-gateway", "name": endpoint}}).json()
 
 
 def import_server(aim, spec, discovered, found, digest):
@@ -888,7 +910,7 @@ def seed_mcp_servers(aim):
         if found is None or ours.get("digest") != digest:
             found = import_server(aim, spec, discovered, found, digest)
         else:
-            say("mcp-server", "up to date", spec["name"])
+            say("mcp-server", UP_TO_DATE, spec["name"])
         if found["entityId"] != spec["entityId"]:
             raise SeedError(f"The MCP server calls itself '{discovered['serverInfo']['name']}', so its entity id is "
                             f"{found['entityId']} and not {spec['entityId']}: the access policies are written for the second")
@@ -937,7 +959,7 @@ def seed_skills(aim):
         found, ours = own("skill", rows, f"The skill '{name}'", name)
         digest = digest_of({file: hashlib.sha256(data).hexdigest() for file, data in contents.items()})
         if found and ours.get("digest") == digest:
-            say("skill", "up to date", name)
+            say("skill", UP_TO_DATE, name)
             continue
         if found:
             aim.delete(f"{PATHS['skill']}/{found['id']}")
@@ -1062,11 +1084,11 @@ def seed_api_tools(aim):
         generated = aim.post("/catalog/api-tools/_generateCapabilities", json={"apiIds": [api["id"]]}).json()["data"][0]
         tools = tools_of(name, api["id"], generated, operations)
         digest = digest_of(tools)
-        sources = aim.rows("/catalog/sources", CATALOG, sourceKind="apim.api")
+        sources = aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="apim.api")
         source = next((s for s in sources if s["definition"].get("apiId") == api["id"]), None)
         found, ours = own("api-tools", [source] if source else [], f"The tools of the API '{name}'", name)
         if found and ours.get("digest") == digest:
-            say("api-tools", "up to date", name)
+            say("api-tools", UP_TO_DATE, name)
             continue
         if found:
             release_studios(aim)
@@ -1115,43 +1137,56 @@ def seed_workflow_tools(aim):
     """A workflow tool is made as the console makes one from an Arazzo document: its credentials, then the tool with its
     document and canvas, validated, then published to the catalog, where a studio picks it as `{workflow: NAME}`."""
     for spec in specs("workflow-tools", "name", "sources", "arazzo"):
-        name = spec["name"]
-        if not TOOL_NAME.fullmatch(name):
-            raise SeedError(f"Workflow '{name}': its name is the name of its MCP tool, which a studio refuses unless it is "
-                            "made of letters, digits, _ and - (refund_order)")
-        if not all(isinstance(spec.get(key, ""), str) for key in ("arazzo", "canvas")) or not isinstance(spec["sources"], list):
-            raise SeedError(f"Workflow '{name}': arazzo and canvas are texts (a | block) and sources a list")
-        ids = {s["api"]: api_source(aim, s["api"])["id"] for s in spec["sources"] if isinstance(s, dict) and s.get("api")}
-        document = workflow_text(spec["arazzo"], ids, name, "document")
-        canvas = workflow_text(spec["canvas"], ids, name, "canvas") if spec.get("canvas") else None
-        sources = workflow_sources(spec, ids, document)
-        digest = digest_of({"name": name, "description": spec.get("description"), "arazzo": document, "canvas": canvas,
-                            "sources": sources})
+        name, ids, document, canvas, sources, digest = _workflow_inputs(aim, spec)
         rows = [w for w in aim.rows(PATHS["workflow-tool"], CATALOG) if w["name"] == name]
         found, ours = own("workflow-tool", rows, f"The workflow tool '{name}'", name)
         if found and ours.get("digest") == digest:
             if found.get("status") != "ACTIVE":   # made, but its publication was not answered
                 aim.post(f"{PATHS['workflow-tool']}/{found['id']}/publish", json={}, idempotent=True)
-            say("workflow-tool", "up to date", name)
+            say("workflow-tool", UP_TO_DATE, name)
             continue
-        checked = aim.post(f"{PATHS['workflow-tool']}/validate", json={"draftArazzo": document}).json()
-        if not checked.get("valid"):
-            issues = "; ".join(f"{i.get('path')}: {i.get('message')}" for i in checked.get("issues") or [])
-            raise SeedError(f"Workflow '{name}': the platform refuses its document: {issues}")
+        _validate_workflow(aim, name, document)
         if found:
             release_studios(aim)
             drop_workflow(aim, found["id"])
-        auth = [{"sourceRef": s["source"], "apiEntityId": ids[s["api"]],
-                 **({"authProfileId": workflow_credential(aim, f"{name} · {s['source']}", s)} if s.get("apiKey") else {})}
-                for s in sources]
-        body = {"name": name, "draftArazzo": document, "sourceAuth": auth,
-                **({"description": spec["description"]} if spec.get("description") else {}),
-                **({"graphState": canvas} if canvas else {})}
-        with common.making(SECTION, "workflow-tool", LABELS["workflow-tool"], name, missing=True):
-            made = aim.post(PATHS["workflow-tool"], json=body).json()
-            record(SECTION, "workflow-tool", LABELS["workflow-tool"], name, made["id"], digest=digest)
-        aim.post(f"{PATHS['workflow-tool']}/{made['id']}/publish", json={}, idempotent=True)
-        say("workflow-tool", "replaced" if found else "published", name)
+        _publish_workflow(aim, spec, name, ids, document, canvas, sources, digest, found)
+
+
+def _workflow_inputs(aim, spec):
+    name = spec["name"]
+    if not TOOL_NAME.fullmatch(name):
+        raise SeedError(f"Workflow '{name}': its name is the name of its MCP tool, which a studio refuses unless it is "
+                        "made of letters, digits, _ and - (refund_order)")
+    if not all(isinstance(spec.get(key, ""), str) for key in ("arazzo", "canvas")) or not isinstance(spec["sources"], list):
+        raise SeedError(f"Workflow '{name}': arazzo and canvas are texts (a | block) and sources a list")
+    ids = {s["api"]: api_source(aim, s["api"])["id"] for s in spec["sources"] if isinstance(s, dict) and s.get("api")}
+    document = workflow_text(spec["arazzo"], ids, name, "document")
+    canvas = workflow_text(spec["canvas"], ids, name, "canvas") if spec.get("canvas") else None
+    sources = workflow_sources(spec, ids, document)
+    digest = digest_of({"name": name, "description": spec.get("description"), "arazzo": document, "canvas": canvas,
+                        "sources": sources})
+    return name, ids, document, canvas, sources, digest
+
+
+def _validate_workflow(aim, name, document):
+    checked = aim.post(f"{PATHS['workflow-tool']}/validate", json={"draftArazzo": document}).json()
+    if not checked.get("valid"):
+        issues = "; ".join(f"{i.get('path')}: {i.get('message')}" for i in checked.get("issues") or [])
+        raise SeedError(f"Workflow '{name}': the platform refuses its document: {issues}")
+
+
+def _publish_workflow(aim, spec, name, ids, document, canvas, sources, digest, found):
+    auth = [{"sourceRef": s["source"], "apiEntityId": ids[s["api"]],
+             **({"authProfileId": workflow_credential(aim, f"{name} · {s['source']}", s)} if s.get("apiKey") else {})}
+            for s in sources]
+    body = {"name": name, "draftArazzo": document, "sourceAuth": auth,
+            **({"description": spec["description"]} if spec.get("description") else {}),
+            **({"graphState": canvas} if canvas else {})}
+    with common.making(SECTION, "workflow-tool", LABELS["workflow-tool"], name, missing=True):
+        made = aim.post(PATHS["workflow-tool"], json=body).json()
+        record(SECTION, "workflow-tool", LABELS["workflow-tool"], name, made["id"], digest=digest)
+    aim.post(f"{PATHS['workflow-tool']}/{made['id']}/publish", json={}, idempotent=True)
+    say("workflow-tool", "replaced" if found else "published", name)
 
 
 def workflow_credential(aim, name, source):
@@ -1236,7 +1271,7 @@ def delete(aim, x):
 def release_sources(aim, names):
     """The manual source, when it carries the name the seed gave it and holds nothing now. It is the one source of what is
     made by hand in the environment, so it stays while it holds an item the seed did not make."""
-    for source in aim.rows("/catalog/sources", CATALOG, sourceKind="manual"):
+    for source in aim.rows(CATALOG_SOURCES_PATH, CATALOG, sourceKind="manual"):
         if source["definition"].get("name") in names:
             items = aim.get("/catalog/items", params={"sourceId": source["id"], "perPage": 1}).json()["data"]
             if not items:

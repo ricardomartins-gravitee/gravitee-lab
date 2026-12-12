@@ -51,8 +51,11 @@ from . import audit, defaults, gitx, install, manifest, registry, report
 from . import standard as standards
 from . import store as bare
 from . import tree as trees
+from .arguments import ArgumentExit, ReturningParser
 from .registry import CatalogError
 from .report import Problem
+
+STANDARD_RECORD = ".github/standard.json"
 
 # The refusals that are the person's usage or this machine's state, not a problem found in a catalog: exit 2
 ENVIRONMENT = ("bad_address", "bad_address_secret", "folder_missing", "folder_not_catalog", "folder_not_shared",
@@ -67,7 +70,7 @@ NO_DOCKER = ("Docker is not ready. Start it, or install it with Compose 5.0 or l
 PHASE_WORDS = {"probe": "Checking the address", "fetch": "Downloading the files", "stage": "Installing"}
 LAB = paths.ROOT   # the Lab checkout this command runs from: the folder that holds lab-ui
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
-RULE_CODE = re.compile(r"[A-Z][A-Z0-9]*[0-9]{2}")
+RULE_CODE = re.compile(r"[A-Z][A-Z0-9]*\d{2}", flags=re.ASCII)
 SUMMARY_COMMAND = "make check"   # the one command that reproduces what the summary of a run lists
 ZEROS = re.compile(r"0{40}(?:0{24})?")   # the `before` of GitHub on the first push of a branch: no commit came before
 
@@ -148,15 +151,7 @@ def _linked(ns, folder, host):
     install keeps what it `shadows`). Idempotent: a folder that is linked already is linked again at no cost, and its allowance
     is set. The folder of another link is the new one once nothing of the catalog is on."""
     entry = registry.entry(ns)
-    link = Path(paths.ROOT) / paths.CATALOGS_DIR / ns
-    if os.path.lexists(link) and not os.path.islink(link):   # a folder of its own: another catalog, or a leftover
-        registry.check_namespace(ns, taken=[ns], listed=[one["id"] for one in defaults.read()])   # name_taken
-    same = os.path.islink(link) and os.readlink(link) == folder
-    if not same:
-        busy = install.on_units(ns) if entry else []
-        if busy:
-            raise install._turn_off(busy)
-        _point(link, folder)
+    _place_folder_link(ns, folder, entry)
     row = {"id": ns, "kind": "folder", "path": folder, "added": (entry or {}).get("added") or paths.utc()}
     if (host or (entry or {}).get("host")) and not defaults.listed({"id": ns, "kind": "folder"}):
         row["host"] = True   # asked now, or allowed before and not taken back by linking again
@@ -166,6 +161,18 @@ def _linked(ns, folder, host):
         registry.change_entries(lambda entries: [row if one["id"] == ns else one for one in entries] if entry
                                 else [*entries, row])
     return row
+
+
+def _place_folder_link(ns, folder, entry):
+    link = Path(paths.ROOT) / paths.CATALOGS_DIR / ns
+    if os.path.lexists(link) and not os.path.islink(link):   # a folder of its own: another catalog, or a leftover
+        registry.check_namespace(ns, taken=[ns], listed=[one["id"] for one in defaults.read()])   # name_taken
+    same = os.path.islink(link) and os.readlink(link) == folder
+    if not same:
+        busy = install.on_units(ns) if entry else []
+        if busy:
+            raise install._turn_off(busy)
+        _point(link, folder)
 
 
 def link(args):
@@ -180,21 +187,23 @@ def link(args):
         raise Usage(problem)
     with registry.flock():
         entry, host = registry.entry(ns), args.allow_machine
-        if entry is not None and entry["kind"] == "git":
-            held = registry.lock_of(ns)
-            if held.get("pin") or held.get("pending"):
-                install.shadow(ns, folder)
-                if host:
-                    _linked(ns, folder, host)   # the allowance asked for, set as linking again sets it
-                say(f"Linked {ns}. Edit it in place; stop with catalog.py unlink {ns}")
-                return 0
-            # Declared and never downloaded (the first download failed, the repository is private and cannot be reached, or
-            # nothing started it): there is no install to stand in for, and the author's loop starts from exactly here
-            install.remove(ns)
-            host = host or entry.get("host") is True
-        _linked(ns, folder, host)
-    project.forget()
-    say(ns)
+        git_entry = entry is not None and entry["kind"] == "git"
+        held = registry.lock_of(ns) if git_entry else {}
+        shadowed = bool(held.get("pin") or held.get("pending"))
+        if shadowed:
+            install.shadow(ns, folder)
+            if host:
+                _linked(ns, folder, host)
+            say(f"Linked {ns}. Edit it in place; stop with catalog.py unlink {ns}")
+        else:
+            if git_entry:
+                # The catalog has never been installed, so there is no install to stand in for.
+                install.remove(ns)
+                host = host or entry.get("host") is True
+            _linked(ns, folder, host)
+    if not shadowed:
+        project.forget()
+        say(ns)
     return 0
 
 
@@ -260,13 +269,7 @@ def _preview_lines(preview):
     lines = [f"{meta['name']} {meta.get('version') or ''} ({preview.get('address')}, {preview.get('audience')})".replace("  ", " ")]
     if preview.get("counts"):
         lines.append(f"  {_count(preview['counts'])}")
-    builds = rows.get("builds") or {}
-    if builds.get("local") or builds.get("remote"):
-        lines.append("  Builds: " + ", ".join([f"{builds['local']} here"] * bool(builds.get("local"))
-                                               + list(builds.get("remote") or [])))
-    for key, label in (("ports", "Ports"), ("core", "Core"), ("reads", "Reads"), ("plugins", "Plugins")):
-        if rows.get(key):
-            lines.append(f"  {label}: " + ", ".join(str(one) for one in rows[key]))
+    lines.extend(_preview_resources(rows))
     for use in rows.get("uses_machine") or []:
         lines.append(f"  Uses this machine: {use.get('name')} ({', '.join(use.get('what') or [])})")
     for need in rows.get("needs") or []:
@@ -276,15 +279,23 @@ def _preview_lines(preview):
     return lines
 
 
+def _preview_resources(rows):
+    lines = []
+    builds = rows.get("builds") or {}
+    if builds.get("local") or builds.get("remote"):
+        lines.append("  Builds: " + ", ".join([f"{builds['local']} here"] * bool(builds.get("local"))
+                                               + list(builds.get("remote") or [])))
+    for key, label in (("ports", "Ports"), ("core", "Core"), ("reads", "Reads"), ("plugins", "Plugins")):
+        if rows.get(key):
+            lines.append(f"  {label}: " + ", ".join(str(one) for one in rows[key]))
+    return lines
+
+
 def _plan_lines(plan):
     """The Plan of an Update or a Go back as lines."""
     if plan.get("upToDate"):
         return ["Already up to date."]
-    version = plan.get("version")
-    if version and plan.get("version_from") and plan["version_from"] != version:
-        version = f"{plan['version_from']} → {version}"
-    if version and "release" in plan and not plan["release"]:
-        version += " (unreleased)"
+    version = _plan_version(plan)
     lines = [f"From {plan.get('from')} to {plan.get('to')}" + (f", version {version}" if version else "")]
     if plan.get("rewritten"):
         lines.append("  This catalog was rewritten or moved.")
@@ -295,12 +306,25 @@ def _plan_lines(plan):
         lines.append(f"  Breaks: {one.get('name')} (needs {one.get('needs')})")
     for one in plan.get("changes") or []:
         lines.append(f"  Changes: {one.get('name')} ({one.get('fact')} {one.get('value')})")
-    for one in plan.get("blocked") or []:
-        lines.append(f"  Cannot run: {one.get('name')} ({'; '.join(one.get('reasons') or [])})")
+    lines.extend(_plan_blocked_lines(plan))
     lines += [f"  New: {subject}" for subject in plan.get("whatsnew") or []]
     if plan.get("held"):
         lines.append(f"  Held: {plan['held']}")
     return lines
+
+
+def _plan_blocked_lines(plan):
+    for one in plan.get("blocked") or []:
+        yield f"  Cannot run: {one.get('name')} ({'; '.join(one.get('reasons') or [])})"
+
+
+def _plan_version(plan):
+    version = plan.get("version")
+    if version and plan.get("version_from") and plan["version_from"] != version:
+        version = f"{plan['version_from']} → {version}"
+    if version and "release" in plan and not plan["release"]:
+        version += " (unreleased)"
+    return version
 
 
 def add(args):
@@ -309,11 +333,11 @@ def add(args):
     preview = service.check_address(args.address, args.branch)
     for line in _preview_lines(preview):
         say(line)
-    if not args.yes:
+    if args.yes:
+        answer = service.add(preview["ticket"])
+        say(f"Added {(answer.get('catalog') or {}).get('name') or preview['catalog']['name']}.")
+    else:
         say("Run it again with --yes to add it.")
-        return 0
-    answer = service.add(preview["ticket"])
-    say(f"Added {(answer.get('catalog') or {}).get('name') or preview['catalog']['name']}.")
     return 0
 
 
@@ -533,7 +557,7 @@ def _target(text):
     return Target("catalog", os.path.realpath(Path(paths.ROOT) / paths.CATALOGS_DIR / wanted), wanted)
 
 
-CATALOG_SIGNS = (manifest.FILE, ".github/standard.json", "addons", "setups", "playgrounds")
+CATALOG_SIGNS = (manifest.FILE, STANDARD_RECORD, "addons", "setups", "playgrounds")
 
 
 def _is_catalog(folder):
@@ -662,9 +686,9 @@ class Pulled(NamedTuple):
 
 def _pull_number(spec, origin):
     """The number a `--pr` names: digits, or the address of a pull request of the catalog's origin."""
-    if re.fullmatch(r"[1-9][0-9]{0,8}", spec):
+    if re.fullmatch(r"[1-9]\d{0,8}", spec, flags=re.ASCII):
         return int(spec)
-    found = re.fullmatch(r"(?:https://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,8})/?", spec)
+    found = re.fullmatch(r"(?:https://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9]\d{0,8})/?", spec, flags=re.ASCII)
     if not found:
         raise Usage("--pr takes the number of a pull request, or its address")
     mine = registry.display_address(origin).lower() if origin else ""
@@ -708,14 +732,7 @@ def _pull(spec, target, stack, notes):
     stack.callback(shutil.rmtree, holder, True)
     store = holder / "store.git"
     bare.init(store)
-    try:
-        bare.fetch_refs(address, store, [f"+refs/pull/{number}/head:refs/lab/pr", "+refs/heads/main:refs/lab/base"])
-    except CatalogError as problem:
-        if problem.code != "branch_missing":
-            raise
-        if f"refs/pull/{number}/head" in ((problem.detail or {}).get("output") or ""):
-            raise Usage(f"pull request {number} was not found in {address.display}") from None
-        raise Usage(f"{address.display} has no branch main to compare pull request {number} with") from None
+    _fetch_pull_refs(address, store, number)
     head, main = bare.resolve(store, "refs/lab/pr"), bare.resolve(store, "refs/lab/base")
     if head is None or main is None:
         raise gitx.fail("git_failed", address)
@@ -727,6 +744,24 @@ def _pull(spec, target, stack, notes):
                "base_tree": trees.GitTree(store, base), "base": base}
     folder = holder / "units"
     folder.mkdir()
+    _write_pull_units(folder, listed, notes)
+    seeder = any(each.path == "seeder" or each.path.startswith("seeder/") for each in listed.entries())
+    return Pulled(str(folder), options, seeder)
+
+
+
+def _fetch_pull_refs(address, store, number):
+    try:
+        bare.fetch_refs(address, store, [f"+refs/pull/{number}/head:refs/lab/pr", "+refs/heads/main:refs/lab/base"])
+    except CatalogError as problem:
+        if problem.code != "branch_missing":
+            raise
+        if f"refs/pull/{number}/head" in ((problem.detail or {}).get("output") or ""):
+            raise Usage(f"pull request {number} was not found in {address.display}") from None
+        raise Usage(f"{address.display} has no branch main to compare pull request {number} with") from None
+
+
+def _write_pull_units(folder, listed, notes):
     try:
         kept, _ = bare.selected(listed.entries())
     except CatalogError as error:
@@ -736,8 +771,6 @@ def _pull(spec, target, stack, notes):
         raise Usage(str(error)) from None
     for entry in kept:
         _write_unit_file(folder, listed, entry)
-    seeder = any(each.path == "seeder" or each.path.startswith("seeder/") for each in listed.entries())
-    return Pulled(str(folder), options, seeder)
 
 
 def _render(found, files, skipped, fmt, verbose, header, ci):
@@ -780,7 +813,7 @@ def _pin_problems(tree, notes):
     """SD11 for `check --online`: the commit of the Lab that `.github/standard.json` pins has to be a release of the Lab (a tag
     vX.Y.Z on its `origin/main`), as the Lab checkout that runs this knows it. A pin it cannot place is said, never taken for fine."""
     try:
-        data = tree.read(".github/standard.json", 4097)
+        data = tree.read(STANDARD_RECORD, 4097)
     except trees.TreeError:
         return []   # a catalog the check refuses to list: audit.run already says why, in what was not checked
     if data is None or len(data) > 4096:
@@ -797,7 +830,7 @@ def _pin_problems(tree, notes):
     if state == "no":
         line = _line_of(data.decode("utf-8", "replace"), sha)
         message = standards.RULES["SD11"].message.format(sha7=sha[:7])
-        return [Problem("SD11", report.ERROR, ".github/standard.json", line, message)]
+        return [Problem("SD11", report.ERROR, STANDARD_RECORD, line, message)]
     if state != "yes":
         notes.append(f"SD11: {state}")
     return []
@@ -819,10 +852,7 @@ def run_check(args):
     nothing is linked into the Lab and nothing is written. The report is text (what `make check` prints), `github` annotations or a
     JSON list of {code, severity, path, line, message}. Exit 1 when it found an error or skipped something, 2 under --ci when it
     could not read what a check needs, and for a catalog that is not here."""
-    if args.pr is not None and args.base is not None:
-        raise Usage("--base cannot be combined with --pr: the base of a pull request is main")
-    if args.pr is not None and args.history:
-        raise Usage("--history cannot be combined with --pr: a pull request is read from its merge base with main")
+    _check_audit_flags(args)
     fmt = args.format or ("github" if args.ci else "text")
     error = _codes(args.error)
     target = _target(args.target)
@@ -832,21 +862,7 @@ def run_check(args):
     why = check.compose_missing()
     installed = target.kind == "catalog" and (registry.entry(target.ns) or {}).get("kind") == "git"
     with contextlib.ExitStack() as stack:
-        pulled = _pull(args.pr, target, stack, notes) if args.pr is not None else None
-        folder = pulled.folder if pulled else target.path
-        items = Items([], [], None, [])
-        if why is None and pulled is not None and not os.listdir(folder):
-            notes.append("the items: this pull request holds nothing the Lab installs")
-        elif why is None:
-            items = _items(target, folder, check.folder_summary(folder), args, notes)
-        has_seeder = pulled.has_seeder if pulled else os.path.lexists(Path(target.path) / "seeder")
-        base, history = _base_asked(args)
-        how = dict(base=base, error=error, online=args.online, history=history, ci=args.ci, units=items.units,
-                   seeder_paths=("../../../seeder",) if has_seeder else ("../../../seeder", "seeder"))
-        how.update(pulled.options if pulled else {})
-        options = audit.Options(**how)
-        result = audit.run(Path(target.path), options)
-        pins = _pin_problems(options.tree or trees.FolderTree(target.path), notes) if args.online else []
+        options, result, items, pins = _run_audit(args, target, error, why, notes, stack)
     # An installed copy holds what the Lab installs and not the repository it came from: the files a repository has are not asked of
     # it. The Lab keeps its machine files beside what it installs (`.env`, `.state/`), and never installs one of a catalog
     kept = [one for one in result.problems if not (installed and (one.code == "ST17" or install.machine_name(one.path)))]
@@ -854,7 +870,38 @@ def run_check(args):
     skipped = [*result.skipped, *notes, *items.skipped, *([why] if why else [])]
     skipped = list(dict.fromkeys(skipped))
     result = result._replace(problems=problems, skipped=skipped)
-    out, err = _render(problems, items.files, skipped, fmt, args.verbose, result.header, args.ci)
+    _write_check_result(problems, items.files, skipped, fmt, args, result.header)
+    return audit.status(result, options)
+
+
+def _run_audit(args, target, error, why, notes, stack):
+    pulled = _pull(args.pr, target, stack, notes) if args.pr is not None else None
+    folder = pulled.folder if pulled else target.path
+    items = Items([], [], None, [])
+    if why is None and pulled is not None and not os.listdir(folder):
+        notes.append("the items: this pull request holds nothing the Lab installs")
+    elif why is None:
+        items = _items(target, folder, check.folder_summary(folder), args, notes)
+    has_seeder = pulled.has_seeder if pulled else os.path.lexists(Path(target.path) / "seeder")
+    base, history = _base_asked(args)
+    how = {"base": base, "error": error, "online": args.online, "history": history, "ci": args.ci,
+           "units": items.units, "seeder_paths": ("../../../seeder",) if has_seeder else ("../../../seeder", "seeder")}
+    how.update(pulled.options if pulled else {})
+    options = audit.Options(**how)
+    result = audit.run(Path(target.path), options)
+    pins = _pin_problems(options.tree or trees.FolderTree(target.path), notes) if args.online else []
+    return options, result, items, pins
+
+
+def _check_audit_flags(args):
+    if args.pr is not None and args.base is not None:
+        raise Usage("--base cannot be combined with --pr: the base of a pull request is main")
+    if args.pr is not None and args.history:
+        raise Usage("--history cannot be combined with --pr: a pull request is read from its merge base with main")
+
+
+def _write_check_result(problems, files, skipped, fmt, args, header):
+    out, err = _render(problems, files, skipped, fmt, args.verbose, header, args.ci)
     sys.stdout.write(out)
     sys.stdout.flush()
     if err:
@@ -862,7 +909,6 @@ def run_check(args):
         sys.stderr.flush()
     if args.ci:
         _write_summary(problems, skipped)
-    return audit.status(result, options)
 
 
 def _folder_index(path):
@@ -877,7 +923,7 @@ def _folder_index(path):
         for one in problems:
             complain(f"catalog.yml: {one.message}")
         if not problems:
-            complain("catalog.py: no index was made: " + re.sub(r"^the items: |, so the units were not read$", "", notes[-1]))
+            complain("catalog.py: no index was made: " + notes[-1].removeprefix("the items: ").removesuffix(", so the units were not read"))
         return None
     needs = _needs(ns, summary)
     with check.temporary_link(path, ns, needs), check.scrubbed():
@@ -947,7 +993,7 @@ def delegate(args):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def parser():
-    top = argparse.ArgumentParser(prog="catalog.py", description=__doc__.split("\n\n")[0])
+    top = ReturningParser(prog="catalog.py", description=__doc__.split("\n\n")[0])
     commands = top.add_subparsers(dest="command", required=True, metavar="command")
 
     def one(name, function, text):
@@ -1027,16 +1073,19 @@ def _at_the_engine():
             os.environ["PWD"] = before
 
 
+def _dispatch_arguments(argv):
+    if argv and argv[0] in DELEGATED:   # delegated commands parse their own arguments
+        return argparse.Namespace(function=delegate, command=argv[0], rest=argv[1:])
+    return parser().parse_args(argv)
+
+
 def main(argv=None):
     """Runs a command and answers its exit code (0 it worked, 1 a problem or a refusal, 2 usage or environment)."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in DELEGATED:   # their arguments are the module's, not argparse's
-        args = argparse.Namespace(function=delegate, command=argv[0], rest=argv[1:])
-    else:
-        try:
-            args = parser().parse_args(argv)
-        except SystemExit as stop:   # argparse ends with 2 for a usage error and 0 after --help
-            return stop.code if isinstance(stop.code, int) else 2
+    try:
+        args = _dispatch_arguments(argv)
+    except ArgumentExit as stop:
+        return stop.code
     try:
         with _at_the_engine():
             return args.function(args) or 0

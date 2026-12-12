@@ -38,7 +38,8 @@ def _address(value) -> Optional[str]:
         return None
     try:
         address = gitx.parse_address(value)
-    except Exception:  # noqa: BLE001 - whatever the grammar fails with, the address is refused
+    # whatever the grammar fails with, the address is refused
+    except Exception:  # noqa: BLE001
         return None
     return address.url if address.kind == "git" and address.url.startswith("https://") else None
 
@@ -47,7 +48,8 @@ def _branch(value):
     """(True, the branch or None) for a branch that is absent or a valid name; (False, None) for anything else."""
     try:
         return True, gitx.asked_branch(value)
-    except Exception:  # noqa: BLE001 - a name git cannot take
+    # a name git cannot take
+    except Exception:  # noqa: BLE001
         return False, None
 
 

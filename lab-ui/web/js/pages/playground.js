@@ -127,8 +127,14 @@ const standaloneEntry = (x) => ({ label: "Export for Docker Compose", ...held(""
 const exportStandalone = (x) => planned(x, "export", `/api/playgrounds/${x.id}/standalone`, (plan) => {
   // The features of the license by name while they fit a line, else how many: the README of the folder names each
   const features = plan.license || [];
-  const license = !features.length ? "A license" : features.length <= 2 ? `A license with ${features.join(", ")}`
-    : `A license with ${features.length} features`;
+  let license;
+  if (!features.length) {
+    license = "A license";
+  } else if (features.length <= 2) {
+    license = `A license with ${features.join(", ")}`;
+  } else {
+    license = `A license with ${features.length} features`;
+  }
   const rows = [
     { label: "Runs", items: plan.runs || [] },
     { label: "Leaves out", items: [...(plan.leaves_out || []), "The Lab UI", "Its settings", "The license"], note: true },
@@ -155,7 +161,10 @@ const imported = (x) => x?.origin?.id === "imported";
 const moveEntry = (x) => ({ label: "Move to Personal", ...held(""), onSelect: () => moveToPersonal(x) });
 
 const moveToPersonal = (x) => planned(x, "move", `/api/${x.kind}s/${x.id}/move`, async (plan) => {
-  if (plan.used_by) return void toast(`Used by ${plan.used_by}: move that one to Personal instead`, true);
+  if (plan.used_by) {
+    toast(`Used by ${plan.used_by}: move that one to Personal instead`, true);
+    return;
+  }
   // What takes more of this machine, which nothing judges once it is Personal's, moves only once the person allows it: the button says so
   const rows = (p) => [{ label: "Moves", items: p.moves }, { label: "Replaces", items: p.replaces, tone: "danger" },
     { label: "Uses this machine", items: p.uses_machine || [], note: true },
@@ -197,12 +206,12 @@ const menuOf = (x) => x.runtime?.parent ? [runtimeManagerEntry(x), ...runtimeAct
 
 // A file the server made, as base64, saved where the browser saves downloads
 function save(name, data) {
-  download(name, new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "application/zip" }));
+  download(name, new Blob([Uint8Array.from(atob(data), (c) => c.codePointAt(0))], { type: "application/zip" }));
 }
 export const deleteEntry = (x) => ({ label: "Delete", danger: true, ...held(x.held?.delete), onSelect: () => deleteItem(x) });
 
 // What an item is on disk: the file of a setup, the folder of an add-on or a playground
-const home = (kind, file) => (kind === "setup" ? file : file.replace(/[^/]+$/, ""));
+const home = (kind, file) => (kind === "setup" ? file : file.slice(0, file.lastIndexOf("/") + 1));
 
 // A personal item goes with its folder. What a playground's seed created stays in Gravitee: the dialog says so. The menu of a row and of
 // a playground's page do it alike.
@@ -220,7 +229,13 @@ async function deleteItem(x) {
 }
 
 // A button that cannot be used says why, in the server's words; one that can says what it does (`title`), both as its tooltip
-const lock = (action, title = "") => (action.enabled ? (title ? `data-tip="${esc(title)}"` : "") : `aria-disabled="true" data-why="${esc(action.reason)}"`);
+const lock = (action, title = "") => {
+  if (action.enabled) {
+    if (title) return `data-tip="${esc(title)}"`;
+    return "";
+  }
+  return `aria-disabled="true" data-why="${esc(action.reason)}"`;
+};
 // Items by name, each leading to its row in its list
 const linked = (rows, kind) => rows.map((row) => itemLink({ kind, ...row })).join(", ");
 // A plugin as people read it, its name then its type, the artifact name in its tooltip: "gravitee-policy-interrupt"
@@ -278,9 +293,9 @@ function seedButton(item) {
   const place = chosenPlace(item), why = barred(item);
   if (!place) return reseedButton(item, why);
   const deploy = !holds(item, place);
+  const explained = `Create ${deploy ? "" : "again "}what the playground needs in ${place.name}`;
   return actionButton({ key: keyOf(item), verb: ["deploy", "reseed"], label: deploy ? "Deploy" : "Re-seed", icon: "restart",
-    attrs: `data-act="${deploy ? "deploy" : "reseed"}" data-busy ${lock({ enabled: !why, reason: why },
-      `Create ${deploy ? "" : "again "}what the playground needs in ${place.name}`)}` });
+    attrs: `data-act="${deploy ? "deploy" : "reseed"}" data-busy ${lock({ enabled: !why, reason: why }, explained)}` });
 }
 
 // Where it deploys, in the head of every playground once a platform is registered: This machine, then the environments of the
@@ -289,7 +304,7 @@ function seedButton(item) {
 function picker(item) {
   if (!registered() || item.runtime?.parent) return "";
   const held = holding(item), text = `Deploy to ${chosenPlace(item)?.name || THIS_MACHINE.name}`;
-  return `<button class="combo-btn" data-place data-busy ${held ? 'aria-disabled="true" data-why="Loading"' : `data-tip="${esc(text)}"`} aria-haspopup="dialog"
+  return `<button class="combo-btn" data-place data-busy ${held ? 'aria-disabled="true" data-why="Loading"' : 'data-tip="' + esc(text) + '"'} aria-haspopup="dialog"
     ><span class="value">${held ? loading("Loading") : esc(text)}</span>${icon("chevron")}</button>`;
 }
 
@@ -355,17 +370,26 @@ async function loadChecks() {
 // step, its address its number ("4"); another one is named after its title ("if-something-does-not-work"). A line
 // of a code block never starts a page.
 const INTRO = "introduction";
-const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slug = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "");
+function sectionTitle(line) {
+  if (!line.startsWith("## ")) return "";
+  const title = line.slice(3).trimEnd().replace(/^ +/, "");
+  return /[\r\u2028\u2029]/.test(title) ? "" : title;
+}
+
 function guidePages(markdown) {
   const pages = [{ slug: INTRO, title: "Introduction", step: null, lines: [] }];
   let fenced = false;
   for (const line of markdown.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    const heading = !fenced && line.match(/^## +(.+?)\s*$/);
-    if (heading) {
-      const numbered = heading[1].match(/^(\d+)\.\s*(.+)$/);
-      pages.push({ slug: numbered ? numbered[1] : slug(heading[1]), title: heading[1],
-        step: numbered ? Number(numbered[1]) : null, lines: [] });
+    const title = !fenced && sectionTitle(line);
+    if (title) {
+      const number = title.match(/^(\d+)\./);
+      if (number && title.slice(number[0].length).trimStart()) {
+        pages.push({ slug: number[1], title, step: Number(number[1]), lines: [] });
+      } else {
+        pages.push({ slug: slug(title), title, step: null, lines: [] });
+      }
     }
     pages.at(-1).lines.push(line);
   }
@@ -389,9 +413,12 @@ const TEXT_SIZE = "text:guide";
 const textSize = () => (TEXT_SIZES.includes(Number(recall(TEXT_SIZE))) ? Number(recall(TEXT_SIZE)) : 100);
 
 // A smaller and a larger A, which `paintSize` says the state of
-const sizeButtons = () => `<span class="guide-size" role="group" aria-label="Text size">${
-  [[-1, "Smaller text", "\u2212"], [1, "Larger text", "+"]].map(([by, label, sign]) =>
-    `<button type="button" class="icon-btn" data-text-size="${by}" aria-label="${label}">A${sign}</button>`).join("")}</span>`;
+function sizeButtons() {
+  const sizes = [[-1, "Smaller text", "\u2212"], [1, "Larger text", "+"]];
+  const controls = sizes.map(([by, label, sign]) =>
+    `<button type="button" class="icon-btn" data-text-size="${by}" aria-label="${label}">A${sign}</button>`).join("");
+  return `<span class="guide-size" role="group" aria-label="Text size">${controls}</span>`;
+}
 
 // The guide (`el`) at the size kept, and its buttons: at an end, the one that goes no further says so and keeps the focus, for the
 // key that goes back
@@ -400,7 +427,8 @@ function paintSize(el) {
   el.style.setProperty("--text-scale", String(TEXT_SIZES[at] / 100));
   for (const button of $$("[data-text-size]", el)) {
     const smaller = button.dataset.textSize === "-1", end = smaller ? at === 0 : at === TEXT_SIZES.length - 1;
-    button.dataset.tip = end ? (smaller ? "Smallest text" : "Largest text") : button.getAttribute("aria-label");
+    const limit = smaller ? "Smallest text" : "Largest text";
+    button.dataset.tip = end ? limit : button.getAttribute("aria-label");
     button.setAttribute("aria-disabled", String(end));
   }
 }
@@ -421,17 +449,19 @@ function guideNav(item, pages, at) {
   const arrow = (page, cls, label) => (page
     ? `<a class="icon-btn ${cls}" href="${esc(stepHref(item, page))}" data-tip="${esc(page.title)}" aria-label="${label}">${icon("chevron")}</a>`
     : `<button class="icon-btn ${cls}" disabled aria-label="${label}">${icon("chevron")}</button>`);
-  const steps = pages.filter((page) => page.step !== null).length, page = pages[at];
+  const steps = pages.filter((page) => page.step !== null), page = pages[at];
+  const count = page.step !== null && steps.length
+    ? `<span class="sub guide-count">Step ${steps.indexOf(page) + 1} of ${steps.length}</span>` : "";
   return `<nav class="guide-nav">${arrow(prev, "guide-prev", "Previous")}
       <button class="combo-btn" data-steps aria-haspopup="dialog"><span class="sr-only">Page of the guide: </span><span class="value">${esc(page.title)}</span>${icon("chevron")}</button>
       ${arrow(next, "guide-next", "Next")}
-      <span class="guide-end">${page.step !== null && steps ? `<span class="sub guide-count">Step ${pages.filter((p) => p.step !== null).indexOf(page) + 1} of ${steps}</span>` : ""}${sizeButtons()}</span></nav>`;
+      <span class="guide-end">${count}${sizeButtons()}</span></nav>`;
 }
 
 function guideFoot(item, pages, at) {
-  const link = (page, cls) => (page ? `<a class="guide-link ${cls}" href="${esc(stepHref(item, page))}">
-      <span class="sub">${cls === "guide-prev" ? "Previous" : "Next"}</span><strong>${esc(page.title)}</strong></a>` : "<span></span>");
-  return `<nav class="guide-foot">${link(pages[at - 1], "guide-prev")}${link(pages[at + 1], "guide-next")}</nav>`;
+  const link = (page, cls, label) => (page ? `<a class="guide-link ${cls}" href="${esc(stepHref(item, page))}">
+      <span class="sub">${label}</span><strong>${esc(page.title)}</strong></a>` : "<span></span>");
+  return `<nav class="guide-foot">${link(pages[at - 1], "guide-prev", "Previous")}${link(pages[at + 1], "guide-next", "Next")}</nav>`;
 }
 
 // Every page of the guide, the steps first, then what is not a step
@@ -526,8 +556,11 @@ function prepGroups(item) {
   if (reasonsOf(item)) auto.push({ name: "Uses this machine", sub: reasonsOf(item) });
   for (const x of checks || []) {
     const problem = x.state === "warn";
-    (x.state === "ok" ? ready : problem ? attention : auto).push({ name: x.name, action: problem ? "" : x.detail,
-      sub: problem ? x.detail : "", reason: x.reason, help: x.help, target: x.target, file: x.file, variable: x.variable, plugin: x.plugin, fix: x.fix });
+    const row = { name: x.name, action: problem ? "" : x.detail,
+      sub: problem ? x.detail : "", reason: x.reason, help: x.help, target: x.target, file: x.file, variable: x.variable, plugin: x.plugin, fix: x.fix };
+    if (x.state === "ok") ready.push(row);
+    else if (problem) attention.push(row);
+    else auto.push(row);
   }
   return { attention, auto, ready };
 }
@@ -539,28 +572,50 @@ const lineButton = (it) => (it.target ? settingsButton(it.target) : `<button cla
 // The button of a line of a remote place that the person answers here, `fix` being what it lacks: a plus creates the hybrid
 // gateway of the environment, a key gives it its Cloud Token (or replaces the one it has)
 function fixButton(fix) {
-  const place = chosenPlace(store.item("playground", shown));
-  const [glyph, label] = fix === "gateway" ? ["plus", "Create hybrid gateway"]
-    : fix === "token" ? ["key", `${place?.token?.state === "unset" ? "Add" : "Replace"} Cloud Token`] : [];
-  return label ? `<button class="icon-btn" data-fix="${esc(fix)}" data-tip="${label}" aria-label="${label}">${icon(glyph)}</button>` : "";
+  let glyph, label;
+  if (fix === "gateway") {
+    glyph = "plus";
+    label = "Create hybrid gateway";
+  } else if (fix === "token") {
+    const place = chosenPlace(store.item("playground", shown));
+    const operation = place?.token?.state === "unset" ? "Add" : "Replace";
+    glyph = "key";
+    label = `${operation} Cloud Token`;
+  } else {
+    return "";
+  }
+  return `<button class="icon-btn" data-fix="${esc(fix)}" data-tip="${label}" aria-label="${label}">${icon(glyph)}</button>`;
 }
 
 // What to do about a line, as written in the playground's file: its `commands` as code, "the Images page" leading to
 // it, at the row of the version the line is about when it names its variable. Escaped first: nothing of the file
 // becomes markup but those two.
-const helpHtml = (text, variable) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>")
-  .replace(/the Images page/g, `<a class="text-link" href="#/images${variable ? `/${esc(variable)}` : ""}">the Images page</a>`);
+const helpHtml = (text, variable) => esc(text).replaceAll(/`([^`]+)`/g, "<code>$1</code>")
+  .replaceAll("the Images page", `<a class="text-link" href="#/images${variable ? "/" + esc(variable) : ""}">the Images page</a>`);
 
 // A line's name leads to the item it names, unless that is the playground on screen
 const elsewhere = (target) => target && !(target.kind === "playground" && target.id === shown);
 
+function prepName(it) {
+  if (elsewhere(it.target)) return itemLink(it.target, it.name);
+  return it.plugin ? pluginName(it.plugin) : esc(it.name);
+}
+
+function prepMore(it) {
+  if (!it.sub && !it.help) return "";
+  const sub = it.sub ? `<div class="sub">${esc(it.sub)}</div>` : "";
+  const note = it.reason ? applyBadge(it.reason) : sub;
+  const help = it.help ? `<div class="pg-prep-help">${helpHtml(it.help, it.variable)}</div>` : "";
+  return `<div class="pg-prep-more">
+    ${note}
+    ${help}</div>`;
+}
+
 const prepItem = (it, cls) => `<li class="pg-prep-item ${cls}">
   <span class="pg-prep-icon">${PREP_ICON[cls]}</span>
-  <span class="pg-prep-name">${elsewhere(it.target) ? itemLink(it.target, it.name) : it.plugin ? pluginName(it.plugin) : esc(it.name)}</span>
+  <span class="pg-prep-name">${prepName(it)}</span>
   <span class="pg-prep-action">${esc(it.action)}${it.file ? lineButton(it) : ""}${it.fix ? fixButton(it.fix) : ""}${it.button || ""}</span>
-  ${it.sub || it.help ? `<div class="pg-prep-more">
-    ${it.reason ? applyBadge(it.reason) : it.sub ? `<div class="sub">${esc(it.sub)}</div>` : ""}
-    ${it.help ? `<div class="pg-prep-help">${helpHtml(it.help, it.variable)}</div>` : ""}</div>` : ""}</li>`;
+  ${prepMore(it)}</li>`;
 
 // --- Details: what it is, what it takes, Start ------------------------------------------
 
@@ -572,32 +627,47 @@ function deployed(item) {
   const trash = (r) => {
     const why = unreachable(item, r);
     return actionButton({ key: keyOf(item), verb: "delete", icon: "trash", cls: "icon-btn",
-      attrs: `data-delete-place="${esc(r.id)}" data-busy aria-label="Delete" data-tip="Delete" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}` });
+      attrs: `data-delete-place="${esc(r.id)}" data-busy aria-label="Delete" data-tip="Delete" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}` });
   };
-  return `<h3>Deployed to</h3><ul class="pg-list">${found.map((r) => `<li class="pg-place">
+  const rows = found.map((r) => `<li class="pg-place">
     <span class="pg-place-name" data-tip="${esc(r.name)}" data-tip-cut>${esc(r.name)}</span><span class="sub">${esc(r.what.join(", "))}</span>
-    <span class="row-icons">${r.id === MACHINE ? GAP : trash(r)}</span></li>`).join("")}</ul>`;
+    <span class="row-icons">${r.id === MACHINE ? GAP : trash(r)}</span></li>`).join("");
+  return `<h3>Deployed to</h3><ul class="pg-list">${rows}</ul>`;
+}
+
+function chaptersOf(item) {
+  if (!item.chapters.length) return "";
+  const href = `#/playgrounds/${esc(item.id)}`;
+  const chapters = item.chapters.map((c, i) => `<li><a class="text-link" href="${href}/${i + 1}">${esc(c)}</a></li>`).join("");
+  return `<h3>What you will explore</h3><ol class="pg-chapters">${chapters}</ol>`;
 }
 
 function about(item) {
   const plugins = pluginNames(item);
+  const tags = item.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("");
+  const setups = item.setups.length ? `<div><dt>Setups</dt><dd>${linked(item.setups, "setup")}</dd></div>` : "";
+  const catalogLink = originLink(item);
+  const catalog = catalogLink ? `<div><dt>Catalog</dt><dd>${catalogLink}</dd></div>` : "";
+  const pluginList = plugins ? `<div><dt>Plugins</dt><dd>${plugins}</dd></div>` : "";
+  const duration = item.duration ? `<span>About ${esc(item.duration)}</span>` : "";
+  const source = item.source ? `<a class="text-link" href="${esc(item.source)}" target="_blank" rel="noopener">Source</a>` : "";
   return `
     <div class="pg-details">
       <div class="card pg-main">
         <p class="pg-lead">${esc(item.description)}</p>
-        <div class="pg-tags">${item.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div>
-        ${item.chapters.length ? `<h3>What you will explore</h3><ol class="pg-chapters">${item.chapters.map((c, i) => `<li><a class="text-link" href="#/playgrounds/${esc(item.id)}/${i + 1}">${esc(c)}</a></li>`).join("")}</ol>` : ""}
+        <div class="pg-tags">${tags}</div>
+        ${chaptersOf(item)}
         <h3>What runs</h3>
         <dl class="pairs">
           <div><dt>Apps</dt><dd>${esc(item.apps.map((n) => store.service(n).label).join(", ") || "None")}</dd></div>
-          ${item.setups.length ? `<div><dt>Setups</dt><dd>${linked(item.setups, "setup")}</dd></div>` : ""}
+          ${setups}
           <div><dt>Add-ons</dt><dd>${linked(item.addons, "addon") || "None"}</dd></div>
-          ${originLink(item) ? `<div><dt>Catalog</dt><dd>${originLink(item)}</dd></div>` : ""}
-          ${plugins ? `<div><dt>Plugins</dt><dd>${plugins}</dd></div>` : ""}
+          ${catalog}
+          ${pluginList}
         </dl>${deployed(item)}
         <div class="pg-meta">
-          ${item.duration ? `<span>About ${esc(item.duration)}</span>` : ""}
-          ${item.source ? `<a class="text-link" href="${esc(item.source)}" target="_blank" rel="noopener">Source</a>` : ""}
+          ${duration}
+          ${source}
         </div>
       </div>
       <aside class="card pg-prep" id="pg-prep"></aside>
@@ -611,13 +681,15 @@ function prep(item) {
   }
   const group = (title, items, cls) => (items.length
     ? `<section class="pg-prep-group"><h4>${title}</h4><ul class="pg-prep-list">${items.map((x) => prepItem(x, cls)).join("")}</ul></section>` : "");
+  const place = chosenPlace(item);
+  const note = !place && item.note && !(checks && attention.length) ? `<p class="pg-start-note">${noteHtml(item)}</p>` : "";
   return `<h2>Before you start</h2>
     <div>${checks ? group(ATTENTION, attention, "warn") + group("Done for you at start", auto, "auto")
       + group("Already in place", ready, "ok") : loading("Checking")}</div>
     ${startButton(item, false, "primary pg-start-btn")}
     ${attention.some((x) => x.file && !x.target) ? '<p class="pg-start-note muted">Starts without what needs the license</p>' : ""}
-    ${!chosenPlace(item) && item.first_start && !item.created.length ? `<p class="pg-start-note">First start: about ${esc(item.first_start)}</p>` : ""}
-    ${!chosenPlace(item) && item.note && !(checks && attention.length) ? `<p class="pg-start-note">${noteHtml(item)}</p>` : ""}`;
+    ${!place && item.first_start && !item.created.length ? `<p class="pg-start-note">First start: about ${esc(item.first_start)}</p>` : ""}
+    ${note}`;
 }
 
 // The guide, to read before a first start that takes long: as it shows once the playground runs, with its accounts
@@ -700,22 +772,40 @@ function progress(item, job) {
   const ended = job.done, failed = ended && job.error !== "Canceled";
   const seconds = (from, to) => (to ? `<span class="sub">${Math.round(to - from)} s</span>` : `<span class="sub" data-since="${esc(from)}"></span>`);
   const rows = job.phases.map((p, i) => {
-    const cls = i < job.phases.length - 1 ? "done" : !ended ? "current" : failed ? "failed" : "canceled";
+    let cls = "current";
+    if (i < job.phases.length - 1) {
+      cls = "done";
+    } else if (ended) {
+      if (failed) {
+        cls = "failed";
+      } else {
+        cls = "canceled";
+      }
+    }
+    const marker = ended ? icon("close") : '<span class="spinner"></span>';
+    const status = cls === "done" ? icon("check") : marker;
+    const tone = failed ? "err-text" : "";
+    const live = ended ? "" : " data-job-line";
+    const detail = cls === "done" ? "" : `<div class="pg-phase-detail ${tone}"${live}></div>`;
     return `<li class="pg-phase ${cls}">
-      <span class="pg-phase-icon">${cls === "done" ? icon("check") : ended ? icon("close") : '<span class="spinner"></span>'}</span>
+      <span class="pg-phase-icon">${status}</span>
       <div><strong>${esc(p.name)}</strong>
-        ${cls === "done" ? "" : `<div class="pg-phase-detail ${failed ? "err-text" : ""}"${ended ? "" : " data-job-line"}></div>`}</div>
+        ${detail}</div>
       ${seconds(p.started, job.phases[i + 1]?.started || job.ended)}
       ${cls === "current" ? progressBar("phase") : ""}</li>`;
   }).join("");
+  const buttonStyle = item.login ? "" : "primary";
+  const start = ended && item.action.do === "start" ? startButton(item, item.on || item.up, buttonStyle) : "";
+  const login = ended && item.login ? loginButton(item) : "";
+  const again = ended ? `<div class="pg-progress-foot">
+      <button class="btn" data-act="output">${icon("logs")}Show output</button>
+      ${login}
+      ${start}</div>` : "";
   return `<div class="card pg-progress ${failed ? "failed" : ""}">
     <div class="card-head"><h2>${esc(jobTitle(job))}</h2>${seconds(job.started, job.ended)}
       ${ended ? "" : actionButton({ key: "job", verb: "cancel", label: "Cancel", attrs: 'data-act="cancel"' })}${progressBar("job")}</div>
     <ol class="pg-phases">${rows}</ol>
-    ${ended ? `<div class="pg-progress-foot">
-      <button class="btn" data-act="output">${icon("logs")}Show output</button>
-      ${item.login ? loginButton(item) : ""}
-      ${item.action.do === "start" ? startButton(item, item.on || item.up, item.login ? "" : "primary") : ""}</div>` : ""}
+    ${again}
   </div>`;
 }
 
@@ -796,12 +886,16 @@ function render(state) {
   parent.hidden = !item.runtime?.parent;
   setHTML(parent, item.runtime?.parent
     ? `<a class="crumb" href="#/playgrounds/${esc(item.runtime.parent)}" data-tip="${esc(item.runtime.parent_name || "Source playground")}">${esc(item.runtime.parent_name || "Source playground")}</a><span class="crumb-sep" aria-hidden="true">/</span>` : "");
-  setHTML($("#pg-star", root), item.runtime?.parent
-    ? '<span class="pill">Sandbox</span>'
-    : `${item.runtime?.mode === "shared" ? '<span class="pill">Shared</span> ' : ""}${starButton(item)}`);
+  const shared = item.runtime?.mode === "shared" ? '<span class="pill">Shared</span> ' : "";
+  const mark = item.runtime?.parent ? '<span class="pill">Sandbox</span>' : shared + starButton(item);
+  setHTML($("#pg-star", root), mark);
   // Its file is within reach in every state, as on its row in the list
-  setHTML($("#pg-actions", root), `${live ? actions(item, job) : picker(item)}<span class="row-icons">${item.runtime?.parent ? "" : fileButtons(item, false)}${
-    menuOf(item).length ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(`More for ${item.name}`)}" aria-haspopup="true">${icon("more")}</button>` : ""}</span>`);
+  const choice = live ? actions(item, job) : picker(item);
+  const files = item.runtime?.parent ? "" : fileButtons(item, false);
+  const menuLabel = `More for ${item.name}`;
+  const menu = menuOf(item).length
+    ? `<button class="icon-btn" data-more data-tip="More" aria-label="${esc(menuLabel)}" aria-haspopup="true">${icon("more")}</button>` : "";
+  setHTML($("#pg-actions", root), `${choice}<span class="row-icons">${files}${menu}</span>`);
   if (live) session(item, job, state);
   else details(item);
   Workspace.actions($("#pg-guide", root), item.name, live);
@@ -858,6 +952,68 @@ const ACTIONS = {
   cancel: () => cancelJob(store.state.job.id),
 };
 
+// Playgrounds follow a guide's links in place and hand its actions to the current workspace.
+function guideClick(event, item) {
+  const target = event.target;
+  const page = item && target.closest(`#pg-view a[href^="#/playgrounds/${item.id}/"]`);
+  if (page && plainClick(event)) {
+    event.preventDefault();
+    turn(page.getAttribute("href"));
+    return true;
+  }
+  const action = target.closest("#pg-guide .guide-action[data-action]");
+  if (action) {
+    Workspace.send(action.dataset.action);
+    return true;
+  }
+  const run = target.closest("#pg-guide .guide-run");
+  if (run) {
+    Workspace.run(run);
+    return true;
+  }
+  const link = target.closest("#pg-guide a[href]");
+  return Boolean(link && Workspace.follow(event, link));
+}
+
+function needCatalog(item, button) {
+  const { catalog, need } = button.dataset;
+  if (need === "retry") {
+    tryAgain(catalog);
+    return;
+  }
+  const found = (item?.needs_catalogs || []).find((one) => one.id === catalog);
+  if (found) addCatalog(found);
+}
+
+const PLAYGROUND_CONTROLS = [
+  ["[data-file]", (_, control) => openFile(control.dataset.file)],
+  ["[data-more]", (item, control) => openMenu(control, menuOf(item))],
+  ["[data-need]", needCatalog],
+  ["[data-star]", toggleStar],
+  ["[data-steps]", choosePage],
+  ["#pg-guide [data-text-size]", (_, control) => resizeText($("#pg-guide", root), Number(control.dataset.textSize))],
+  ["[data-place]", choosePlace],
+  ["[data-fix]", (item, control) => fixPlace(chosenPlace(item), control.dataset.fix, loadChecks)],
+  ["[data-delete-place]:not(:disabled)", (item, control) => deletePlace(item, control.dataset.deletePlace)],
+  ["[data-settings]", (_, control) => openSettings(store.item(...splitKey(control.dataset.settings)))],
+  ["[data-act]:not(:disabled)", (item, control) => ACTIONS[control.dataset.act](item)],
+];
+
+function clickPlayground(event) {
+  const item = store.item("playground", shown);
+  if (event.target.closest("[data-license]")) {
+    License.show({ form: true });
+    return;
+  }
+  if (guideClick(event, item)) return;
+  for (const [selector, activate] of PLAYGROUND_CONTROLS) {
+    const control = event.target.closest(selector);
+    if (!control) continue;
+    activate(item, control);
+    return;
+  }
+}
+
 // --- Page -------------------------------------------------------------------------------
 
 export const playgroundPage = {
@@ -876,52 +1032,7 @@ export const playgroundPage = {
         <div class="page-actions" id="pg-actions"></div>
       </div>
       <div id="pg-view"><div class="empty">${loading("Loading")}</div></div>`;
-    root.addEventListener("click", (e) => {
-      const on = (selector) => e.target.closest(selector), item = store.item("playground", shown);
-      // The license, from its note or its line of the checks: the form that takes a new one
-      if (on("[data-license]")) return License.show({ form: true });
-      // A page of the guide, from it or from the details: turned in place, as the browser would for a link otherwise
-      const page = item && on(`#pg-view a[href^="#/playgrounds/${item.id}/"]`);
-      if (page && plainClick(e)) {
-        e.preventDefault();
-        return turn(page.getAttribute("href"));
-      }
-      // An action link of the guide asks its app to do it; a link under the address of one of its UIs loads there, one to
-      // another page of the guide turns it in place. What the details list to open opens in a browser tab of its own
-      const action = on("#pg-guide .guide-action[data-action]");
-      if (action) return Workspace.send(action.dataset.action);
-      const run = on("#pg-guide .guide-run");
-      if (run) return Workspace.run(run);
-      const link = on("#pg-guide a[href]");
-      if (link && Workspace.follow(e, link)) return;
-      const file = on("[data-file]");
-      if (file) return openFile(file.dataset.file);
-      const more = on("[data-more]");
-      if (more) return openMenu(more, menuOf(item));
-      // A catalog it needs: added (at once when it is listed), or downloaded again
-      const needed = on("[data-need]");
-      if (needed) {
-        const found = (item?.needs_catalogs || []).find((one) => one.id === needed.dataset.catalog);
-        return needed.dataset.need === "retry" ? tryAgain(needed.dataset.catalog) : found && addCatalog(found);
-      }
-      if (on("[data-star]")) return toggleStar(item);
-      const pick = on("[data-steps]");
-      if (pick) return choosePage(item, pick);
-      const size = on("#pg-guide [data-text-size]");
-      if (size) return resizeText($("#pg-guide", root), Number(size.dataset.textSize));
-      const where = on("[data-place]");
-      if (where) return choosePlace(item, where);
-      const fix = on("[data-fix]");
-      // The form that answers a line of a remote place's checks; the checks and the places are read again once it is done
-      if (fix) return fixPlace(chosenPlace(item), fix.dataset.fix, loadChecks);
-      const drop = on("[data-delete-place]");
-      if (drop && !drop.disabled) return deletePlace(item, drop.dataset.deletePlace);
-      // Its own settings, or those of an add-on that a line of the checks names
-      const settings = on("[data-settings]");
-      if (settings) return openSettings(store.item(...splitKey(settings.dataset.settings)));
-      const button = on("[data-act]");
-      if (button && !button.disabled) ACTIONS[button.dataset.act](item);
-    });
+    root.addEventListener("click", clickPlayground);
     // What the host needs may be there since (an app started, a model pulled): the checks are read again when the
     // window comes back from another application. Not when it comes back from a frame of the page: it leaves for a UI,
     // and returns, at every click between the UIs and the guide.

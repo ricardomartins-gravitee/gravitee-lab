@@ -151,13 +151,21 @@ def _parse_index(data):
     version, count = struct.unpack(">II", data[4:12])
     if version not in (2, 3, 4):
         return None
+    size = _index_hash_size(data)
+    if size is None:
+        return None
+    return _index_names(data, version, count, size)
+
+
+def _index_hash_size(data):
     for size, digest in ((20, hashlib.sha1), (32, hashlib.sha256)):
         if digest(data[:-size]).digest() == data[-size:]:
-            break
-    else:
-        if data[-20:] != bytes(20):   # index.skipHash writes no checksum
-            return None
-        size = 20
+            return size
+    # index.skipHash writes no checksum.
+    return 20 if data[-20:] == bytes(20) else None
+
+
+def _index_names(data, version, count, size):
     end, position, previous, names = len(data) - size, 12, b"", []
     try:
         for _ in range(count):
@@ -166,19 +174,9 @@ def _parse_index(data):
             position += 40 + size + 2
             if version >= 3 and flags & 0x4000:   # the extended flags
                 position += 2
-            if version == 4:   # the name keeps the start of the previous one: a count to cut, then the end
-                byte = data[position]
-                position += 1
-                cut = byte & 0x7F
-                while byte & 0x80:
-                    byte = data[position]
-                    position += 1
-                    cut = ((cut + 1) << 7) | (byte & 0x7F)
-                stop = data.index(b"\0", position)
-                if cut > len(previous):
-                    return None
-                name = previous[:len(previous) - cut] + data[position:stop]
-                position, previous = stop + 1, name
+            if version == 4:
+                name, position = _compressed_name(data, position, previous)
+                previous = name
             else:   # the entry is padded with NULs to a multiple of eight bytes
                 stop = data.index(b"\0", position)
                 name = data[position:stop]
@@ -194,6 +192,21 @@ def _parse_index(data):
     except (IndexError, ValueError, struct.error):
         return None
     return names if position == end else None
+
+
+def _compressed_name(data, position, previous):
+    # Version 4 keeps the start of the previous name: a count to cut, then the end.
+    byte = data[position]
+    position += 1
+    cut = byte & 0x7F
+    while byte & 0x80:
+        byte = data[position]
+        position += 1
+        cut = ((cut + 1) << 7) | (byte & 0x7F)
+    stop = data.index(b"\0", position)
+    if cut > len(previous):
+        raise ValueError("Invalid Git index name prefix")
+    return previous[:len(previous) - cut] + data[position:stop], stop + 1
 
 
 def _listed(index):
@@ -253,10 +266,10 @@ def _copy_readable(source, target):
             os.mkdir(copy, _COPY_MODE)   # its own mode comes last, once what is inside is in
             folders.append((copy, info))
             try:
-                names = sorted(os.listdir(origin))
+                names = sorted(os.listdir(origin), reverse=True)
             except OSError:
                 continue
-            work.extend((os.path.join(origin, name), os.path.join(copy, name)) for name in reversed(names))
+            work.extend((os.path.join(origin, name), os.path.join(copy, name)) for name in names)
         elif stat.S_ISREG(info.st_mode):
             _copy_file(origin, copy, info)
     for copy, info in reversed(folders[1:]):   # the top one waits until it is renamed: a read-only folder cannot be
@@ -503,10 +516,11 @@ def _stars(pairs):
 def _union(old, new):
     """The tested sets of two ids as one list, oldest first: the same versions and images once (the latest), the last
     TESTED_KEPT."""
-    both = sorted([*(new if isinstance(new, list) else []), *old],
-                  key=lambda one: str(one.get("at", "")) if isinstance(one, dict) else "")   # stable: new stays first
+    both = [*(new if isinstance(new, list) else []), *old]
+    # Walk newest first, choosing the last entry in the combined list when timestamps tie.
+    newest = sorted(reversed(both), key=lambda one: str(one.get("at", "")) if isinstance(one, dict) else "", reverse=True)
     seen, kept = set(), []
-    for one in reversed(both):
+    for one in newest:
         mark = json.dumps([one.get("versions"), one.get("images")], sort_keys=True) if isinstance(one, dict) else None
         if mark is None or mark not in seen:
             kept.append(one)

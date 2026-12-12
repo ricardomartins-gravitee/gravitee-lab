@@ -47,6 +47,11 @@ from .apim import digest_of, user_id, user_of
 from .common import SeedError, adopted, created, forget, has_seed, items, load, log, making, owned, record, seed_file
 from .gamma import CATALOG, Gamma
 
+APPROVALS_FILE = "approvals.yaml"
+COMPLIANCE_FILE = "compliance.yaml"
+APPROVAL_RULES_PATH = "/approval-rules"
+APPROVAL_SETTINGS_PATH = "/approval-settings"
+
 SECTION = "aim-governance"
 # The folder of the seed it owns
 FOLDERS = ("aim/governance",)
@@ -93,13 +98,13 @@ def settings_of(spec):
     if spec is None:
         return {}
     if not isinstance(spec, dict) or set(spec) - set(SETTINGS):
-        raise invalid("approvals.yaml", f"settings are {', '.join(SETTINGS)}")
+        raise invalid(APPROVALS_FILE, f"settings are {', '.join(SETTINGS)}")
     if "defaultTtlSeconds" in spec and not (whole(spec["defaultTtlSeconds"]) and spec["defaultTtlSeconds"] >= 1):
-        raise invalid("approvals.yaml", "defaultTtlSeconds is a number of seconds, 1 or more")
+        raise invalid(APPROVALS_FILE, "defaultTtlSeconds is a number of seconds, 1 or more")
     if "defaultOnExpiry" in spec and spec["defaultOnExpiry"] not in EXPIRIES:
-        raise invalid("approvals.yaml", f"defaultOnExpiry is {' or '.join(EXPIRIES)}")
+        raise invalid(APPROVALS_FILE, f"defaultOnExpiry is {' or '.join(EXPIRIES)}")
     if "approvalCost" in spec and not (number(spec["approvalCost"]) and spec["approvalCost"] >= 0):
-        raise invalid("approvals.yaml", "approvalCost is a number, 0 or more")
+        raise invalid(APPROVALS_FILE, "approvalCost is a number, 0 or more")
     return spec
 
 
@@ -107,29 +112,19 @@ def rule_body(spec, chosen):
     """What the platform is sent for a rule of the file: `tool` is its toolPattern and `when` its argumentConditions. On
     the rules variant, `approvers` stays as the file writes it: Governance.approvers gives each its id."""
     if not isinstance(spec, dict) or not spec.get("name") or not spec.get("tool"):
-        raise invalid("approvals.yaml", "a rule needs a name and a tool")
+        raise invalid(APPROVALS_FILE, "a rule needs a name and a tool")
     name, conditions = spec["name"], spec.get("when") or []
     other = [key for keys in RULE_KEYS.values() for key in keys if key in spec and key not in RULE_KEYS[chosen]]
     if other:
-        raise invalid("approvals.yaml", f"the rule '{name}': {', '.join(other)}: this platform's rules have "
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': {', '.join(other)}: this platform's rules have "
                                         f"{', '.join(RULE_KEYS[chosen])} instead")
     if chosen == "rules":
-        approvers = spec.get("approvers")
-        if not (isinstance(approvers, list) and approvers and all(
-                user_of(a) is not None or (isinstance(a, dict) and set(a) == {"group"} and isinstance(a["group"], str)
-                                           and a["group"]) for a in approvers)):
-            raise invalid("approvals.yaml", f"the rule '{name}': approvers is a list of {{user: NAME}}, "
-                                            "{user: NAME, source: SOURCE} or {group: NAME}")
-        if not (whole(spec.get("timeToDecideSeconds")) and spec["timeToDecideSeconds"] >= 30):
-            raise invalid("approvals.yaml", f"the rule '{name}': timeToDecideSeconds is a number of seconds, 30 or "
-                                            "more")
-        if "timeToRunSeconds" in spec and not (whole(spec["timeToRunSeconds"]) and spec["timeToRunSeconds"] > 0):
-            raise invalid("approvals.yaml", f"the rule '{name}': timeToRunSeconds is a number of seconds, 1 or more")
+        _rule_approvals(name, spec)
     if not isinstance(conditions, list) or not all(
             isinstance(c, dict) and {"path", "operator", "value"} <= set(c) for c in conditions):
-        raise invalid("approvals.yaml", f"the rule '{name}': when is a list of {{path, operator, value}}")
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': when is a list of {{path, operator, value}}")
     if "onExpiry" in spec and spec["onExpiry"] not in EXPIRIES:
-        raise invalid("approvals.yaml", f"the rule '{name}': onExpiry is {' or '.join(EXPIRIES)}")
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': onExpiry is {' or '.join(EXPIRIES)}")
     body = {"name": name, "toolPattern": spec["tool"], "enabled": spec.get("enabled", True),
             "argumentConditions": [{"path": c["path"], "operator": c["operator"], "value": str(c["value"])}
                                    for c in conditions]}
@@ -139,14 +134,28 @@ def rule_body(spec, chosen):
     return body
 
 
+def _rule_approvals(name, spec):
+    approvers = spec.get("approvers")
+    if not (isinstance(approvers, list) and approvers and all(
+            user_of(a) is not None or (isinstance(a, dict) and set(a) == {"group"} and isinstance(a["group"], str)
+                                       and a["group"]) for a in approvers)):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': approvers is a list of {{user: NAME}}, "
+                                        "{user: NAME, source: SOURCE} or {group: NAME}")
+    if not (whole(spec.get("timeToDecideSeconds")) and spec["timeToDecideSeconds"] >= 30):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToDecideSeconds is a number of seconds, 30 or "
+                                        "more")
+    if "timeToRunSeconds" in spec and not (whole(spec["timeToRunSeconds"]) and spec["timeToRunSeconds"] > 0):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToRunSeconds is a number of seconds, 1 or more")
+
+
 def rules_of(spec, chosen):
     if chosen == "rules" and "settings" in spec:
-        raise invalid("approvals.yaml", "settings: this platform has none, a rule says how long its approvers have "
+        raise invalid(APPROVALS_FILE, "settings: this platform has none, a rule says how long its approvers have "
                                         "(timeToDecideSeconds)")
     bodies = [rule_body(rule, chosen) for rule in spec.get("rules") or []]
     names = [body["name"] for body in bodies]
     if len(set(names)) != len(names):
-        raise invalid("approvals.yaml", "two rules have the same name")
+        raise invalid(APPROVALS_FILE, "two rules have the same name")
     return bodies
 
 
@@ -154,24 +163,28 @@ def compliance_of(spec):
     """(frameworks, agents) of compliance.yaml."""
     frameworks, agents = spec.get("frameworks") or [], spec.get("agents") or []
     if not isinstance(frameworks, list) or not all(isinstance(f, str) and f for f in frameworks):
-        raise invalid("compliance.yaml", "frameworks is a list of framework ids")
+        raise invalid(COMPLIANCE_FILE, "frameworks is a list of framework ids")
     for entry in agents:
-        if not isinstance(entry, dict) or not entry.get("agent"):
-            raise invalid("compliance.yaml", "an agent needs the entity id of the agent in the catalog")
-        who = entry["agent"]
-        metadata = entry.get("metadata") or {}
-        if not isinstance(metadata, dict):
-            raise invalid("compliance.yaml", f"the metadata of '{who}' is a mapping of keys to values")
-        if "riskClassification" in metadata:
-            raise invalid("compliance.yaml", f"riskClassification of '{who}' is set on the agent: write it in the "
-                                             "metadata of its file in aim/agents")
-        for key, value in metadata.items():
-            if isinstance(value, dict) and user_of(value) is None:
-                raise invalid("compliance.yaml", f"the value of {key} for '{who}' is a text or {{user: ...}}")
-        attest = entry.get("attest") or []
-        if not isinstance(attest, list) or not all(isinstance(control, str) and control for control in attest):
-            raise invalid("compliance.yaml", f"attest of '{who}' is a list of control ids")
+        _validate_compliance_agent(entry)
     return frameworks, agents
+
+
+def _validate_compliance_agent(entry):
+    if not isinstance(entry, dict) or not entry.get("agent"):
+        raise invalid(COMPLIANCE_FILE, "an agent needs the entity id of the agent in the catalog")
+    who = entry["agent"]
+    metadata = entry.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise invalid(COMPLIANCE_FILE, f"the metadata of '{who}' is a mapping of keys to values")
+    if "riskClassification" in metadata:
+        raise invalid(COMPLIANCE_FILE, f"riskClassification of '{who}' is set on the agent: write it in the "
+                                         "metadata of its file in aim/agents")
+    for key, value in metadata.items():
+        if isinstance(value, dict) and user_of(value) is None:
+            raise invalid(COMPLIANCE_FILE, f"the value of {key} for '{who}' is a text or {{user: ...}}")
+    attest = entry.get("attest") or []
+    if not isinstance(attest, list) or not all(isinstance(control, str) and control for control in attest):
+        raise invalid(COMPLIANCE_FILE, f"attest of '{who}' is a list of control ids")
 
 
 # --- What the platform holds ----------------------------------------------------------------
@@ -215,7 +228,7 @@ class Governance:
         self.aim = self.g.aim
 
     def connect(self):
-        self.g.connect(SECTION, lambda: self.aim.get("/approval-rules"), "Approval rules")
+        self.g.connect(SECTION, lambda: self.aim.get(APPROVAL_RULES_PATH), "Approval rules")
 
     def approvers(self, bodies):
         """The approvers of the rules variant, by the id of each user or group the file names."""
@@ -241,20 +254,20 @@ class Governance:
         is. The values before the first write are recorded, to put them back."""
         if not wanted:
             return
-        current = self.aim.get("/approval-settings").json()
+        current = self.aim.get(APPROVAL_SETTINGS_PATH).json()
         before = {key: current.get(key) for key in SETTINGS}
         after = {key: wanted.get(key, before[key]) for key in SETTINGS}
         if before == after:
             log(SECTION, "Approval settings as the file says")
             return
-        self.aim.put("/approval-settings", json={key: value for key, value in after.items() if value is not None})
+        self.aim.put(APPROVAL_SETTINGS_PATH, json={key: value for key, value in after.items() if value is not None})
         earlier = stored("approval-settings")
         record(SECTION, "approval-settings", LABELS["approval-settings"], "Approval settings", "approval-settings",
                before=earlier["before"] if earlier else before, wrote=after)
         log(SECTION, f"✓ Approval settings: {after['defaultTtlSeconds']} s, {after['defaultOnExpiry']} on expiry")
 
     def rules(self, bodies, chosen):
-        live = self.aim.rows("/approval-rules", CATALOG) if bodies else []
+        live = self.aim.rows(APPROVAL_RULES_PATH, CATALOG) if bodies else []
         ours = {x["id"] for x in created() if (x["product"], x["kind"]) == (SECTION, "approval-rule")}
         for body in bodies:
             name = body["name"]
@@ -262,30 +275,37 @@ class Governance:
             if found_controls:
                 body["enabled"] = controls.protected()
                 log(SECTION, f"Controls of {name} are {controls.mode()}: {controls.named(found_controls)}")
-            named = [rule for rule in live if rule["name"] == name]
-            found = next((rule for rule in named if rule["id"] in ours), None)
-            if named and found is None and len(named) == 1 and adopted(SECTION, "approval-rule", name, named[0]["id"]):
-                found = named[0]
-            if named and found is None:
-                raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
-                                "delete it, the seed leaves it alone")
-            if found is None:
-                sent = {"timeToRunSeconds": TIME_TO_RUN_S, **body} if chosen == "rules" else body
-                with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
-                    made = self.aim.post("/approval-rules", json=sent).json()
-                    record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
-                log(SECTION, f"✓ Approval rule created: {name}")
-                controls.touched()
-            elif differs(found, body):
-                # What a replace of the rules variant needs: the version it is based on, who manages the rule, and the
-                # time an approved call has to run, which 4.14.0 refuses to be without and the file does not give
-                kept = {key: found[key] for key in ("version", "ruleAccess", "timeToRunSeconds")
-                        if key in found and key not in body} if chosen == "rules" else {}
-                self.aim.put(f"/approval-rules/{found['id']}", json={**body, **kept})
-                log(SECTION, f"✓ Approval rule updated: {name}")
-                controls.touched()
-            else:
-                log(SECTION, f"Approval rule up to date: {name}")
+            found = self._owned_rule(live, ours, name)
+            self._write_rule(body, chosen, name, found)
+
+    def _owned_rule(self, live, ours, name):
+        named = [rule for rule in live if rule["name"] == name]
+        found = next((rule for rule in named if rule["id"] in ours), None)
+        if named and found is None and len(named) == 1 and adopted(SECTION, "approval-rule", name, named[0]["id"]):
+            found = named[0]
+        if named and found is None:
+            raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
+                            "delete it, the seed leaves it alone")
+        return found
+
+    def _write_rule(self, body, chosen, name, found):
+        if found is None:
+            sent = {"timeToRunSeconds": TIME_TO_RUN_S, **body} if chosen == "rules" else body
+            with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
+                made = self.aim.post(APPROVAL_RULES_PATH, json=sent).json()
+                record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
+            log(SECTION, f"✓ Approval rule created: {name}")
+            controls.touched()
+        elif differs(found, body):
+            # What a replace of the rules variant needs: the version it is based on, who manages the rule, and the
+            # time an approved call has to run, which 4.14.0 refuses to be without and the file does not give
+            kept = {key: found[key] for key in ("version", "ruleAccess", "timeToRunSeconds")
+                    if key in found and key not in body} if chosen == "rules" else {}
+            self.aim.put(f"/approval-rules/{found['id']}", json={**body, **kept})
+            log(SECTION, f"✓ Approval rule updated: {name}")
+            controls.touched()
+        else:
+            log(SECTION, f"Approval rule up to date: {name}")
 
     # --- Compliance -----------------------------------------------------------------------
 
@@ -354,11 +374,11 @@ class Governance:
 
     def restore(self, x):
         """Puts the settings back to what they were, unless someone set other values since the seed did."""
-        current = self.aim.get("/approval-settings").json()
+        current = self.aim.get(APPROVAL_SETTINGS_PATH).json()
         if {key: current.get(key) for key in SETTINGS} != x["wrote"]:
             log(SECTION, "! The approval settings were changed since the seed set them: left as they are")
             return
-        self.aim.put("/approval-settings", json={key: value for key, value in x["before"].items() if value is not None})
+        self.aim.put(APPROVAL_SETTINGS_PATH, json={key: value for key, value in x["before"].items() if value is not None})
         log(SECTION, "✓ Approval settings put back")
 
 
@@ -367,8 +387,8 @@ def check():
     old shape of a rule on one that serves the rules alone."""
     if not has_seed(*FOLDERS):
         return
-    approvals = seed_file("aim", "governance", "approvals.yaml")
-    compliance = seed_file("aim", "governance", "compliance.yaml")
+    approvals = seed_file("aim", "governance", APPROVALS_FILE)
+    compliance = seed_file("aim", "governance", COMPLIANCE_FILE)
     if not (approvals or compliance):
         return
     chosen = versions.variant("governance")
@@ -380,21 +400,21 @@ def check():
         raise SeedError(f"compliance.yaml: this platform serves the approval rules alone, "
                         f"{versions.where('governance', 'served')} serves compliance")
     if approvals:
-        rules_of(mapping("approvals.yaml", load(approvals)), chosen)
+        rules_of(mapping(APPROVALS_FILE, load(approvals)), chosen)
 
 
 def seed():
     if not has_seed(*FOLDERS):
         return   # before any setting is read or any connection made: a playground that does not seed this is untouched
-    approvals = seed_file("aim", "governance", "approvals.yaml")
-    compliance = seed_file("aim", "governance", "compliance.yaml")
+    approvals = seed_file("aim", "governance", APPROVALS_FILE)
+    compliance = seed_file("aim", "governance", COMPLIANCE_FILE)
     if not (approvals or compliance):
         return
     # Every file is read before a call
     chosen = versions.variant("governance")
-    spec = mapping("approvals.yaml", load(approvals)) if approvals else {}
+    spec = mapping(APPROVALS_FILE, load(approvals)) if approvals else {}
     settings, rules = settings_of(spec.get("settings")), rules_of(spec, chosen)
-    frameworks, agents = compliance_of(mapping("compliance.yaml", load(compliance))) if compliance else ([], [])
+    frameworks, agents = compliance_of(mapping(COMPLIANCE_FILE, load(compliance))) if compliance else ([], [])
     governance = Governance()
     governance.connect()
     governance.approvers(rules)

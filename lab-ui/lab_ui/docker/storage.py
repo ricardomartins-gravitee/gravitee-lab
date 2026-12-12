@@ -12,6 +12,8 @@ from pathlib import Path
 
 from . import compose
 
+JSON_FORMAT = "{{json .}}"
+
 FILES_IMAGE = "busybox:1.37.0"
 PROJECT = "com.docker.compose.project"
 UNITS = {"B": 1,
@@ -37,35 +39,42 @@ def inspect(kind, names):
     return json.loads(ask(kind, "inspect", *names)) if names else []
 
 
+def _container_resource(row):
+    labels = row["Config"].get("Labels", {})
+    return {"id": row["Id"], "name": row["Name"].lstrip("/"),
+            "state": "paused" if row["State"].get("Paused") else row["State"]["Status"],
+            "project": labels.get(PROJECT), "directory": labels.get(PROJECT + ".working_dir"),
+            "service": labels.get("com.docker.compose.service"),
+            "ports": sorted({str(port["HostPort"]) for ports in row.get("NetworkSettings", {}).get("Ports", {}).values()
+                             for port in ports or []})}
+
+
+def _network_resource(row):
+    labels = row.get("Labels") or {}
+    return {"id": row["Id"], "name": row["Name"], "project": labels.get(PROJECT),
+            "key": labels.get("com.docker.compose.network"), "containers": sorted(row.get("Containers") or {})}
+
+
+def _volume_resource(row):
+    labels = row.get("Labels") or {}
+    return {"name": row["Name"], "project": labels.get(PROJECT), "key": labels.get("com.docker.compose.volume"),
+            "created": row.get("CreatedAt"), "driver": row.get("Driver"), "options": row.get("Options") or {}}
+
+
 def resources(project):
     found = {}
-    for kind in ("container", "network", "volume"):
-        names = ask(kind, "ls", *( ["-a"] if kind == "container" else []), "-q", "--filter", f"label={PROJECT}={project}").split()
-        rows = inspect(kind, names)
-        if kind == "container":
-            found["containers"] = [{"id": row["Id"], "name": row["Name"].lstrip("/"),
-                "state": "paused" if row["State"].get("Paused") else row["State"]["Status"],
-                "project": row["Config"].get("Labels", {}).get(PROJECT),
-                "directory": row["Config"].get("Labels", {}).get(PROJECT + ".working_dir"),
-                "service": row["Config"].get("Labels", {}).get("com.docker.compose.service"),
-                "ports": sorted({str(port["HostPort"]) for ports in row.get("NetworkSettings", {}).get("Ports", {}).values()
-                                 for port in ports or []})} for row in rows]
-        elif kind == "network":
-            found["networks"] = [{"id": row["Id"], "name": row["Name"], "project": (row.get("Labels") or {}).get(PROJECT),
-                "key": (row.get("Labels") or {}).get("com.docker.compose.network"),
-                "containers": sorted(row.get("Containers") or {})} for row in rows]
-        else:
-            found["volumes"] = [{"name": row["Name"], "project": (row.get("Labels") or {}).get(PROJECT),
-                "key": (row.get("Labels") or {}).get("com.docker.compose.volume"), "created": row.get("CreatedAt"),
-                "driver": row.get("Driver"), "options": row.get("Options") or {}} for row in rows]
-    return {key: sorted(rows, key=lambda row: row["name"]) for key, rows in found.items()}
+    for kind, options, describe in (("container", ("-a",), _container_resource),
+                                    ("network", (), _network_resource), ("volume", (), _volume_resource)):
+        names = ask(kind, "ls", *options, "-q", "--filter", f"label={PROJECT}={project}").split()
+        found[kind + "s"] = sorted((describe(row) for row in inspect(kind, names)), key=lambda row: row["name"])
+    return found
 
 
 def usage(fresh=False):
     """Volumes are exclusive per sandbox; images and caches are machine-wide, without double-counting shared layers."""
     def read():
-        detail = json.loads(ask("system", "df", "--verbose", "--format", "{{json .}}"))
-        rc, out, err = compose.run(["docker", "system", "df", "--format", "{{json .}}"], timeout=60)
+        detail = json.loads(ask("system", "df", "--verbose", "--format", JSON_FORMAT))
+        rc, out, _ = compose.run(["docker", "system", "df", "--format", JSON_FORMAT], timeout=60)
         if rc:
             raise compose.ComposeError("Docker could not read image and cache usage")
         summary = [json.loads(line) for line in out.splitlines() if line]
@@ -91,7 +100,7 @@ def remove_files_command(folder, manifest):
 def load(names):
     if not names:
         return {}
-    rows = ask("stats", "--no-stream", "--format", "{{json .}}", *names).splitlines()
+    rows = ask("stats", "--no-stream", "--format", JSON_FORMAT, *names).splitlines()
     return {row["Name"]: {"cpu_percent": float(row.get("CPUPerc", "0%").rstrip("%") or 0),
                           "memory_bytes": size(row.get("MemUsage", "0B").split("/")[0])}
             for row in (json.loads(line) for line in rows)}
@@ -110,6 +119,16 @@ def copy_command(source, target, kind="volume"):
             'test -z "$(ls -A /to)" || exit 21; cp -a /from/. /to/']
 
 
+def _writable_bind_sources(container):
+    for mount in container.get("mounts", []):
+        if mount.get("Type") == "bind" and mount.get("RW"):
+            # Docker Desktop may include the VM's /host_mnt prefix in a host path.
+            source = mount["Source"]
+            if source.startswith("/host_mnt/"):
+                source = source.removeprefix("/host_mnt")
+            yield Path(source).resolve()
+
+
 def bind_writers(folders):
     """Containers writing overlapping host folders, without reading their environments."""
     found = set()
@@ -120,12 +139,7 @@ def bind_writers(folders):
         return found
     for line in ask("container", "inspect", "--format", template, *ids).splitlines():
         container = json.loads(line)
-        for mount in container.get("mounts", []):
-            if mount.get("Type") != "bind" or not mount.get("RW"):
-                continue
-            # Docker Desktop may show its host path with the VM's /host_mnt prefix.
-            source = mount["Source"]
-            path = Path(source.removeprefix("/host_mnt") if source.startswith("/host_mnt/") else source).resolve()
+        for path in _writable_bind_sources(container):
             if any(path == root or path in root.parents or root in path.parents for root in roots):
                 found.add(container["id"])
     return found

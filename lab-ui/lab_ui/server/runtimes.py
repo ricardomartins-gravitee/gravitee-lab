@@ -90,6 +90,19 @@ def _service_entries(pid, value, rows, available=True, job=None, fallback=None):
     return result
 
 
+def _scope_links(body, project, pid, value, entries, section):
+    """Add consoles of prepared sandboxes that the status model has not listed."""
+    existing = {link["service"] for link in body.get("links", [])}
+    for link in project.get("links", []):
+        if link["service"] not in value["services"]:
+            continue
+        key = independent.service_key(pid, link["service"])
+        if key not in existing:
+            copied = independent.rewrite(link, value["ports"])
+            body.setdefault("links", []).append({**copied, "service": key, "section": section,
+                "port": value["ports"].get(str(link.get("port")), link.get("port")), "up": entries[key]["state"]["running"]})
+
+
 def _scopes(body, project, instances):
     """Container inspection uses saved definitions even with Docker or the source catalog unavailable."""
     available = not body.get("docker", {}).get("error")
@@ -109,16 +122,8 @@ def _scopes(body, project, instances):
             body["services"].update(entries)
             scope.update(prepared=True, initialized=bool(value.get("initialized")), running=runtime["running"],
                          active=runtime["on"], services=list(entries), groups=_groups(project, pid, value, entries),
-                         problem="This clone is incomplete; delete it and create a new sandbox" if value.get("clone_pending") else None)
-            existing = {link["service"] for link in body.get("links", [])}
-            for link in project.get("links", []):
-                if link["service"] not in value["services"]:
-                    continue
-                key = independent.service_key(pid, link["service"])
-                if key not in existing:
-                    copied = independent.rewrite(link, value["ports"])
-                    body.setdefault("links", []).append({**copied, "service": key, "section": instance["name"],
-                        "port": value["ports"].get(str(link.get("port")), link.get("port")), "up": entries[key]["state"]["running"]})
+                         problem=independent.INCOMPLETE_SANDBOX if value.get("clone_pending") else None)
+            _scope_links(body, project, pid, value, entries, instance["name"])
         except (OSError, ValueError, KeyError, compose.ComposeError) as error:
             scope["problem"] = str(error)
     return body
@@ -149,60 +154,83 @@ def _overlay(body, project):
         value = independent.read(pid)
         runtime, rows = _snapshot(pid) if not body.get("docker", {}).get("error") else (independent.describe(pid, rows={}), {})
         item["runtime"].update(runtime)
-        running, active = runtime["running"], runtime["on"]
-        states = _states(rows, value, body.get("job")) if value else {}
-        changing = body.get("job") or {}
-        verb = changing.get("verb") if changing.get("key") == f"playground:{pid}" and not changing.get("done") else None
-        folded = [state for key, state in states.items() if not (value and value.get("initialized")
-                  and key in value["oneshots"] and state["key"] == "absent")]
-        state = model.fold(folded, active, verb)
-        blocked = project["playgrounds"][pid].get("blocked")
-        reason = body.get("wait") or ("This clone is incomplete; delete it and create a new sandbox" if value and value.get("clone_pending")
-                                     else "The playground is blocked" if blocked else None)
-        item.update(on=active, up=state["key"] == "running", state=state,
-                    note="Sandbox", note_title="Its own platform, storage and ports", note_tone="",
-                    note_target=None, note_file=None, note_causes=[],
-                    brings=[], recreates=[], addons=[], setups=[],
-                    created=independent.created(pid), secondary={"do": "stop", "label": "Turn off", "enabled": True,
-                        "reason": None, "dialog": None} if active and not running else None,
-                    action={"do": "stop" if running else "start", "label": "Stop" if running else "Start",
-                            "enabled": not reason, "reason": reason, "dialog": None},
-                    stop={"stops": [], "turns_off": [], "keeps": [], "delete": {"enabled": running, "reason": None}
-                          if project["playgrounds"][pid].get("seed") else None},
-                    reseed={"enabled": running and not reason, "reason": reason or (None if running else "Start it first")}
-                           if project["playgrounds"][pid].get("seed") else None)
-        if body.get("docker", {}).get("error"):
-            item["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
-        if active:
-            item["held"] = {**(item.get("held") or {}), "delete": "Stop this sandbox first"}
-        if value:
-            entries = _service_entries(pid, value, rows, not body.get("docker", {}).get("error"), body.get("job"), body["services"])
-            body["services"].update(entries)
-            own = list(entries)
-            item["services"] = own
-            item["apps"] = [independent.service_key(pid, key) for key in value["services"] if key not in value["oneshots"]]
-            item["links"] = [independent.rewrite(link, value["ports"]) for link in project["links"]
-                             if link["service"] in value["services"]]
-            for link in item["links"]:
-                link["port"] = value["ports"].get(str(link.get("port")), link.get("port"))
-                link["up"] = states.get(link["service"], {}).get("running", False)
-                link["service"] = independent.service_key(pid, link["service"])
-            body.setdefault("links", []).extend({**link, "section": item["name"] + " (sandbox)"} for link in item["links"])
-            tabs = independent.rewrite(frames.declared(project, pid), value["ports"])
-            for tab in tabs:
-                if tab.get("persona"):
-                    tab["persona"] = persona_key(pid, tab["persona"])
-            item["tabs"] = [{**tab, "service": independent.service_key(pid, tab["service"]),
-                             "up": states.get(tab["service"], {}).get("running", False),
-                             "state": states.get(tab["service"]) or model.service_state(None, False, False)} for tab in tabs]
-            if item.get("terminal"):
-                item["terminal"].update(up=states.get(project["playgrounds"][pid]["terminal"], {}).get("running", False))
-        else:
-            item.update(links=[], tabs=[], services=[], apps=[])
-            if item.get("terminal"):
-                item["terminal"]["up"] = False
+        _runtime_actions(body, item, project, pid, value, rows, runtime)
     return body
 
+
+def _start_hold(wait, value, unit):
+    if wait:
+        return wait
+    if value and value.get("clone_pending"):
+        return independent.INCOMPLETE_SANDBOX
+    return "The playground is blocked" if unit.get("blocked") else None
+
+
+def _reseed_action(running, reason):
+    return {"enabled": running and not reason, "reason": reason or (None if running else "Start it first")}
+
+
+def _runtime_actions(body, item, project, pid, value, rows, runtime):
+    running, active = runtime["running"], runtime["on"]
+    states = _states(rows, value, body.get("job")) if value else {}
+    state = _runtime_state(body.get("job"), pid, value, states, active)
+    unit = project["playgrounds"][pid]
+    reason = _start_hold(body.get("wait"), value, unit)
+    has_seed = unit.get("seed")
+    reseed = _reseed_action(running, reason) if has_seed else None
+    item.update(on=active, up=state["key"] == "running", state=state,
+                note="Sandbox", note_title="Its own platform, storage and ports", note_tone="",
+                note_target=None, note_file=None, note_causes=[],
+                brings=[], recreates=[], addons=[], setups=[],
+                created=independent.created(pid), secondary={"do": "stop", "label": "Turn off", "enabled": True,
+                    "reason": None, "dialog": None} if active and not running else None,
+                action={"do": "stop" if running else "start", "label": "Stop" if running else "Start",
+                        "enabled": not reason, "reason": reason, "dialog": None},
+                stop={"stops": [], "turns_off": [], "keeps": [], "delete": {"enabled": running, "reason": None}
+                      if has_seed else None},
+                reseed=reseed)
+    if body.get("docker", {}).get("error"):
+        item["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
+    if active:
+        item["held"] = {**(item.get("held") or {}), "delete": "Stop this sandbox first"}
+    if value:
+        _runtime_links(body, item, project, pid, value, rows, states)
+    else:
+        item.update(links=[], tabs=[], services=[], apps=[])
+        if item.get("terminal"):
+            item["terminal"]["up"] = False
+
+
+def _runtime_state(job, pid, value, states, active):
+    changing = job or {}
+    verb = changing.get("verb") if changing.get("key") == f"playground:{pid}" and not changing.get("done") else None
+    folded = [state for key, state in states.items() if not (value and value.get("initialized")
+              and key in value["oneshots"] and state["key"] == "absent")]
+    return model.fold(folded, active, verb)
+
+
+def _runtime_links(body, item, project, pid, value, rows, states):
+    entries = _service_entries(pid, value, rows, not body.get("docker", {}).get("error"), body.get("job"), body["services"])
+    body["services"].update(entries)
+    own = list(entries)
+    item["services"] = own
+    item["apps"] = [independent.service_key(pid, key) for key in value["services"] if key not in value["oneshots"]]
+    item["links"] = [independent.rewrite(link, value["ports"]) for link in project["links"]
+                     if link["service"] in value["services"]]
+    for link in item["links"]:
+        link["port"] = value["ports"].get(str(link.get("port")), link.get("port"))
+        link["up"] = states.get(link["service"], {}).get("running", False)
+        link["service"] = independent.service_key(pid, link["service"])
+    body.setdefault("links", []).extend({**link, "section": item["name"] + " (sandbox)"} for link in item["links"])
+    tabs = independent.rewrite(frames.declared(project, pid), value["ports"])
+    for tab in tabs:
+        if tab.get("persona"):
+            tab["persona"] = persona_key(pid, tab["persona"])
+    item["tabs"] = [{**tab, "service": independent.service_key(pid, tab["service"]),
+                     "up": states.get(tab["service"], {}).get("running", False),
+                     "state": states.get(tab["service"]) or model.service_state(None, False, False)} for tab in tabs]
+    if item.get("terminal"):
+        item["terminal"].update(up=states.get(project["playgrounds"][pid]["terminal"], {}).get("running", False))
 
 def check(project, pid, operation="start"):
     unit = layers.lookup(project, "playground", runtime_settings.source(pid))
@@ -267,7 +295,7 @@ def action(project, pid, operation, body=None):
     published_seeder = project.get("published_seeder")
     if operation in ("start", "apply", "update"):
         if (independent.read(pid) or {}).get("clone_pending"):
-            raise ValueError("This clone is incomplete; delete it and create a new sandbox")
+            raise ValueError(independent.INCOMPLETE_SANDBOX)
         result = check(project, pid, operation=operation)
         if result["blocked"] is not None:
             raise ValueError(result["blocked"])
@@ -328,7 +356,7 @@ def persona_api(persona):
     return None
 
 
-def overlay(body, project):
+def _hold_used_items(body):
     for item in [*body.get("addons", []), *body.get("setups", []), *body.get("playgrounds", [])]:
         try:
             held = runtime_settings.holds(item.get("kind", "playground"), item["id"])
@@ -339,6 +367,10 @@ def overlay(body, project):
             held = True
         if held:
             item["held"] = {**(item.get("held") or {}), "delete": "Stop the sandbox using this item first"}
+
+
+def overlay(body, project):
+    _hold_used_items(body)
     originals = {item["id"]: item for item in body.get("playgrounds", [])}
     try:
         instances = runtime_settings.instances()
@@ -379,45 +411,14 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
     except (OSError, ValueError, compose.ComposeError) as error:
         usage = {"volumes": {}, "shared": []}
         problems.append({"file": "Docker storage", "message": str(error)})
-    rows = []
     names = {rid: instances.get(rid, {}).get("name") or (prepared.get(rid) or {}).get("label") or rid for rid in ids}
+    rows = []
     for pid in sorted(ids, key=lambda rid: (runtime_settings.source(rid), names[rid].casefold(), rid)):
-        parent = runtime_settings.source(pid)
-        unit = project["playgrounds"].get(parent)
         record = prepared.get(pid)
-        value = {"resources": {"containers": [], "volumes": [], "networks": []}, "local": None, "error": None, "running": False}
-        try:
-            if record and available:
-                value = runtime_storage.inventory(pid, measure=measure)
-            elif available and (independent.folder(pid).exists() or any(storage.resources(independent.name(pid)).values())):
-                value["error"] = "An incomplete sandbox has private resources; cleanup is held"
-        except (OSError, ValueError, compose.ComposeError) as error:
-            value["error"] = str(error)
-        damaged = next((problem["message"] for problem in problems if problem["file"] ==
-                        (independent.folder(pid) / "runtime.json").relative_to(paths.ROOT).as_posix()), None)
-        if damaged:
-            value["error"] = damaged
-        resources = value["resources"]
-        row = {"id": pid, "name": names[pid],
-               "playground": parent, "playground_name": (unit or {}).get("name") or parent,
-               "mode": "independent", "selected": True, "prepared": bool(record), "initialized": bool(record and record.get("initialized")), "source": unit is not None,
-               "containers": resources["containers"], "volumes": resources["volumes"],
-               "local_bytes": value["local"]["bytes"] if value["local"] else None,
-               "folder": independent.folder(pid).relative_to(paths.ROOT).as_posix() if record else None,
-               "problem": value["error"] or ("This clone is incomplete; delete it and create a new sandbox" if (record or {}).get("clone_pending") else None),
-               "versions": ((record or {}).get("tested") or {}).get("versions", {}),
-               "images": [{"service": key, "id": image,
-                           "reference": ((record["snapshot"].get("references") or {}).get(key) or "")}
-                          for key, image in sorted(((record or {}).get("snapshot") or {}).get("images", {}).items())],
-               "ports": sorted({str(port) for spec in (record or {}).get("services", {}).values() for port in spec.get("ports", [])}),
-               "prepared_at": (record or {}).get("prepared_at"),
-               "active": bool((record or {}).get("active"))}
-        reason = value["error"] or ("Docker is not reachable" if not available else "Stop this sandbox before cleanup" if value["running"] else None)
-        row["cleanup"] = {"containers": {"enabled": bool(record and not reason and (resources["containers"] or resources["networks"])),
-                                        "reason": reason or (None if resources["containers"] or resources["networks"] else "Containers already removed")},
-                          "data": {"enabled": bool(record and not reason), "reason": reason or (None if record else "Not started yet")},
-                          "delete": {"enabled": pid in instances and not reason, "reason": reason or (None if pid in instances else "Unknown sandbox definition")}}
-        rows.append(row)
+        parent = runtime_settings.source(pid)
+        value = _read_inventory(pid, record, problems, available, measure)
+        rows.append(_inventory_row(pid, parent, names[pid], project["playgrounds"].get(parent), record,
+                                   value, pid in instances, available))
     running = [c["name"] for row in rows for c in row["containers"] if c["state"] == "running"]
     try:
         samples = storage.load(running) if measure and running else {}
@@ -425,42 +426,120 @@ def listing(project, fresh=False, playground=None, available=True, measure=False
         samples = {}
         problems.append({"file": "Docker stats", "message": str(error)})
     for row in rows:
-        specs = (prepared.get(row["id"]) or {}).get("services", {})
-        containers = {c["service"]: c for c in row["containers"]}
-        row["services"] = []
-        for key in sorted(set(specs) | set(containers)):
-            spec = specs.get(key, {})
-            # Docker omits published bindings after Stop. Captured assignments
-            # still belong to their service after its containers are removed.
-            ports = containers.get(key, {}).get("ports") or spec.get("ports", [])
-            actual = [{name: c[name] for name in ("name", "state")} for c in row["containers"] if c["service"] == key]
-            status = containers.get(key, {}).get("state")
-            display = spec.get("display") or spec
-            row["services"].append({"id": key, "label": spec.get("label") or key,
-                                    "key": independent.service_key(row["id"], key) if row["id"] else key,
-                                    "role": "seed" if key in (prepared.get(row["id"]) or {}).get("oneshots", []) else display.get("role"),
-                                    "on": True,
-                                    "ports": sorted({str(port) for port in ports}), "containers": actual,
-                                    "image": spec.get("image", ""), "tag": display.get("tag", ""), "built": bool(display.get("built")),
-                                    "state": {"key": "absent" if not status else "running" if status == "running" else
-                                              "stopped" if status in ("exited", "created") else "issue",
-                                              "label": status.capitalize() if status else "Not created",
-                                              "running": status in runtime_storage.RUNNING}})
-        row["ports"] = sorted({port for service in row["services"] for port in service["ports"]})
-        row["running"] = sum(c["state"] in runtime_storage.RUNNING for c in row["containers"])
-        row["state"] = "Unavailable" if not available else "Running" if row["running"] else "Stopped" if row["prepared"] else "Not started"
-        row["volume_bytes"] = sum(usage["volumes"][v["name"]] for v in row["volumes"]) if measure and not row["problem"] and all(
-            usage["volumes"].get(v["name"]) is not None for v in row["volumes"]) else None
-        each = [samples.get(c["name"]) for c in row["containers"] if c["state"] == "running"]
-        row["cpu_percent"] = round(sum(s["cpu_percent"] for s in each), 1) if measure and all(s is not None for s in each) else None
-        row["memory_bytes"] = sum(s["memory_bytes"] for s in each) if measure and all(s is not None for s in each) else None
-        row["volumes"] = [{"name": v["name"], "bytes": usage["volumes"].get(v["name"])} for v in row["volumes"]]
-        row["containers"] = [{key: c[key] for key in ("name", "service", "state", "ports")} for c in row["containers"]]
-        if not available:
-            row.update(volume_bytes=None, cpu_percent=None, memory_bytes=None)
-            for entry in row["services"]:
-                entry["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
+        _finish_inventory_row(row, prepared.get(row["id"]) or {}, usage, samples, available, measure)
     return {"default": "shared", "available": available, "runtimes": rows, "shared_storage": usage["shared"] if playground is None else [], "problems": problems}
+
+
+def _read_inventory(pid, record, problems, available, measure):
+    value = {"resources": {"containers": [], "volumes": [], "networks": []}, "local": None, "error": None, "running": False}
+    try:
+        if record and available:
+            value = runtime_storage.inventory(pid, measure=measure)
+        elif available and (independent.folder(pid).exists() or any(storage.resources(independent.name(pid)).values())):
+            value["error"] = "An incomplete sandbox has private resources; cleanup is held"
+    except (OSError, ValueError, compose.ComposeError) as error:
+        value["error"] = str(error)
+    damaged = next((problem["message"] for problem in problems if problem["file"] ==
+                    (independent.folder(pid) / "runtime.json").relative_to(paths.ROOT).as_posix()), None)
+    if damaged:
+        value["error"] = damaged
+    return value
+
+
+def _inventory_cleanup(record, value, has_definition, available):
+    resources = value["resources"]
+    reason = value["error"]
+    if not reason:
+        if not available:
+            reason = "Docker is not reachable"
+        elif value["running"]:
+            reason = "Stop this sandbox before cleanup"
+        else:
+            reason = None
+    has_containers = resources["containers"] or resources["networks"]
+    return {"containers": {"enabled": bool(record and not reason and has_containers),
+                           "reason": reason or (None if has_containers else "Containers already removed")},
+            "data": {"enabled": bool(record and not reason), "reason": reason or (None if record else "Not started yet")},
+            "delete": {"enabled": has_definition and not reason,
+                       "reason": reason or (None if has_definition else "Unknown sandbox definition")}}
+
+
+def _inventory_row(pid, parent, name, unit, record, value, has_definition, available):
+    saved = record or {}
+    snapshot = saved.get("snapshot") or {}
+    references = snapshot.get("references") or {}
+    resources = value["resources"]
+    incomplete = independent.INCOMPLETE_SANDBOX if saved.get("clone_pending") else None
+    return {"id": pid, "name": name,
+            "playground": parent, "playground_name": (unit or {}).get("name") or parent,
+            "mode": "independent", "selected": True, "prepared": bool(record), "initialized": bool(saved.get("initialized")),
+            "source": unit is not None,
+            "containers": resources["containers"], "volumes": resources["volumes"],
+            "local_bytes": value["local"]["bytes"] if value["local"] else None,
+            "folder": independent.folder(pid).relative_to(paths.ROOT).as_posix() if record else None,
+            "problem": value["error"] or incomplete,
+            "versions": (saved.get("tested") or {}).get("versions", {}),
+            "images": [{"service": key, "id": image, "reference": references.get(key) or ""}
+                       for key, image in sorted(snapshot.get("images", {}).items())],
+            "ports": sorted({str(port) for spec in saved.get("services", {}).values() for port in spec.get("ports", [])}),
+            "prepared_at": saved.get("prepared_at"),
+            "active": bool(saved.get("active")),
+            "cleanup": _inventory_cleanup(record, value, has_definition, available)}
+
+
+def _inventory_service_state(status):
+    if not status:
+        key = "absent"
+    elif status in ("exited", "created"):
+        key = "stopped"
+    else:
+        key = "running" if status == "running" else "issue"
+    return {"key": key, "label": status.capitalize() if status else "Not created", "running": status in runtime_storage.RUNNING}
+
+
+def _inventory_services(row, record):
+    specs = record.get("services", {})
+    containers = {c["service"]: c for c in row["containers"]}
+    for key in sorted(set(specs) | set(containers)):
+        spec, container = specs.get(key, {}), containers.get(key, {})
+        # Docker omits published bindings after Stop. Captured assignments still belong to the service.
+        ports = container.get("ports") or spec.get("ports", [])
+        actual = [{name: c[name] for name in ("name", "state")} for c in row["containers"] if c["service"] == key]
+        display = spec.get("display") or spec
+        yield {"id": key, "label": spec.get("label") or key,
+               "key": independent.service_key(row["id"], key) if row["id"] else key,
+               "role": "seed" if key in record.get("oneshots", []) else display.get("role"),
+               "on": True, "ports": sorted({str(port) for port in ports}), "containers": actual,
+               "image": spec.get("image", ""), "tag": display.get("tag", ""), "built": bool(display.get("built")),
+               "state": _inventory_service_state(container.get("state"))}
+
+
+def _measure_inventory_row(row, volumes, samples, measure):
+    sizes = [volumes.get(v["name"]) for v in row["volumes"]]
+    row["volume_bytes"] = sum(sizes) if measure and not row["problem"] and all(size is not None for size in sizes) else None
+    each = [samples.get(c["name"]) for c in row["containers"] if c["state"] == "running"]
+    sampled = measure and all(s is not None for s in each)
+    row["cpu_percent"] = round(sum(s["cpu_percent"] for s in each), 1) if sampled else None
+    row["memory_bytes"] = sum(s["memory_bytes"] for s in each) if sampled else None
+
+
+def _finish_inventory_row(row, record, usage, samples, available, measure):
+    row["services"] = list(_inventory_services(row, record))
+    row["ports"] = sorted({port for service in row["services"] for port in service["ports"]})
+    row["running"] = sum(c["state"] in runtime_storage.RUNNING for c in row["containers"])
+    if not available:
+        row["state"] = "Unavailable"
+    elif row["running"]:
+        row["state"] = "Running"
+    else:
+        row["state"] = "Stopped" if row["prepared"] else "Not started"
+    _measure_inventory_row(row, usage["volumes"], samples, measure)
+    row["volumes"] = [{"name": v["name"], "bytes": usage["volumes"].get(v["name"])} for v in row["volumes"]]
+    row["containers"] = [{key: c[key] for key in ("name", "service", "state", "ports")} for c in row["containers"]]
+    if not available:
+        row.update(volume_bytes=None, cpu_percent=None, memory_bytes=None)
+        for entry in row["services"]:
+            entry["state"] = {"key": "unknown", "label": "Unavailable", "running": False}
 
 
 def cleanup(pid, body):

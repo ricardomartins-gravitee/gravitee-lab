@@ -21,9 +21,11 @@ from typing import List, NamedTuple, Optional, Tuple
 from ..report import ERROR, Problem, printable
 from . import OTHER_LIMIT, Context, problem, say, table
 
+GITHUB_WORKFLOW_DIRECTORY_PATTERN = "/.github/"
+
 FILE = ".github/CODEOWNERS"
 # The two lines the standard asks for: the pattern of each
-REQUIRED = ("*", "/.github/")
+REQUIRED = ("*", GITHUB_WORKFLOW_DIRECTORY_PATTERN)
 UNKNOWN = "@OWNER/maintainers"   # what the fix names when the file does not say who the maintainers are
 
 RULES = table([
@@ -171,7 +173,7 @@ def check(tree, ctx: Optional[Context] = None) -> List[Problem]:
 def _shadowed(lines: List[Line]) -> List[Problem]:
     """CO01 for `/.github/` when a line after it owns a file under `.github/` with other owners: the last matching line decides,
     so the standard's second line decides nothing. The finding is on the line that takes it away."""
-    own = [index for index, line in enumerate(lines) if line.pattern == "/.github/"]
+    own = [index for index, line in enumerate(lines) if line.pattern == GITHUB_WORKFLOW_DIRECTORY_PATTERN]
     if not own:
         return []
     ruling = lines[own[-1]]
@@ -180,5 +182,5 @@ def _shadowed(lines: List[Line]) -> List[Problem]:
     kept = {word.lower() for word in ruling.owners}
     for later in lines[own[-1] + 1:]:
         if {word.lower() for word in later.owners} != kept and _reaches(later.pattern):
-            return [_no_owner(later.number, "/.github/", " ".join(ruling.owners))]
+            return [_no_owner(later.number, GITHUB_WORKFLOW_DIRECTORY_PATTERN, " ".join(ruling.owners))]
     return []

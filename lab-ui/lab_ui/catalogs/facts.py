@@ -33,9 +33,7 @@ def _requires(unit, part):
     return ((unit or {}).get("requires") or {}).get(part)
 
 
-def facts(before: dict, after: dict) -> List[str]:
-    """What changes from `before` to `after` (one item of a catalog, as two versions build it), one sentence each, in the order a
-    person weighs them: what it needs, then what it was tested on, then its settings. At most LIMIT, the rest counted."""
+def _image_changes(before: dict, after: dict) -> List[str]:
     lines = []
     old, new = _requires(before, "images") or {}, _requires(after, "images") or {}
     for key in sorted(set(old) | set(new)):
@@ -45,6 +43,13 @@ def facts(before: dict, after: dict) -> List[str]:
             lines.append(f"No longer needs a given {key}")
         elif old[key] != new[key]:
             lines.append(f"Needs {key} {new[key]}, was {old[key]}")
+    return lines
+
+
+def facts(before: dict, after: dict) -> List[str]:
+    """What changes from `before` to `after` (one item of a catalog, as two versions build it), one sentence each, in the order a
+    person weighs them: what it needs, then what it was tested on, then its settings. At most LIMIT, the rest counted."""
+    lines = _image_changes(before, after)
     lines += _gained("Needs the license feature", "No longer needs the license feature",
                      _names(_requires(before, "license")), _names(_requires(after, "license")))
     lines += _gained("Needs", "No longer needs", _names(_requires(before, "host")), _names(_requires(after, "host")))

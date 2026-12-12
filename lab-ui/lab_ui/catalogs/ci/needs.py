@@ -28,6 +28,9 @@ from ... import paths
 from .. import gitx, report
 from . import Usage, conclude, entry, parsed, parser, problem
 
+CI_COMMAND = "make ci"
+REQUIRED_CATALOGS_HEADING = "Catalogs it needs"
+
 NAME = re.compile(r"[a-z][a-z0-9-]{0,38}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -109,6 +112,22 @@ def fetch(what: dict, scratch: Path, runner: Runner, into: Path) -> Optional[str
     return None
 
 
+def _scratch_credentials(scratch, secret, private, total):
+    if private:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(scratch / "key", flags, 0o600), "w", encoding="utf-8") as handle:
+            handle.write(secret.rstrip("\n") + "\n")
+    if len(private) < total:
+        (scratch / "home").mkdir(mode=0o700)
+
+
+def _fetch_and_link(what, scratch, into, runner, linker):
+    shutil.rmtree(into, ignore_errors=True)
+    into.mkdir(parents=True)
+    why = fetch(what, scratch, runner, into)
+    return linker(into) if why is None else why
+
+
 @entry
 def main(argv, out, err, **seams) -> int:
     """`ci needs`. Exit 1 when a needed catalog cannot be fetched or linked, 2 when the stage cannot run."""
@@ -117,37 +136,27 @@ def main(argv, out, err, **seams) -> int:
     needs = declared(args.path)
     if not needs:
         out.write("Needs: none\n" if not args.ci else "")
-        return conclude([], args, out, "make ci", title="Catalogs it needs")
+        return conclude([], args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
     environment = seams.get("environ", os.environ)
     secret = environment.get(KEY, "")
     problems = []
     private = sorted(name for name, what in needs.items() if not what["public"])
     if private and not secret.strip():
         problems.append(problem("ND01", ".github/standard.json", ids=", ".join(private)))
-        return conclude(problems, args, out, "make ci", title="Catalogs it needs")
+        return conclude(problems, args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
     runner: Runner = seams.get("runner") or run
     linker = seams.get("linker") or link
     where = Path(seams.get("into") or paths.ROOT / ".needs")
     with tempfile.TemporaryDirectory(prefix="needs-") as folder:
         scratch = Path(folder)
-        if private:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-            with os.fdopen(os.open(scratch / "key", flags, 0o600), "w", encoding="utf-8") as handle:
-                handle.write(secret.rstrip("\n") + "\n")
-        if len(private) < len(needs):
-            (scratch / "home").mkdir(mode=0o700)
+        _scratch_credentials(scratch, secret, private, len(needs))
         for name in sorted(needs):
-            into = where / name
-            shutil.rmtree(into, ignore_errors=True)
-            into.mkdir(parents=True)
-            why = fetch(needs[name], scratch, runner, into)
-            if why is None:
-                why = linker(into)
+            why = _fetch_and_link(needs[name], scratch, where / name, runner, linker)
             if why is not None:
                 problems.append(problem("ND02", ".github/standard.json", name=name, repository=needs[name]["repository"], why=why))
             else:
                 out.write(f"Needs: {name} at {needs[name]['ref'][:7]}\n" if not args.ci else "")
-    return conclude(problems, args, out, "make ci", title="Catalogs it needs")
+    return conclude(problems, args, out, CI_COMMAND, title=REQUIRED_CATALOGS_HEADING)
 
 
 def link(folder: Path) -> Optional[str]:

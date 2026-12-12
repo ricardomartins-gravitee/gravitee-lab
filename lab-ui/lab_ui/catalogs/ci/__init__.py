@@ -58,6 +58,9 @@ from .. import audit, defaults, explain, registry, report, standard, store, tree
 from ..report import ERROR, Problem
 from ..rules import say, unit_of as catalog_unit
 
+LINUX_AMD64 = "linux/amd64"
+LINUX_ARM64 = "linux/arm64"
+
 # The stage word, then the module of this package and the function that answers it
 STAGES = {
     "needs": ("needs", "main"),
@@ -93,8 +96,8 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
 
 # The platforms a catalog may build for, each with what a job needs to run it (the matrix). Anything else is SD04
 PLATFORMS = {
-    "linux/amd64": {"arch": "amd64", "platform": "linux/amd64", "runner": "ubuntu-24.04"},
-    "linux/arm64": {"arch": "arm64", "platform": "linux/arm64", "runner": "ubuntu-24.04-arm"},
+    LINUX_AMD64: {"arch": "amd64", "platform": LINUX_AMD64, "runner": "ubuntu-24.04"},
+    LINUX_ARM64: {"arch": "arm64", "platform": LINUX_ARM64, "runner": "ubuntu-24.04-arm"},
 }
 # The Lab's core file names the seeder; a service built from it is the Lab's own code
 SEEDER_DIR = "seeder"
@@ -336,30 +339,7 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
     kept: Dict[str, bytes] = {}
 
     def drain(name: str, stream) -> None:
-        half = max(limit // 2, 1)
-        head, tail_parts, tail_size, clipped = bytearray(), collections.deque(), 0, False
-        descriptor = stream.fileno()
-        while True:
-            try:
-                chunk = os.read(descriptor, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            if len(head) < half:
-                take = chunk[:half - len(head)]
-                head += take
-                chunk = chunk[len(take):]
-            if chunk:
-                tail_parts.append(chunk)
-                tail_size += len(chunk)
-                while tail_size - len(tail_parts[0]) >= half:
-                    tail_size -= len(tail_parts.popleft())
-                    clipped = True
-        text = b"".join(tail_parts)
-        if len(text) > half:
-            text, clipped = text[-half:], True
-        kept[name] = bytes(head) + (b"\n[... the middle of the output is gone ...]\n" if clipped else b"") + text
+        kept[name] = _bounded_output(stream, limit)
 
     readers = [threading.Thread(target=drain, args=(name, stream), daemon=True)
                for name, stream in (("out", process.stdout), ("err", process.stderr))]
@@ -385,8 +365,39 @@ def run_limited(cmd: Sequence[str], timeout: float = 600, cwd=None, environ: Opt
     return code, out, err
 
 
+def _bounded_output(stream, limit):
+    """Keep the beginning and the tail of a pipe, with a marker when the middle was omitted."""
+    half = max(limit // 2, 1)
+    head, tail_parts, tail_size, clipped = bytearray(), collections.deque(), 0, False
+    descriptor = stream.fileno()
+    while True:
+        try:
+            chunk = os.read(descriptor, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        if len(head) < half:
+            take = chunk[:half - len(head)]
+            head += take
+            chunk = chunk[len(take):]
+        if not chunk:
+            continue
+        tail_parts.append(chunk)
+        tail_size += len(chunk)
+        while tail_size - len(tail_parts[0]) >= half:
+            tail_size -= len(tail_parts.popleft())
+            clipped = True
+    text = b"".join(tail_parts)
+    if len(text) > half:
+        text, clipped = text[-half:], True
+    return bytes(head) + (b"\n[... the middle of the output is gone ...]\n" if clipped else b"") + text
+
+
 def _stop(process) -> None:
     """Ends a command and everything it started (it leads a process group of its own)."""
+    if process.returncode is not None:
+        return
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except OSError:
@@ -420,7 +431,7 @@ def docker_ready(runner: Optional[Callable] = None) -> None:
 def host_platform() -> str:
     """linux/amd64 or linux/arm64: the architecture of the containers this machine runs (a Mac with Apple silicon runs arm64)."""
     machine = hostplatform.machine().lower()
-    return "linux/arm64" if machine in ("arm64", "aarch64") else "linux/amd64"
+    return LINUX_ARM64 if machine in ("arm64", "aarch64") else LINUX_AMD64
 
 
 def platform_of(text: str) -> str:
@@ -572,13 +583,14 @@ def _realized(config: dict, linked) -> dict:
     for service in (config.get("services") or {}).values():
         build = service.get("build") if isinstance(service, dict) else None
         context = build.get("context") if isinstance(build, dict) else None
-        if isinstance(context, str) and os.path.isabs(context) and "\x00" not in context:
-            real = os.path.realpath(context)
-            for temporary, labs in anchors.items():
-                if real == temporary or real.startswith(temporary + os.sep):
-                    real = labs + real[len(temporary):]
-                    break
-            build["context"] = real
+        if not (isinstance(context, str) and os.path.isabs(context) and "\x00" not in context):
+            continue
+        real = os.path.realpath(context)
+        for temporary, labs in anchors.items():
+            if real == temporary or real.startswith(temporary + os.sep):
+                real = labs + real[len(temporary):]
+                break
+        build["context"] = real
     return config
 
 
@@ -668,38 +680,42 @@ def lab_loader(folder: str, names: List[Tuple[str, str]], hidden: Iterable[Tuple
         with check.temporary_link(folder, ns, needs) as linked, check.scrubbed(), hidden_units(ns, hidden):
             built, inputs = check.loaded()
             for kind, name in names:
-                file = paths.in_catalog(kind, name)
-                item = paths.unit_of(paths.CATALOG_FILES[kind].format(ns=ns, name=name))
-                unit = built[f"{kind}s"].get(item[1]) if item else None
-                if unit is None or unit.get("catalog") != ns:
-                    refused.append(Refused(kind, name, file, ("the Lab did not read it as a unit of this catalog",)))
-                    continue
-                if unit.get("blocked"):
-                    refused.append(Refused(kind, name, file, blocked_reasons(unit), _code_of(unit)))
-                    continue
-                try:
-                    config = compose.config_json(compose.all_files([unit["file"]]), timeout=90, environ={**scrubbed, **ALL_PROFILES})
-                except (compose.ComposeError, ValueError) as error:
-                    if compose.missing(str(error)):
-                        raise Unavailable(COMPOSE_GONE) from None
-                    refused.append(Refused(kind, name, file, (f"Cannot be read: {report.printable(str(error))[:200]}",)))
-                    continue
-                profiled = gated(config)
-                if profiled:   # (read with every profile on, so that nothing of the unit is left unjudged)
-                    refused.append(gated_refusal(kind, name, file, profiled))
-                    continue
-                where = os.path.realpath(os.path.join(real, *file.split("/")))
-                folder_here = "" if kind == "setup" else os.path.dirname(where)
-                # (the gateway as the file says it: the project clears one that N04 does not offer, and the unit still wants its token)
-                found.append(Loaded(kind, name, file, folder_here, _realized(config, linked),
-                                    tuple(sorted(unit.get("services") or ())), tuple(unit.get("tested") or ()),
-                                    frozenset(engine.image_variables(built)), _resolver(folder, ns, needs, unit["file"], scrubbed),
-                                    bool((unit.get("requires") or {}).get("license")
-                                         or check._meta(inputs["raw"][unit["file"]]).get("gateway")
-                                         or any(setting["required"] for setting in unit.get("settings") or ()))))
+                result = _load_catalog_unit(kind, name, built, inputs, ns, linked, real, folder, needs, scrubbed)
+                if isinstance(result, Refused):
+                    refused.append(result)
+                else:
+                    found.append(result)
     except check.ComposeGone:
         raise Unavailable(COMPOSE_GONE) from None
     return Loading(found, refused)
+
+
+def _load_catalog_unit(kind, name, built, inputs, ns, linked, real, folder, needs, scrubbed):
+    file = paths.in_catalog(kind, name)
+    item = paths.unit_of(paths.CATALOG_FILES[kind].format(ns=ns, name=name))
+    unit = built[f"{kind}s"].get(item[1]) if item else None
+    if unit is None or unit.get("catalog") != ns:
+        return Refused(kind, name, file, ("the Lab did not read it as a unit of this catalog",))
+    if unit.get("blocked"):
+        return Refused(kind, name, file, blocked_reasons(unit), _code_of(unit))
+    try:
+        config = compose.config_json(compose.all_files([unit["file"]]), timeout=90, environ={**scrubbed, **ALL_PROFILES})
+    except (compose.ComposeError, ValueError) as error:
+        if compose.missing(str(error)):
+            raise Unavailable(COMPOSE_GONE) from None
+        return Refused(kind, name, file, (f"Cannot be read: {report.printable(str(error))[:200]}",))
+    profiled = gated(config)
+    if profiled:   # (read with every profile on, so that nothing of the unit is left unjudged)
+        return gated_refusal(kind, name, file, profiled)
+    where = os.path.realpath(os.path.join(real, *file.split("/")))
+    folder_here = "" if kind == "setup" else os.path.dirname(where)
+    # (the gateway as the file says it: the project clears one that N04 does not offer, and the unit still wants its token)
+    return Loaded(kind, name, file, folder_here, _realized(config, linked),
+                        tuple(sorted(unit.get("services") or ())), tuple(unit.get("tested") or ()),
+                        frozenset(engine.image_variables(built)), _resolver(folder, ns, needs, unit["file"], scrubbed),
+                        bool((unit.get("requires") or {}).get("license")
+                             or check._meta(inputs["raw"][unit["file"]]).get("gateway")
+                             or any(setting["required"] for setting in unit.get("settings") or ())))
 
 
 def _code_of(unit: dict) -> str:

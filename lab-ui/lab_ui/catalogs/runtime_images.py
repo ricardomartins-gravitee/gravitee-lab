@@ -21,6 +21,12 @@ def _context(project, pid):
     if not value or not value.get("initialized") or value.get("clone_pending"):
         raise ValueError("Start this sandbox successfully before changing its versions")
     config = independent._configuration(pid)
+    captured = _captured_references(value, config)
+    components = _sandbox_components(project, captured)
+    return unit, value, config, captured, components
+
+
+def _captured_references(value, config):
     local = set((value.get("snapshot") or {}).get("local", []))
     captured = {}
     for key, service in config["services"].items():
@@ -31,6 +37,10 @@ def _context(project, pid):
             continue
         if images.tagged(reference):
             captured[key] = reference
+    return captured
+
+
+def _sandbox_components(project, captured):
     components = {}
     for component in images.components(project):
         keys = [key for key in component["services"] if key in captured]
@@ -43,7 +53,7 @@ def _context(project, pid):
         else:
             for key in keys:
                 components[f"{component['id']}:{key}"] = (component, [key])
-    return unit, value, config, captured, components
+    return components
 
 
 def _rows(pid):
@@ -92,14 +102,7 @@ def _plan(project, pid, values, *, live):
         required = ((unit.get("requires") or {}).get("images") or {}).get(component["id"])
         if required and not layers.enough(unit, component["id"], tag, required):
             raise ValueError(f"{component['id']} requires {required} or later")
-        for name in names:
-            repository, previous = images.tagged(captured[name])
-            if tag != previous:
-                next_config.setdefault(independent.VERSIONS, {})[name] = tag
-                service = next_config["services"][name]
-                service["image"] = f"{repository}:{tag}"
-                if service.get("pull_policy") == "never":
-                    service["pull_policy"] = "missing"
+        _apply_versions(next_config, names, captured, tag)
     rows = independent.containers(pid) if live else {}
     changed = {name: rows[name].get("ID") for name in next_config.get(independent.VERSIONS, {})
                if name in captured and rows.get(name, {}).get("State") in RUNNING and rows[name].get("Image")
@@ -108,6 +111,18 @@ def _plan(project, pid, values, *, live):
     preview = {"restarts": [{"kind": "service", "id": name, "name": value["services"][name]["label"]} for name in changed],
                "fingerprint": fingerprint, "runs": bool(changed)}
     return next_config, changed, preview
+
+
+def _apply_versions(next_config, names, captured, tag):
+    for name in names:
+        repository, previous = images.tagged(captured[name])
+        if tag == previous:
+            continue
+        next_config.setdefault(independent.VERSIONS, {})[name] = tag
+        service = next_config["services"][name]
+        service["image"] = f"{repository}:{tag}"
+        if service.get("pull_policy") == "never":
+            service["pull_policy"] = "missing"
 
 
 def save(project, pid, body):

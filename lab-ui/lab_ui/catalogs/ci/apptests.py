@@ -90,6 +90,17 @@ def node_image(environ=None) -> str:
     return environ.get("NODE_IMAGE") or NODE_IMAGE
 
 
+def _test_files(folder):
+    for top, folders, names in os.walk(folder):
+        relative = os.path.relpath(top, folder)
+        if relative.count(os.sep) >= 4:
+            folders.clear()
+        folders[:] = [name for name in folders if not os.path.islink(os.path.join(top, name))]
+        for name in names:
+            if not os.path.islink(os.path.join(top, name)):
+                yield relative, name
+
+
 def has_tests(app) -> Tests:
     """Whether an app folder has Python tests (a `test*.py` under `tests/`) and JavaScript tests (`tests/js/*.test.mjs`), by looking
     at its files. A link is not followed, and nothing deeper than four folders is looked at."""
@@ -98,18 +109,11 @@ def has_tests(app) -> Tests:
     try:
         if not folder.is_dir() or folder.is_symlink():
             return Tests(False, False)
-        for top, folders, names in os.walk(folder):
-            relative = os.path.relpath(top, folder)
-            if relative.count(os.sep) >= 4:
-                folders[:] = []
-            folders[:] = [name for name in folders if not os.path.islink(os.path.join(top, name))]
-            for name in names:
-                if os.path.islink(os.path.join(top, name)):
-                    continue
-                if relative == "js" and name.endswith(".test.mjs"):
-                    js = True
-                elif name.startswith("test") and name.endswith(".py"):
-                    python = True
+        for relative, name in _test_files(folder):
+            if relative == "js" and name.endswith(".test.mjs"):
+                js = True
+            elif name.startswith("test") and name.endswith(".py"):
+                python = True
     except OSError:
         pass
     return Tests(python, js)
@@ -251,5 +255,10 @@ def run_app(app: str, image: str, run: Runner, node: Optional[str] = None, guide
     if found.js:
         js, count, text = run_js(app, node, run, reports)
         failed, output = failed + (count if js == "failed" else 0), output + text
-    status = "failed" if "failed" in (python, js) else "none" if python == js == "none" else "passed"
+    if "failed" in (python, js):
+        status = "failed"
+    elif python == js == "none":
+        status = "none"
+    else:
+        status = "passed"
     return Outcome(status, failed, python, js, output)

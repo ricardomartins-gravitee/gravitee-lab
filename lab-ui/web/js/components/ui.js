@@ -5,7 +5,7 @@
 // redraw, copy buttons, stars, the link to the catalog an item comes from, what the lists say while their content is on its way
 // or missing, the dot of the Catalogs entry of the menu, the zone a file is chosen or dropped on, and the menu's logo in a dialog
 
-import { $, $$, esc, icon, setHTML, api, store, router, drafts, hrefOf, bareTag, catalogRows } from "../core.js";
+import { $, $$, esc, icon, setHTML, api, store, router, drafts, hrefOf, bareTag, catalogRows, trimSlashes } from "../core.js";
 import { Popup } from "./popup.js";
 
 // The dialogs in the order they were opened in. The top layer stacks a modal dialog over every one opened before it, wherever it is in the
@@ -37,7 +37,7 @@ function cross(dialog) {
   button.type = "button";
   button.className = "icon-btn dialog-x";
   button.setAttribute("aria-label", "Close");
-  button.setAttribute("data-tip", "Close");
+  button.dataset.tip = "Close";
   button.innerHTML = icon("close");
   button.addEventListener("click", () => {
     const cancel = $("[data-cancel]", dialog);
@@ -69,10 +69,11 @@ export function toast(message, error = false) {
   const el = document.createElement("div");
   el.className = "toast" + (error ? " error" : "");
   el.setAttribute("role", error ? "alert" : "status");
-  el.innerHTML = `<span>${esc(message)}</span>${error ? `<button type="button" class="icon-btn toast-close" aria-label="Close">${icon("close")}</button>` : ""}`;
+  const dismiss = error ? `<button type="button" class="icon-btn toast-close" aria-label="Close">${icon("close")}</button>` : "";
+  el.innerHTML = `<span>${esc(message)}</span>${dismiss}`;
   hostToasts();
   $("#toasts").append(el);
-  const go = () => { if (!el.matches(":hover, :focus-within")) el.remove(); else setTimeout(go, 1000); };
+  const go = () => { if (el.matches(":hover, :focus-within")) setTimeout(go, 1000); else el.remove(); };
   setTimeout(go, error ? 8000 : 3500);
   $(".toast-close", el)?.addEventListener("click", () => el.remove());
 }
@@ -114,24 +115,47 @@ const KINDS = { platform: "Platform", group: "Platform", service: "Container", a
 // The rows of an effects dialog as markup, the way the dialog draws them: the rows that have items, the ones that are not notes as numbered
 // steps, the notes as lines of pills (a few) or one line that counts them (many).
 const named = (i) => (typeof i === "string" ? { name: i } : i);
-const line = (i) => `<li><span class="step-name">${esc(named(i).name)}</span>${KINDS[named(i).kind]
-  ? `<span class="step-kind">${KINDS[named(i).kind]}</span>` : ""}</li>`;
-const step = (r) => `<li class="step ${esc(r.tone || "")}"><span class="step-num"></span><div class="step-body">
-  <div class="step-head"><strong>${esc(r.label)}</strong>${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</div>
-  <ul class="step-items">${r.items.map(line).join("")}</ul></div></li>`;
-// A few items sit on the row as pills; many ("3 APIs", "12 access rules", ...) fold under a line that counts them, and open on a
-// list of one line each: the count in its own column, then what it counts. An item that is a name (`literal`) counts as one
-const counted = (i) => (named(i).literal ? null : /^(\d+)\s+(.+)$/.exec(named(i).name));   // a name is never a count
-const more = (r) => {
-  const total = r.items.reduce((sum, i) => sum + (+counted(i)?.[1] || 1), 0);
-  const lines = r.items.map((i) => (counted(i) ? `<li><b>${esc(counted(i)[1])}</b><span>${esc(counted(i)[2])}</span></li>`
-    : `<li><b></b><span>${esc(named(i).name)}</span></li>`)).join("");
-  return `<details class="choice-row choice-more ${esc(r.tone || "")}"><summary><span class="choice-row-label">${esc(r.label)}</span>
-    <span class="choice-summary">${total} item${total === 1 ? "" : "s"}${icon("chevron")}${r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+const effectHint = (hint) => hint ? `<span class="muted">${esc(hint)}</span>` : "";
+const line = (i) => {
+  const { name, kind } = named(i);
+  const label = KINDS[kind];
+  const kindHtml = label ? `<span class="step-kind">${label}</span>` : "";
+  return `<li><span class="step-name">${esc(name)}</span>${kindHtml}</li>`;
 };
-const row = (r) => (r.items.length > 4 ? more(r) : `<div class="choice-row ${esc(r.tone || "")}"><span class="choice-row-label">${esc(r.label)}</span>
-  <span class="choice-items">${r.items.map((i) => `<span class="pill ${r.tone === "danger" ? "err" : ""}"><span class="pill-text" data-tip="${esc(named(i).name)}" data-tip-cut>${esc(named(i).name)}</span></span>`).join("")}${
-    r.hint ? `<span class="muted">${esc(r.hint)}</span>` : ""}</span></div>`);
+const step = (r) => `<li class="step ${esc(r.tone || "")}"><span class="step-num"></span><div class="step-body">
+  <div class="step-head"><strong>${esc(r.label)}</strong>${effectHint(r.hint)}</div>
+  <ul class="step-items">${r.items.map(line).join("")}</ul></div></li>`;
+
+// A few items sit on the row as pills; many ("3 APIs", "12 access rules", ...) fold under a line that counts them.
+// The numeric prefix and its label are read separately so whitespace cannot cause the same suffix to be matched repeatedly.
+function counted(item) {
+  const { name, literal } = named(item);
+  if (literal) return { label: name };
+  const text = String(name);
+  const prefix = /^(\d+)\s+/.exec(text);
+  const label = prefix && text.slice(prefix[0].length);
+  if (!label || /[\r\n\u2028\u2029]/.test(label)) return { label: name };
+  return { count: prefix[1], label };
+}
+
+const more = (r) => {
+  const items = r.items.map(counted);
+  const total = items.reduce((sum, item) => sum + (Number(item.count) || 1), 0);
+  const lines = items.map(({ count, label }) => `<li><b>${esc(count ?? "")}</b><span>${esc(label)}</span></li>`).join("");
+  return `<details class="choice-row choice-more ${esc(r.tone || "")}"><summary><span class="choice-row-label">${esc(r.label)}</span>
+    <span class="choice-summary">${total} item${total === 1 ? "" : "s"}${icon("chevron")}${effectHint(r.hint)}</span></summary><ul class="choice-detail">${lines}</ul></details>`;
+};
+
+const row = (r) => {
+  if (r.items.length > 4) return more(r);
+  const tone = r.tone === "danger" ? "err" : "";
+  const pills = r.items.map((i) => {
+    const name = esc(named(i).name);
+    return `<span class="pill ${tone}"><span class="pill-text" data-tip="${name}" data-tip-cut>${name}</span></span>`;
+  }).join("");
+  return `<div class="choice-row ${esc(r.tone || "")}"><span class="choice-row-label">${esc(r.label)}</span>
+  <span class="choice-items">${pills}${effectHint(r.hint)}</span></div>`;
+};
 const effectRows = (rows = []) => {
   const shown = rows.filter((r) => r.items.length), steps = shown.filter((r) => !r.note);
   return (steps.length ? `<ol class="steps">${steps.map(step).join("")}</ol>` : "")
@@ -156,13 +180,20 @@ export function effectsDialog({ title, steps = [], options, action, danger = () 
   const single = options.length === 1, waits = unchosen !== undefined, blank = waits && !single;
   $("#choice-title").textContent = title;
   list.classList.toggle("single", single);
-  list.innerHTML = effectRows(steps) + options.map((o, i) => `
+  list.innerHTML = effectRows(steps) + options.map((o, i) => {
+    const label = single ? "" : `<strong>${esc(o.label)}</strong>`;
+    const showReason = o.disabled && !single;
+    const sub = showReason ? o.reason : o.sub;
+    const detail = showReason || sub ? `<span class="sub">${esc(sub)}</span>` : "";
+    const rows = single ? effectRows(o.rows) : (o.rows || []).filter((r) => r.items.length).map(row).join("");
+    return `
     <label class="choice ${o.disabled ? "disabled" : ""}">
       <input type="radio" name="choice" value="${i}" ${i || blank ? "" : "checked"} ${o.disabled ? "disabled" : ""}>
-      <span class="choice-text">${single ? "" : `<strong>${esc(o.label)}</strong>`}
-        ${(o.disabled && !single) || o.sub ? `<span class="sub">${esc(o.disabled && !single ? o.reason : o.sub)}</span>` : ""}
-        ${single ? effectRows(o.rows) : (o.rows || []).filter((r) => r.items.length).map(row).join("")}</span>
-    </label>`).join("");
+      <span class="choice-text">${label}
+        ${detail}
+        ${rows}</span>
+    </label>`;
+  }).join("");
   const picked = () => list.querySelector("input:checked"), chosen = () => (picked() ? options[picked().value].value : undefined);
   // The reason the button waits, or null when it may confirm
   const holds = () => {
@@ -184,7 +215,12 @@ export function effectsDialog({ title, steps = [], options, action, danger = () 
     dlg.returnValue = "";
     dlg.onclose = () => {
       if (waits) setOff(ok, false);
-      resolve(dlg.returnValue === "alt" && other ? other.value : dlg.returnValue === "ok" && (!waits || picked()) ? chosen() ?? true : null);
+      if (dlg.returnValue === "alt" && other) {
+        resolve(other.value);
+        return;
+      }
+      const confirmed = dlg.returnValue === "ok" && (!waits || picked());
+      resolve(confirmed ? chosen() ?? true : null);
     };
     dlg.showModal();
     if (single && !danger(chosen())) ok.focus();   // with a choice, the focus is on it
@@ -293,7 +329,8 @@ export function openMenu(button, items) {
   menu.innerHTML = items.map((it, i) => {
     if (it.separator) return '<div class="menu-sep" role="separator"></div>';
     const hint = it.disabled && it.reason || it.hint;   // a disabled entry says why
-    const body = `${it.dot === undefined ? "" : `<span class="dot-status ${esc(it.dot)}"></span>`}<span>${esc(it.label)}</span>`
+    const status = it.dot === undefined ? "" : `<span class="dot-status ${esc(it.dot)}"></span>`;
+    const body = `${status}<span>${esc(it.label)}</span>`
       + (hint ? `<span class="menu-hint">${esc(hint)}</span>` : "");
     const attrs = `class="menu-item ${it.danger ? "danger" : ""}" role="menuitem" data-i="${i}"`;
     if (!safeHref(it.href) || it.disabled) return `<button ${attrs} ${it.disabled ? "disabled" : ""}>${body}</button>`;
@@ -338,7 +375,14 @@ document.addEventListener("keydown", (e) => {
   } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
     // The arrows move through its entries, as in the picker; Home and End go to the first and the last
     const items = $$("#menu .menu-item:not(:disabled)"), at = items.indexOf(document.activeElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : at + (e.key === "ArrowDown" ? 1 : -1);
+    let next;
+    if (e.key === "Home") {
+      next = 0;
+    } else if (e.key === "End") {
+      next = items.length - 1;
+    } else {
+      next = at + (e.key === "ArrowDown" ? 1 : -1);
+    }
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, next))]?.focus();
   }
@@ -361,14 +405,22 @@ export const GAP = '<span class="icon-gap"></span>';
 // to its catalog, else the file itself), never one of this machine once the server says it. The editor is opened on `data-file`, the real path.
 export function fileButtons(unit, aligned = true) {
   const said = esc(unit.readonly ? `View ${String(unit.file).split("/").pop()}` : `Edit ${unit.display_file || unit.file}`);
+  let settings = aligned ? GAP : "";
+  if (unit.settings.length) settings = settingsButton(unit);
   return `
   <button class="icon-btn" data-file="${esc(unit.file)}" data-tip="${said}" aria-label="${said}">${icon("file")}</button>
-  ${unit.settings.length ? settingsButton(unit) : aligned ? GAP : ""}`;
+  ${settings}`;
 }
 
 // The key that opens the settings of an add-on, a setup, a playground or the platform (`unit`: its kind and id), named after it when it has a name
-export const settingsButton = (unit) => `<button class="icon-btn" data-settings="${esc(`${unit.kind}:${unit.id}`)}" data-tip="Settings" aria-label="${
-  esc(`Settings ${unit.name || ""}`.trim())}">${icon("key")}</button>`;
+function settingsAttr({ kind, id }) {
+  const key = `${kind}:${id}`;
+  return `data-settings="${esc(key)}"`;
+}
+export function settingsButton(unit) {
+  const label = `Settings ${unit.name || ""}`.trim();
+  return `<button class="icon-btn" ${settingsAttr(unit)} data-tip="Settings" aria-label="${esc(label)}">${icon("key")}</button>`;
+}
 
 // What a row opens: nothing, a console, or the choice among several (`menu` names whose: "<kind>:<id>"). A console
 // that is down cannot be opened, and says so. An icon in its slot, with `text` the Open button of a list row, or with `named`
@@ -377,7 +429,14 @@ export function openButton(links, menu, { text = false, named = false } = {}) {
   const [link] = links;
   if (!link) return text || named ? "" : GAP;
   const cls = named || text ? "btn" : "icon-btn";
-  const face = named ? `${icon("external")}Open ${esc(link.label)}` : text ? "Open" : icon("external");
+  let face;
+  if (named) {
+    face = `${icon("external")}Open ${esc(link.label)}`;
+  } else if (text) {
+    face = "Open";
+  } else {
+    face = icon("external");
+  }
   if (links.length > 1) return `<button class="${cls}" data-open="${esc(menu)}" data-tip="Open" aria-label="Open" aria-haspopup="true">${text ? face + icon("chevron") : face}</button>`;
   return link.up
     ? `<a class="${cls}" href="${esc(safeHref(link.url))}" target="_blank" rel="noopener" data-tip="Open ${esc(link.label)}" aria-label="Open ${esc(link.label)}">${face}</a>`
@@ -394,7 +453,9 @@ export const onKnown = () => !store.state.blind || !!store.state.docker.error;
 
 // While only Docker does not answer, what is on keeps its ring: it starts with the platform
 export const stateDot = (state) => {
-  const key = !dockerDown() ? state.key : onKnown() && state.key === "stopped" ? "stopped" : "";
+  const dockerUnknown = dockerDown();
+  const showState = !dockerUnknown || (state.key === "stopped" && onKnown());
+  const key = showState ? state.key : "";
   return `<span class="dot-status ${esc(key)}"></span>`;
 };
 
@@ -405,7 +466,7 @@ export const unopened = (link) => (dockerDown() ? store.state.wait : `${link.lab
 // consoles of one port read apart (":8085/next", ":8085")
 function whereOf(link) {
   let path = "";
-  try { path = new URL(link.url).pathname.replace(/\/+$/, ""); } catch { /* no address: its port alone */ }
+  try { path = trimSlashes(new URL(link.url).pathname); } catch { /* no address: its port alone */ }
   return `:${link.port}${path}`;
 }
 
@@ -521,8 +582,15 @@ const tooLong = (line) => line.length > LINE && /\s/.test(line);
 const COLUMNS = ["Running", "Saved"];
 const chipHtml = (code, older = false) => `<code class="chip${older ? " older" : ""}">${esc(code)}</code>${older ? '<span class="sr-only"> (older)</span>' : ""}`;
 const partHtml = (part) => (typeof part === "string" ? `<span>${esc(part)}</span>` : chipHtml(part.code));
-const partSaid = (parts, columns = COLUMNS) => parts.map((part) => (typeof part === "string" ? part : part.lead
-  || (part.versions ? `${columns[0]} ${part.versions.running}, ${columns[1].toLowerCase()} ${part.versions.saved}${part.versions.older ? " (older)" : ""}` : part.who || part.code))).join(" ");
+function partSaid(parts, columns = COLUMNS) {
+  return parts.map((part) => {
+    if (typeof part === "string") return part;
+    if (part.lead) return part.lead;
+    if (!part.versions) return part.who || part.code;
+    const { running, saved, older } = part.versions;
+    return `${columns[0]} ${running}, ${columns[1].toLowerCase()} ${saved}${older ? " (older)" : ""}`;
+  }).join(" ");
+}
 // A line: whom it is about (or the subject of its row, `subject`), then what it says: two versions in their columns, or its words and
 // chips across them. Words that lead it (`{lead}`: "Settings changed", "Uses") stand muted in a column of their own, and the parts after
 // them wrap under their first one (`.pop-chips`), never under the leading words (under them, after whom the line is about, where the
@@ -531,24 +599,34 @@ const lineHtml = (parts, subject = "", columns = COLUMNS) => {
   const who = parts.find((part) => part?.who), rest = parts.filter((part) => part !== who), versions = rest.find((part) => part?.versions);
   // The components a line is about, one to a line (a list of names joined by commas, as the server says them)
   const names = (text) => text.split(", ").map((name) => `<span>${esc(name)}</span>`).join("");
-  const first = subject ? `<span class="pop-subject pop-who">${names(subject)}</span>` : who ? `<span class="pop-who">${names(who.who)}</span>` : "";
-  const what = versions ? `<span class="pop-pairs"><span class="pop-run" data-cap="${esc(columns[0])}">${chipHtml(versions.versions.running)}</span> <span class="pop-saved" data-cap="${esc(columns[1])}">${chipHtml(versions.versions.saved, versions.versions.older)}</span></span>`
-    : rest[0]?.lead ? `<span class="pop-what"><span class="pop-lead">${esc(rest[0].lead)}</span> <span class="pop-chips">${rest.slice(1).map(partHtml).join(" ")}</span></span>`
-    : `<span class="pop-what">${rest.map(partHtml).join(" ")}</span>`;
+  let first = "";
+  if (subject) first = `<span class="pop-subject pop-who">${names(subject)}</span>`;
+  else if (who) first = `<span class="pop-who">${names(who.who)}</span>`;
+  let what;
+  if (versions) {
+    const { running, saved, older } = versions.versions;
+    what = `<span class="pop-pairs"><span class="pop-run" data-cap="${esc(columns[0])}">${chipHtml(running)}</span> <span class="pop-saved" data-cap="${esc(columns[1])}">${chipHtml(saved, older)}</span></span>`;
+  } else if (rest[0]?.lead) {
+    what = `<span class="pop-what"><span class="pop-lead">${esc(rest[0].lead)}</span> <span class="pop-chips">${rest.slice(1).map(partHtml).join(" ")}</span></span>`;
+  } else {
+    what = `<span class="pop-what">${rest.map(partHtml).join(" ")}</span>`;
+  }
   return `<span class="pop-line">${first}${first ? " " : ""}${what}</span>`;
 };
 // A row: its subject on the line of its cause when it has one line about all of it, else over its lines, which say whom each is about
 const rowHtml = (row, columns = COLUMNS) => {
   const alone = row.subject && row.lines.length === 1 && !row.lines[0].some((part) => part?.who);
   if (alone) return `<span class="pop-row">${lineHtml(row.lines[0], row.subject, columns)}</span>`;
-  return `<span class="pop-row">${row.subject ? `<span class="pop-subject pop-head">${esc(row.subject)}</span>` : ""}${row.lines.map((line) => lineHtml(line, "", columns)).join("")}</span>`;
+  return `<span class="pop-row">${row.subject ? '<span class="pop-subject pop-head">' + esc(row.subject) + "</span>" : ""}${row.lines.map((line) => lineHtml(line, "", columns)).join("")}</span>`;
 };
 
 // A card from lines of text: the first its title when `title` says so, then its sentence when there is one (no hairline: a term and what
 // it means), else each other one a row; one long line is its sentence
-const cardOf = (lines, title) => (lines.length === 1 ? { text: lines[0], rows: [] }
-  : title && lines.length === 2 ? { title: lines[0], text: lines[1], rows: [] }
-  : { title: title ? lines[0] : "", rows: (title ? lines.slice(1) : lines).map((one) => ({ lines: [[one]] })) });
+const cardOf = (lines, title) => {
+  if (lines.length === 1) return { text: lines[0], rows: [] };
+  if (title && lines.length === 2) return { title: lines[0], text: lines[1], rows: [] };
+  return { title: title ? lines[0] : "", rows: (title ? lines.slice(1) : lines).map((one) => ({ lines: [[one]] })) };
+};
 
 // What a card says to a screen reader: its sentences, in order
 const cardSaid = (card) => [card.title, card.text, ...(card.rows || []).map((row) => [row.subject, row.lines.map((line) => partSaid(line, card.columns)).join(". ")].filter(Boolean).join(": ")), card.foot]
@@ -557,32 +635,60 @@ const cardSaid = (card) => [card.title, card.text, ...(card.rows || []).map((row
 // The inside of a popover, which the bubble of a control that acts on a click shows too. Its body scrolls when the card is taller than the
 // window allows: the card itself keeps its arrow and the bridge to its button, outside its box. A card may end with one button that leads
 // somewhere (`action`: {label, href}, or {label, attrs} for a button that the page's own handler answers): a link the pointer reaches, and the keyboard after its badge, which keeps the card open meanwhile.
-export const cardHtml = (card) => `<span class="pop-body"><span class="pop-title">${esc(card.title || "")}</span>${card.text ? `<span class="pop-text">${esc(card.text)}</span>` : ""}${
-  card.rows?.length ? `<span class="pop-rows">${card.rows.map((row) => rowHtml(row, card.columns || COLUMNS)).join("")}</span>` : ""}${card.foot ? `<span class="pop-foot">${esc(card.foot)}</span>` : ""}${
-  card.action ? (card.action.attrs ? `<button type="button" class="btn" ${card.action.attrs}>${esc(card.action.label)}</button>`
-    : `<a class="btn" href="${esc(card.action.href)}">${esc(card.action.label)}</a>`) : ""}</span>`;
+function cardAction(action) {
+  if (!action) return "";
+  const label = esc(action.label);
+  return action.attrs ? `<button type="button" class="btn" ${action.attrs}>${label}</button>`
+    : `<a class="btn" href="${esc(action.href)}">${label}</a>`;
+}
+
+export function cardHtml(card) {
+  const title = esc(card.title || "");
+  const text = card.text ? `<span class="pop-text">${esc(card.text)}</span>` : "";
+  const rows = card.rows?.length ? `<span class="pop-rows">${card.rows.map((row) => rowHtml(row, card.columns || COLUMNS)).join("")}</span>` : "";
+  const foot = card.foot ? `<span class="pop-foot">${esc(card.foot)}</span>` : "";
+  return `<span class="pop-body"><span class="pop-title">${title}</span>${text}${rows}${foot}${cardAction(card.action)}</span>`;
+}
 
 // Whether lines are said by a popover: more than one, or one too long for a tooltip
 const popover = (lines) => lines.length > 1 || tooLong(String(lines[0] ?? ""));
 
+const tooltipCard = (lines, title) => popover(lines) ? cardOf(lines, title) : null;
+
+// A card titled with the name of its control is said once: the name, then the rest of the card.
+function tooltipWords(lines, card, label) {
+  if (!lines) return cardSaid(label && card.title === label ? { ...card, title: "" } : card);
+  const heard = label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
+  return heard.map((one, i) => (i < heard.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
+}
+
 // `short`: the button is named by its label alone and the explanation is its description (a column's head, which every cell of
 // the column would otherwise repeat).
 export function tipHtml(inner, line, cls = "", label = "", { title = true, said = "", short = false } = {}) {
-  const lines = typeof line === "object" && !Array.isArray(line) ? null : [].concat(line);
-  const card = lines ? (popover(lines) ? cardOf(lines, title) : null) : line;
-  // A card titled with the name of its control is said once: the name, then the rest of the card
-  const told = lines && label && lines.length > 1 && lines[0] === label ? lines.slice(1) : lines;
-  const words = said || (told ? told.map((one, i) => (i < told.length - 1 ? one.replace(/\.$/, "") : one)).join(". ")
-    : cardSaid(label && card.title === label ? { ...card, title: "" } : card));
-  const bubble = card ? `<span class="tip-card" role="tooltip"${card.action ? "" : ' aria-hidden="true"'}>${cardHtml(card)}</span>`
+  const lines = typeof line === "object" && !Array.isArray(line) ? null : [line].flat();
+  const card = lines ? tooltipCard(lines, title) : line;
+  const words = said || tooltipWords(lines, card, label);
+  const decorative = card?.action ? "" : ' aria-hidden="true"';
+  const bubble = card ? `<span class="tip-card" role="tooltip"${decorative}>${cardHtml(card)}</span>`
     : `<span class="tip-text" role="tooltip" aria-hidden="true"><span>${esc(lines[0])}</span></span>`;
-  const names = short ? `aria-label="${esc(label)}" aria-description="${esc(words)}"` : `aria-label="${esc(label ? `${label}: ${words}` : words)}"`;
+  let names;
+  if (short) {
+    names = `aria-label="${esc(label)}" aria-description="${esc(words)}"`;
+  } else {
+    const accessibleName = label ? `${label}: ${words}` : words;
+    names = `aria-label="${esc(accessibleName)}"`;
+  }
   return `<span class="tip"><button type="button" class="tip-btn ${cls}" ${names}>${inner}</button>${bubble}</span>`;
 }
 
 // The attributes of a control that acts on a click and is explained by the one bubble of the page (`data-tip`): a line, or a card
 // (`data-tip-card`, the card as JSON) that the bubble draws as a popover. `data-tip` is what a screen reader hears of it.
-export const tipAttrs = (said, card = null) => (said || card ? ` data-tip="${esc(said || cardSaid(card))}"${card ? ` data-tip-card="${esc(JSON.stringify(card))}"` : ""}` : "");
+export function tipAttrs(said, card = null) {
+  if (!said && !card) return "";
+  const label = esc(said || cardSaid(card));
+  const detail = card ? ` data-tip-card="${esc(JSON.stringify(card))}"` : "";
+  return ` data-tip="${label}"${detail}`;
+}
 
 // What one cause of a note says, as the parts of a line (the server's `causes`). What differs from what is saved (reasons.causes): `who`,
 // the services it is about when they are not all of its owner's, then what changed (or that it is not created yet), versions and
@@ -596,18 +702,20 @@ const chips = (names) => {
 };
 function causeLine(cause) {
   const who = cause.services?.length ? [{ who: cause.services.join(", ") }] : [];
-  if (cause.kind === "tag") {
-    return cause.saved ? [...who, { versions: { running: cause.running, saved: cause.saved, older: !!cause.older } }] : [...who, "Another image is saved"];
+  switch (cause.kind) {
+    case "tag":
+      return cause.saved ? [...who, { versions: { running: cause.running, saved: cause.saved, older: !!cause.older } }]
+        : [...who, "Another image is saved"];
+    case "image": return cause.built ? [...who, "Image built again"] : [...who, "Image", { code: cause.tag }, "changed"];
+    case "settings": return [...who, { lead: "Settings changed" }, ...chips(cause.settings)];
+    case "absent": return [...who, "Not created yet"];
+    case "switch": return [...who, { versions: { running: cause.have, saved: cause.to, older: !!cause.older } }];
+    case "needs": return [{ who: cause.name }, { code: cause.version }, ...(/\d/.test(cause.version) ? ["or later"] : [])];
+    case "unset": return chips(cause.settings);
+    case "license": return [{ lead: "Uses" }, cause.features.join(", ")];
+    case "catalog": return [catalogNeed(cause).line];
+    default: return [...who, "Configuration changed"];
   }
-  if (cause.kind === "image") return cause.built ? [...who, "Image built again"] : [...who, "Image", { code: cause.tag }, "changed"];
-  if (cause.kind === "settings") return [...who, { lead: "Settings changed" }, ...chips(cause.settings)];
-  if (cause.kind === "absent") return [...who, "Not created yet"];
-  if (cause.kind === "switch") return [...who, { versions: { running: cause.have, saved: cause.to, older: !!cause.older } }];
-  if (cause.kind === "needs") return [{ who: cause.name }, { code: cause.version }, ...(/\d/.test(cause.version) ? ["or later"] : [])];
-  if (cause.kind === "unset") return chips(cause.settings);
-  if (cause.kind === "license") return [{ lead: "Uses" }, cause.features.join(", ")];
-  if (cause.kind === "catalog") return [catalogNeed(cause).line];
-  return [...who, "Configuration changed"];
 }
 
 // What blocks an item is a line for each reason it was refused, three at most, then how many more
@@ -640,12 +748,15 @@ const several = (causes) => new Set(causes.flatMap((cause) => cause.services || 
 // is not created yet, it creates
 const applies = (them, causes) => {
   const made = causes.some((cause) => cause.kind === "absent"), again = causes.some((cause) => cause.kind !== "absent");
-  return `Apply ${made ? (again ? "restarts or creates" : "creates") : "restarts"} ${them} with what is saved${causes.some((cause) => cause.older) ? ", older versions included" : ""}.`;
+  let operation = "restarts";
+  if (made) operation = again ? "restarts or creates" : "creates";
+  const versions = causes.some((cause) => cause.older) ? ", older versions included" : "";
+  return `Apply ${operation} ${them} with what is saved${versions}.`;
 };
 
 // The card of what differs from what is saved, for a row: its causes
-const rowCard = (causes) => ({ title: "Differs from what is saved", rows: [{ lines: causes.map(causeLine) }],
-  foot: applies(several(causes) ? "them" : "it", causes) });
+const rowCard = (causes) => causes.length ? ({ title: "Differs from what is saved", rows: [{ lines: causes.map(causeLine) }],
+  foot: applies(several(causes) ? "them" : "it", causes) }) : null;
 
 // The card of what keeps an item from starting, from the causes of its note: the versions it needs, the settings it lacks, what of
 // the license it uses; its foot is where it is fixed, which the badge leads to
@@ -653,7 +764,11 @@ const rowCard = (causes) => ({ title: "Differs from what is saved", rows: [{ lin
 // catalog; a missing catalog is mended by the note itself, which leads to it: no foot. A kind this page does not know says none.
 const FOOT = { needs: ["Choose it on the Images page.", "Choose them on the Images page."], unset: ["Set it in its settings.", "Set them in its settings."],
   license: ["Set a license in the license form."], catalog: [""], switch: [""],
-  blocked: [(cause) => (cause.folder ? "Change it in your catalog." : cause.owner ? `Ask the owner of ${cause.owner} to change it.` : "Ask the owner to change it.")] };
+  blocked: [(cause) => {
+    if (cause.folder) return "Change it in your catalog.";
+    if (cause.owner) return `Ask the owner of ${cause.owner} to change it.`;
+    return "Ask the owner to change it.";
+  }] };
 // The feet of a kind, by its own name: a kind the server writes is a word, never a property every object has ("constructor")
 const feetOf = (kind) => (Object.hasOwn(FOOT, kind) ? FOOT[kind] : null);
 const footOf = ([first, ...others]) => {
@@ -686,9 +801,9 @@ export function behindWhy({ behind }) {
 // in the words of a sentence. `more`: lines the card says after its causes, of what the badge stands in front of (a newer version of a
 // product, which its Status would say otherwise).
 export function applyBadge(reason, causes = null, more = []) {
-  const found = Array.isArray(causes) && causes.length ? rowCard(causes) : causes && !Array.isArray(causes) ? causes : null;
+  const found = Array.isArray(causes) ? rowCard(causes) : causes || null;
   const card = found && more.length ? { ...found, rows: [...found.rows, { lines: more }] } : found;
-  const reasons = [...[].concat(reason).filter(Boolean), ...(card ? more.map((line) => partSaid(line)) : [])];
+  const reasons = [...[reason].flat().filter(Boolean), ...(card ? more.map((line) => partSaid(line)) : [])];
   const said = reasons.map((one, i, all) => (i < all.length - 1 ? one.replace(/\.$/, "") : one)).join(". ");
   return tipHtml(`Apply needed${icon("info")}`, card || (reasons.length ? reasons : "Differs from what is saved"), "pill warn", "Apply needed", { said, title: false });
 }
@@ -723,12 +838,12 @@ let floatingFor = null;   // the control the bubble shows for
 // order of the top layer is the order the dialogs were opened in, which the document does not know (a confirmation of index.html opened over
 // a dialog made later would hide it). A control the person can reach is always in the top one; the dialog on top (topDialog) is for one that is in none.
 function hostFloat(el) {
-  const host = el.closest("dialog[open]") || topDialog() || document.body;
+  const host = el.closest("dialog[open]:not([data-inline-dialog])") || topDialog() || document.body;
   if (floating.parentElement !== host) host.append(floating);
 }
 function showFloat(el) {
   // A text cut says itself whole; one that is not has nothing to add, and what it is in says its own (a console that is down, why)
-  if (el.hasAttribute("data-tip-cut") && el.scrollWidth <= el.clientWidth) {
+  if (el.dataset.tipCut !== undefined && el.scrollWidth <= el.clientWidth) {
     const outer = el.parentElement?.closest("[data-tip]");
     if (outer) showFloat(outer);
     return;
@@ -736,7 +851,7 @@ function showFloat(el) {
   // The name of an item of the menu, while only its icon shows. An entry that says more than its name (`data-tip`) says that otherwise, and
   // its name, in `data-tip-collapsed`, while only its icon shows.
   const collapsed = document.body.classList.contains("nav-collapsed");
-  if (el.hasAttribute("data-tip-collapsed") && !collapsed && !el.dataset.tipCollapsed) return;
+  if (el.dataset.tipCollapsed !== undefined && !collapsed && !el.dataset.tipCollapsed) return;
   const said = (collapsed && el.dataset.tipCollapsed) || el.dataset.tip;
   if (!floating) {
     floating = document.createElement("span");
@@ -858,12 +973,17 @@ export function noteBadge(x) {
   const look = `pill note ${x.note_tone || ""}`.trim(), more = x.note_title && x.note_title !== x.note ? x.note_title : "";
   // What it says beyond its label: a card of its causes (the versions it needs, the settings it lacks), a sentence under its label
   // when it is long, else one line
-  const card = x.note_causes?.length ? needCard(x) : tooLong(more) ? { title: x.note, text: more } : null;
+  let card = null;
+  if (x.note_causes?.length) {
+    card = needCard(x);
+  } else if (tooLong(more)) {
+    card = { title: x.note, text: more };
+  }
   const words = `<span class="pill-text">${esc(x.note)}</span>`, tip = tipAttrs(more, card), go = `${words}${icon("arrow-right")}`;
   if (x.note_target) return `<a class="${look}" href="${esc(hrefOf(x.note_target))}"${tip}>${go}</a>`;
   if (x.note_file) return `<button type="button" class="${look}" ${LICENSE_FORM}${tip}>${go}</button>`;
   // Settings without a value: its own settings take them
-  if (x.note_causes?.[0]?.kind === "unset") return `<button type="button" class="${look}" data-settings="${esc(`${x.kind}:${x.id}`)}"${tip}>${go}</button>`;
+  if (x.note_causes?.[0]?.kind === "unset") return `<button type="button" class="${look}" ${settingsAttr(x)}${tip}>${go}</button>`;
   // A card without a sentence of the server's says its lines, not its title again: the note is the label already
   return more || card ? tipHtml(`${words}${icon("info")}`, card || more, look, x.note, { said: more || cardSaid({ ...card, title: "" }) }) : `<span class="${look}">${words}</span>`;
 }
@@ -878,7 +998,7 @@ export function blockerButton(x, fix = "") {
   let action = null;
   if (x.note_target) action = { label: "Open", href: hrefOf(x.note_target) };
   else if (x.note_file) action = { label: "Add a license", attrs: LICENSE_FORM };
-  else if (x.note_causes?.[0]?.kind === "unset") action = { label: "Open settings", attrs: `data-settings="${esc(`${x.kind}:${x.id}`)}"` };
+  else if (x.note_causes?.[0]?.kind === "unset") action = { label: "Open settings", attrs: settingsAttr(x) };
   else if (fix) action = { label: "Fix it", attrs: `data-fix="${esc(fix)}"` };
   // The causes say what the explanation would repeat (the settings it lacks, the versions it needs)
   const card = { ...causes, title: x.note, text: causes ? "" : more, rows: causes?.rows || [], action };
@@ -892,7 +1012,7 @@ export function originLink(item) {
   const origin = item?.origin;
   if (!origin?.name) return "";
   return `<a class="name-link" href="${esc(hrefOf({ kind: "catalog", id: origin.id }))}">${esc(origin.name)}</a>${
-    origin.version ? ` <span class="muted">${esc(origin.version)}</span>` : ""}`;
+    origin.version ? ' <span class="muted">' + esc(origin.version) + "</span>" : ""}`;
 }
 
 // A service's version, as text: the tag its container runs, else the one saved, without the system it is built on (as every page says a
@@ -906,8 +1026,16 @@ export function containerActions(name, service, { attribute = "data-act" } = {})
     st.running ? "stop" : !seed && service.on && st.key !== "done" && "start"];
   return actions.map((act) => {
     if (!act) return GAP;
-    const label = act === "logs" ? "Logs" : act === "restart" ? "Restart" : act === "start" ? "Start" : "Stop";
-    const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`)}"`;
+    let label = "Stop";
+    if (act === "logs") {
+      label = "Logs";
+    } else if (act === "restart") {
+      label = "Restart";
+    } else if (act === "start") {
+      label = "Start";
+    }
+    const description = act === "logs" ? `Logs of ${service.label}` : `${label} ${service.label}`;
+    const attrs = `${attribute}="${act}" data-tip="${label}" aria-label="${esc(description)}"`;
     if (act === "logs") return `<button class="icon-btn" ${attrs}>${icon("logs")}</button>`;
     return actionButton({ key, verb: act === "restart" ? act : ["stop", "start"], icon: act === "start" ? "play" : act,
       cls: "icon-btn", attrs: `data-busy${act === "start" ? "" : '="name"'} ${attrs}` });
@@ -920,7 +1048,9 @@ export function containerActions(name, service, { attribute = "data-act" } = {})
 function inLab(name, service) {
   if (!store.platforms.length) return "";
   const inside = service.ports.map((port) => service.targets?.[port]).filter(Boolean);
-  return inside.length ? ` data-tip="In the lab: ${esc(inside.map((port) => `${name}:${port}`).join(", "))}"` : "";
+  if (!inside.length) return "";
+  const endpoints = inside.map((port) => `${name}:${port}`).join(", ");
+  return ` data-tip="In the lab: ${esc(endpoints)}"`;
 }
 
 // A service's version and the ports it publishes, as the Stack and a detail show them. The version is the one its
@@ -931,15 +1061,19 @@ export function serviceCells(name) {
   const saved = service.running_tag && service.running_tag !== service.tag ? `${service.tag} is saved` : "";
   return `<span class="s-version" data-tip="${esc(saved || service.image)}">${service.built
     ? '<span class="muted">local build</span>' : esc(serviceVersion(service))}</span>
-  <span class="s-ports"${inLab(name, service)}>${service.ports.map((port) => `<span>${esc(port)}</span>`).join("")}</span>`;
+  <span class="s-ports"${inLab(name, service)}>${service.ports.map((port) => "<span>" + esc(port) + "</span>").join("")}</span>`;
 }
 
 // NOTICE: a fact about the lab as a whole, in a slim callout above the page (the banner): its icon in its tone (warn, err, info, calm),
 // its headline, a short summary (HTML: a popover may explain it), its action at the right. `title` and `text` are HTML the caller
 // escaped.
 const NOTICE_ICON = { warn: "alert", err: "alert", calm: "info" };
-export const noticeHtml = ({ tone = "warn", title, text = "", action = "" }) => `<div class="notice ${tone}">${icon(NOTICE_ICON[tone]).replace("<svg", '<svg class="notice-icon"')}<p class="notice-body"><strong class="notice-title">${title}</strong>${
-  text ? `<span class="notice-text">${text}</span>` : ""}</p>${action ? `<span class="notice-actions">${action}</span>` : ""}</div>`;
+export function noticeHtml({ tone = "warn", title, text = "", action = "" }) {
+  const mark = icon(NOTICE_ICON[tone]).replace("<svg", '<svg class="notice-icon"');
+  const details = text ? `<span class="notice-text">${text}</span>` : "";
+  const controls = action ? `<span class="notice-actions">${action}</span>` : "";
+  return `<div class="notice ${tone}">${mark}<p class="notice-body"><strong class="notice-title">${title}</strong>${details}</p>${controls}</div>`;
+}
 
 // STATE: what something is doing, in one component wherever a line says it (a product, an environment's gateway, an account, an
 // item of the catalog): its dot (`dot`, a key of .dot-status: running, starting, stopping, stopped, off, issue, warn, or "" for what is
@@ -961,7 +1095,7 @@ export const serviceOpen = (name) => openButton(store.state.links.filter((l) => 
 // A bar for what store.progress(key) measures, next to its spinner or its state. Its markup never changes: the
 // element survives a refresh, and its width glides from one value to the next.
 export function progressBar(key) {
-  return `<span class="progress" data-progress="${esc(key)}" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden><span></span></span>`;
+  return `<span class="progress" data-progress="${esc(key)}" hidden><progress class="sr-only" max="100" aria-label="Progress"></progress><span aria-hidden="true"></span></span>`;
 }
 
 // Sets every bar under `root`: hidden while nothing is measured; and the latest line of the running job where a page
@@ -971,8 +1105,8 @@ export function paintProgress(root = document) {
   for (const bar of $$("[data-progress]", root)) {
     const value = store.progress(bar.dataset.progress), percent = (value || 0) * 100;
     bar.hidden = value === null;
-    bar.setAttribute("aria-valuenow", Math.round(percent));
-    bar.firstElementChild.style.width = `${percent}%`;
+    $("progress", bar).setAttribute("value", String(Math.round(percent)));
+    $("span", bar).style.width = `${percent}%`;
   }
   for (const line of $$("[data-job-line]", root)) line.textContent = store.running()?.detail || "";
 }
@@ -1013,7 +1147,7 @@ export function contentStatus(state, { kind = "", items = 0 } = {}) {
     return block("downloading", `<span class="loading"><span class="spinner"></span>${word}</span>${progressBar("content")}`);
   }
   if (content.key === "failed" && !onPage) {
-    return block("failed", `${content.line ? `<span>${esc(content.line)}</span>` : ""}${contentButton("retry", retryOf(state), "Try again")}`);
+    return block("failed", `${content.line ? "<span>" + esc(content.line) + "</span>" : ""}${contentButton("retry", retryOf(state), "Try again")}`);
   }
   if (content.key === "none") return block("none", `<span>${NO_CATALOG}</span>${offerOf(content, onPage)}`);
   if (content.key === "ready" && !items && !onPage) return block("ready", NOTHING[kind]);
@@ -1058,7 +1192,7 @@ function adopt(b) {
   b._off = b.disabled || b.getAttribute("aria-disabled") === "true";
   b._tip = b.dataset.tip || "";
   b._why = b._off ? b.dataset.why || "" : "";
-  b.removeAttribute("data-why");
+  delete b.dataset.why;
   b.disabled = false;
   showOff(b);
 }
@@ -1164,18 +1298,19 @@ let arrived = null;   // the last job that ended and was seen there since: what 
 // soft fill that grows, the verb and how far it is), which says at the end how it went ("✓ Start"), and back onto
 // its face, which then says what it offers now ("Stop").
 export function actionButton({ key, verb = "", label = "", icon: glyph = "", cls = "", attrs = "" }) {
-  const verbs = [].concat(verb).filter(Boolean).join(" "), first = verbs.split(" ")[0];
+  const verbs = [verb].flat().filter(Boolean).join(" "), first = verbs.split(" ")[0];
   const base = /\bicon-btn\b/.test(cls) ? "pbtn" : "btn pbtn", words = first ? ing(first) : "";
   // The working face is as wide as the longest it says of its verb: the verb with "…", and at 100% when its job is
   // measured, so that it does not move as the job goes on. At rest the button has the size of its face: it takes the
   // width of its working face only while it works (components.css).
   const measured = verbs.split(" ").some((v) => MEASURED.has(v));
-  const sizes = !words ? "" : `data-wait="${esc(words)}…"${measured ? ` data-size="${esc(words)} 100%"` : ""}`;
-  const face = `${glyph ? icon(glyph) : ""}${label ? `<span>${esc(label)}</span>` : ""}`;
-  return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ` data-act-verb="${esc(verbs)}"` : ""} ${attrs}>`
+  const maximum = measured ? ` data-size="${esc(words)} 100%"` : "";
+  const sizes = words ? `data-wait="${esc(words)}…"${maximum}` : "";
+  const face = `${glyph ? icon(glyph) : ""}${label ? "<span>" + esc(label) + "</span>" : ""}`;
+  return `<button class="${base} ${cls}" data-act-for="${esc(key)}"${verbs ? ' data-act-verb="' + esc(verbs) + '"' : ""} ${attrs}>`
     + `<span class="pbtn-wrap"><span class="pbtn-face">${face}</span>`
     + `<span class="pbtn-side" aria-hidden="true"><span class="pbtn-fill"></span><span class="pbtn-text" ${sizes}>`
-    + `<span><span class="spinner"></span><span class="pbtn-mark"></span><span>${words ? `${esc(words)}…` : ""}</span></span>`
+    + `<span><span class="spinner"></span><span class="pbtn-mark"></span><span>${words ? esc(words) + "…" : ""}</span></span>`
     + `</span></span></span></button>`;
 }
 
@@ -1274,27 +1409,32 @@ function there(job) {
 function settle() {
   const job = store.state?.job;
   if (!job) return lost();
-  if (job.done && job.id !== arrived && there(job)) arrived = job.id;
-  // A job first seen once it ended, what it acts on still on its way (the page loaded meanwhile), is followed as well
-  if (!job.done || (job.ok && job.id !== arrived)) follow(job);
-  for (const [id, f] of followed) {
-    const { key, verb } = f;
-    if (job.id !== id) {
-      if (!job.done) followed.delete(id);
-    } else if (!job.done) {
-      f.seen = true;
-    } else if (!job.ok || arrived === id) {
-      followed.delete(id);
-      if (job.error === "Canceled") continue;
-      const ok = job.ok && store.unit(key)?.state.key !== "issue";
-      // 100% only when the job got all the way: not when something else it started is still on its way (the gateway
-      // an add-on restarts), nor when what it waits for will not get there (the server stopped measuring it)
-      record(key, verb, ok, ok && MEASURED.has(verb) && (job.progress ?? 1) >= 1 ? FULL : 0, f.title);
-    } else {
-      // It ended well, what it moved is still on its way: a Lab UI that restarts now interrupts nothing
-      f.seen = false;
-    }
+  if (!job.done) return followCurrent(job);
+  if (job.id !== arrived && there(job)) arrived = job.id;
+  // An ended job can still be settling when the page first sees it.
+  if (job.ok && job.id !== arrived) follow(job);
+  const watched = followed.get(job.id);
+  if (!watched) return;
+  if (job.ok && job.id !== arrived) {
+    watched.seen = false;
+    return;
   }
+  followed.delete(job.id);
+  if (job.error !== "Canceled") recordCompleted(job, watched);
+}
+
+function followCurrent(job) {
+  follow(job);
+  for (const id of followed.keys()) if (id !== job.id) followed.delete(id);
+  const watched = followed.get(job.id);
+  if (watched) watched.seen = true;
+}
+
+function recordCompleted(job, { key, verb, title }) {
+  const ok = job.ok && store.unit(key)?.state.key !== "issue";
+  // Only a completed action that reached its progress target shows 100% before returning to its normal face.
+  const full = ok && MEASURED.has(verb) && (job.progress ?? 1) >= 1 ? FULL : 0;
+  record(key, verb, ok, full, title);
 }
 
 // The jobs followed that the state no longer has: the Lab UI restarted meanwhile. Those seen running and not
@@ -1336,14 +1476,14 @@ function paint(b, { act, flash: ended }) {
     // A new action fills from nothing, not from where the last one on this button ended
     fill.style.transition = "none";
     fill.style.width = "0";
-    void fill.offsetWidth;
+    fill.getBoundingClientRect();
     fill.style.transition = "";
   }
   b.classList.toggle("busy", !!act);
   b.classList.toggle("said", !act && !!ended);
   if (!up && was) {
     showOff(b);
-    if (b.hasAttribute("data-busy")) waitOn(b, busyWait(b));
+    if (b.dataset.busy !== undefined) waitOn(b, busyWait(b));
   }
   const aria = [[b, "aria-busy", act], [face, "aria-hidden", up], [side, "aria-hidden", !up]];
   for (const [el, name, on] of aria) {
@@ -1352,13 +1492,21 @@ function paint(b, { act, flash: ended }) {
   }
   if (up) b.setAttribute("aria-disabled", "true");
   if (act) {
-    const measured = act.progress !== null && act.progress !== undefined;
-    const percent = Math.round((act.progress || 0) * 100);
-    b.dataset.tip = act.title;
-    b.classList.toggle("measured", measured);
-    fill.style.width = measured ? `${percent}%` : "";
-    $(".pbtn-text > span > :last-child", side).textContent = measured ? `${ing(act.verb)} ${percent}%` : `${ing(act.verb)}…`;
+    paintWorking(b, side, fill, act);
   }
+  paintOutcome(b, side, act, ended);
+}
+
+function paintWorking(b, side, fill, act) {
+  const measured = act.progress !== null && act.progress !== undefined;
+  const percent = Math.round((act.progress || 0) * 100);
+  b.dataset.tip = act.title;
+  b.classList.toggle("measured", measured);
+  fill.style.width = measured ? `${percent}%` : "";
+  $(".pbtn-text > span > :last-child", side).textContent = measured ? `${ing(act.verb)} ${percent}%` : `${ing(act.verb)}…`;
+}
+
+function paintOutcome(b, side, act, ended) {
   const said = act || !ended ? "" : `${ended.mark}|${ended.word}`;
   if (b._said === said) return;
   const leaving = !said && !act && !!b._said;
@@ -1371,7 +1519,7 @@ function paint(b, { act, flash: ended }) {
     $(".pbtn-text > span > :last-child", side).textContent = ended.word;
   } else if (leaving) {
     // Its face fades back while the working face still says how it went, then the working face is made ready for the next action
-    const swap = parseFloat(getComputedStyle(b).getPropertyValue("--swap")) * 1000 || 0;
+    const swap = Number.parseFloat(getComputedStyle(b).getPropertyValue("--swap")) * 1000 || 0;
     b.classList.add("leaving");
     b._leave = setTimeout(() => unsay(b), swap);
   } else unsay(b);
@@ -1403,14 +1551,14 @@ export function paintActions(root = document) {
     b.classList.add("still");
     paint(b, shown.get(id) || look);
   }
-  if (fresh.length) void document.body.offsetWidth;   // the browser takes these looks as the ones they move from
+  if (fresh.length) document.body.getBoundingClientRect();   // the browser takes these looks as the ones they move from
   for (const { b, id, look } of buttons) {
     b.classList.remove("still");
     paint(b, look);
     shown.set(id, look);
   }
   // Painted whole, the page tells which keys are still drawn: one that comes back later starts from what it is then
-  if (root === document) for (const id of [...shown.keys()]) if (!buttons.some((x) => x.id === id)) shown.delete(id);
+  if (root === document) for (const id of shown.keys()) if (!buttons.some((x) => x.id === id)) shown.delete(id);
 }
 
 
@@ -1458,7 +1606,11 @@ document.addEventListener("keydown", (e) => {
   if (!radio || !(e.key in STEPS || e.key === "Home" || e.key === "End")) return;
   e.preventDefault();
   const group = radio.closest(".segmented"), radios = $$(`:is(${CHOICE}):not(:disabled)`, group), n = radios.length;
-  const next = radios[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (radios.indexOf(radio) + STEPS[e.key] + n) % n];
+  let index;
+  if (e.key === "Home") index = 0;
+  else if (e.key === "End") index = n - 1;
+  else index = (radios.indexOf(radio) + STEPS[e.key] + n) % n;
+  const next = radios[index];
   if (!next || next === radio) return;
   next.focus();
   if (radio.getAttribute("role") === "tab") return;   // a tab opens its panel with Enter or Space: a UI is not loaded on the way
@@ -1476,7 +1628,8 @@ document.addEventListener("keydown", (e) => {
 // (setHTML): a change rewrites its own child, and the others keep the focus, the hover and an open menu.
 export function keyed(parent, keys, make) {
   const wanted = new Set(keys);
-  for (const el of [...parent.children]) if (!wanted.has(el.dataset.key)) el.remove();
+  const obsolete = [...parent.children].filter((el) => !wanted.has(el.dataset.key));
+  for (const el of obsolete) el.remove();
   const kept = new Map([...parent.children].map((el) => [el.dataset.key, el]));
   return keys.map((key, i) => {
     let el = kept.get(key);
@@ -1493,8 +1646,12 @@ export function keyed(parent, keys, make) {
 // Starred or the Running filter alone empties it (`starred`, `running`), else "No matches", with "Clear filters" where
 // more than a search filters it (`filtered`): a plain button under the words, as every empty block has its action. The page clears them
 // on a click on [data-clear].
-export const emptyHtml = ({ filtered, running, starred } = {}) => (starred ? "Nothing starred" : running ? "Nothing running"
-  : `No matches${filtered ? '<button class="btn" data-clear>Clear filters</button>' : ""}`);
+export function emptyHtml({ filtered, running, starred } = {}) {
+  if (starred) return "Nothing starred";
+  if (running) return "Nothing running";
+  const clear = filtered ? '<button class="btn" data-clear>Clear filters</button>' : "";
+  return `No matches${clear}`;
+}
 
 // Long lists, one page at a time: "1–50 of 197" with previous / next, hidden when everything fits
 export function Pager(el, size, onChange) {
@@ -1595,8 +1752,13 @@ document.addEventListener("click", async (e) => {
 // and a list can show only that. It turns at the click; the server's word follows with the next state. It is one
 // control with one name ("Star Acme Bakery") whose pressed state says whether it is starred. On a row of a list (`row`)
 // its tooltip names the S key, which turns it from the row's toggle (the list's keys).
-export const starButton = (x, row = false) => `<button class="icon-btn star" data-star aria-pressed="${!!x.starred}"
-    data-tip="${row ? `${x.starred ? "Unstar" : "Star"} (S)` : x.starred ? "Unstar" : "Star"}" aria-label="${esc(`Star ${x.name}`)}">${icon("star")}</button>`;
+export function starButton(x, row = false) {
+  const action = x.starred ? "Unstar" : "Star";
+  const title = row ? `${action} (S)` : action;
+  const label = `Star ${x.name}`;
+  return `<button class="icon-btn star" data-star aria-pressed="${!!x.starred}"
+    data-tip="${title}" aria-label="${esc(label)}">${icon("star")}</button>`;
+}
 
 export async function toggleStar(x) {
   x.starred = !x.starred;

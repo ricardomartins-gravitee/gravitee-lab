@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import re
+import selectors
 import shutil
 import signal
 import subprocess
@@ -23,6 +24,9 @@ from concurrent.futures import Future
 from pathlib import Path
 
 from ..paths import CATALOGS_DIR, COMPOSE_FILE, CORE_FILE, ON_FILE, ROOT, write_atomic
+from ..processes import ProcessExit
+
+COMPOSE_MANIFEST = "compose.yml"
 
 COMPOSE = ["docker", "compose", "--progress", "plain"]
 
@@ -37,7 +41,7 @@ DOCKER_TTL, INFO_TTL = 60, 600
 # that hangs (its machine asleep, an update) is said so then, not after the long limit of a command
 PS_TIMEOUT = 10
 
-NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+NAME = re.compile(r"[A-Za-z_]\w*", flags=re.ASCII)
 COMMENT = re.compile(r"(?:^|\s)#(.*)$")
 INCLUDE_ITEM = re.compile(r"""\s*-\s*(?:path:\s*)?(?:"([^"]+)"|'([^']+)'|([^\s#'"]+))\s*(?:#.*)?""")
 # A key with nothing after it, with the dash of a list item before it or not: `- path:`, `env_file:`
@@ -320,27 +324,77 @@ def build_environment():
 
 # Commands being run, to end with their process group if the Lab UI exits before they do
 _running = set()
+_running_lock = threading.RLock()   # shutdown signals can interrupt the thread that holds this lock
 # Whether the Lab UI is exiting (_end): no command is started from then on
 _ending = False
 
 
+def _signal_group(process, number):
+    """Send a signal only while the Lab still owns the group's identifier."""
+    with _running_lock:
+        if process not in _running or process.returncode is not None or not isinstance(process.pid, int) or process.pid <= 1:
+            return False
+        try:
+            os.killpg(process.pid, number)
+        except OSError:
+            if number != signal.SIGKILL:
+                return False
+            process.kill()
+        return True
+
+
 def _stop(process):
-    """Ends a command and everything it started. `docker compose` is a CLI that starts the Compose plugin: killing
-    the CLI alone leaves the plugin running, and a file that it reads without end (`env_file: /dev/zero`) makes it
-    fill the machine's memory. Each command leads a process group of its own (run), and the group is killed."""
-    if not isinstance(process.pid, int) or process.pid <= 1:   # never this process's own group (0) nor the machine's first
-        return
+    """End both the Docker CLI and the Compose plugin it started."""
+    _signal_group(process, signal.SIGKILL)
+
+
+def _watch(process):
+    with _running_lock:
+        _running.add(process)
+        if _ending:   # shutdown may have started while Popen was launching
+            _stop(process)
+
+
+def _unwatch(process):
+    with _running_lock:
+        _running.discard(process)
+
+
+def finished(process):
+    with _running_lock:
+        if process not in _running or process.returncode is not None:
+            return True
+        observed = ProcessExit(process)
+        try:
+            return observed.wait(0)
+        finally:
+            observed.close()
+
+
+def wait(process, timeout=None):
+    """Wait for a command, releasing its group from signal tracking before reaping it."""
+    with _running_lock:
+        owned = process in _running
+    if not owned:
+        return process.wait() if timeout is None else process.wait(timeout=timeout)
+    if process.returncode is not None:
+        return process.returncode
+    observed = ProcessExit(process)
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except OSError:   # the group is gone already
-        process.kill()
+        if not observed.wait(timeout):
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        with _running_lock:
+            _running.discard(process)
+            return process.wait()
+    finally:
+        observed.close()
 
 
 def stop_running():
-    """Ends every command that runs, with what it started. A command leads a session of its own (run, spawn), so the
-    Ctrl+C or the hang-up that ends the Lab UI no longer reaches it: the Lab UI ends it."""
-    for process in list(_running):
-        _stop(process)
+    """End the command sessions still owned by the Lab."""
+    with _running_lock:
+        for process in _running.copy():
+            _stop(process)
 
 
 def _end():
@@ -393,22 +447,72 @@ def run(cmd, timeout=120, cwd=None, env=None, environ=None, given=None):
                                    encoding="utf-8", errors="replace", start_new_session=True)
     except OSError as error:
         return 127, "", str(error)
-    _running.add(process)
-    if _ending:   # the Lab UI began to exit while it started: _end did not see it
-        _stop(process)
+    _watch(process)
     try:
-        with process:
-            try:
-                out, err = process.communicate(given, timeout=timeout)
-            except subprocess.TimeoutExpired:
-                _stop(process)
-                return 124, "", f"{cmd[0]} did not answer within {timeout} s"
-            except BaseException:   # also an interrupt: nothing is left running
-                _stop(process)
-                raise
+        out, err = _capture(process, given, timeout)
+    except subprocess.TimeoutExpired:
+        _stop(process)
+        return 124, "", f"{cmd[0]} did not answer within {timeout} s"
+    except BaseException:   # an interrupt too: nothing is left running
+        _stop(process)
+        raise
     finally:
-        _running.discard(process)
+        _unwatch(process)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        process.wait()
     return process.returncode, out, err
+
+
+def _capture(process, given, timeout):
+    """Drain the output and write optional input without reaping the group's leader."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    output = {process.stdout: bytearray(), process.stderr: bytearray()}
+    with selectors.DefaultSelector() as selector:
+        for stream in output:
+            selector.register(stream, selectors.EVENT_READ)
+        pending = memoryview(given.encode("utf-8", "replace")) if given is not None else None
+        if process.stdin is not None:
+            os.set_blocking(process.stdin.fileno(), False)
+            selector.register(process.stdin, selectors.EVENT_WRITE)
+        while selector.get_map():
+            for key, event in selector.select(_time_left(process, deadline, timeout)):
+                stream = key.fileobj
+                if event == selectors.EVENT_WRITE:
+                    pending = _send_input(selector, stream, pending)
+                elif not _read_output(output[stream], stream):
+                    selector.unregister(stream)
+    wait(process, _time_left(process, deadline, timeout))
+    return tuple(data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n") for data in output.values())
+
+
+def _time_left(process, deadline, timeout):
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired(process.args, timeout)
+    return left
+
+
+def _read_output(target, stream):
+    chunk = os.read(stream.fileno(), 65536)
+    target.extend(chunk)
+    return bool(chunk)
+
+
+def _send_input(selector, stream, pending):
+    try:
+        pending = pending[os.write(stream.fileno(), pending[:65536]):]
+    except BlockingIOError:
+        return pending
+    except BrokenPipeError:
+        pending = None
+    if not pending:
+        selector.unregister(stream)
+        stream.close()
+    return pending
 
 
 # How long a command asked to end (end) has to end by itself before it is killed with what it started
@@ -425,29 +529,21 @@ def spawn(cmd, env=None):
     process = subprocess.Popen(cmd, cwd=ROOT, env={**environment(), "PWD": str(ROOT), **_variables(cmd, env)},
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
                                errors="replace", bufsize=1, start_new_session=True)
-    _running.add(process)
-    if _ending:   # the Lab UI began to exit while it started: _end did not see it
-        _stop(process)
+    _watch(process)
     return process
 
 
 def release(process):
-    """A command that spawn() started has ended: the Lab UI has nothing more to end of it, nor to read from it."""
-    _running.discard(process)
+    """A command that spawn() started has ended: discard it and close its output."""
+    _unwatch(process)
     process.stdout.close()
 
 
 def end(process):
-    """Asks a command that spawn() started to end, with what it started: a termination of its process group, which
-    Compose answers by ending what it waits for, then a kill (_stop) if it still runs GRACE seconds later. Nothing for
-    one that ended."""
-    if process.poll() is not None or not isinstance(process.pid, int) or process.pid <= 1:   # as _stop
+    """Ask a streaming command to stop its group, then kill it if it is still running after GRACE."""
+    if finished(process) or not _signal_group(process, signal.SIGTERM):
         return
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except OSError:   # the group is gone already
-        return
-    timer = threading.Timer(GRACE, lambda: process.poll() is None and _stop(process))
+    timer = threading.Timer(GRACE, lambda: not finished(process) and _stop(process))
     timer.daemon = True
     timer.start()
 
@@ -488,7 +584,9 @@ def _config(file_args, *options, timeout=120, environ=None):
 
 def _mapping(value):
     """labels and environment as a mapping: Compose leaves the list form (KEY=value) as written."""
-    return dict(item.partition("=")[::2] for item in value) if isinstance(value, list) else value
+    if not isinstance(value, list):
+        return value
+    return {key: part for key, _, part in (item.partition("=") for item in value)}
 
 
 def _port(port):
@@ -604,30 +702,39 @@ def _readable(path, skip=(), text=None):
             yield ["-f", path], {}
             return
         with tempfile.TemporaryDirectory(dir=scratch()) as folder:   # the text as it is, read from the folder of its file
-            copy_of_text = Path(folder) / "compose.yml"
+            copy_of_text = Path(folder) / COMPOSE_MANIFEST
             copy_of_text.write_text(text, encoding="utf-8")
             yield ["--project-directory", str((ROOT / path).parent), "-f", str(copy_of_text)], {str(copy_of_text): str(ROOT / path)}
         return
     with tempfile.TemporaryDirectory(dir=scratch()) as folder:
         copies = {file: Path(folder) / f"{number}.yml" for number, file in enumerate(texts)}
         for file, text in changed.items():
-            written = text.split("\n")
-            lines = list(written)
-            for number, _, target in _include_items(text, file, copied=True):
-                if lines[number] is None:   # a line of an item left out
-                    continue
-                if target in skip:   # left out whole, so that the line numbers of the others hold
-                    for dropped in range(number, number + _extent(written, number)):
-                        lines[dropped] = None
-                elif target in copies:
-                    indent = lines[number][:len(lines[number]) - len(lines[number].lstrip())]
-                    named = any(DIRECTORY.match(line) for line in written[number + 1:number + _extent(written, number)])
-                    lines[number] = (f"{indent}- path: {json.dumps(str(copies[target]))}" if named else
-                                     f"{indent}- path: {json.dumps(str(copies[target]))}\n"
-                                     f"{indent}  project_directory: {json.dumps(str((ROOT / target).parent))}")
-            copies[file].write_text("\n".join(line for line in lines if line is not None), encoding="utf-8")
+            copied = _readable_copy(text, file, skip, copies)
+            copies[file].write_text(copied, encoding="utf-8")
         yield (["--project-directory", str((ROOT / path).parent), "-f", str(copies[path])],
                {str(copy): str(ROOT / file) for file, copy in copies.items()})
+
+
+def _readable_copy(text, file, skip, copies):
+    written = text.split("\n")
+    lines = list(written)
+    for number, _, target in _include_items(text, file, copied=True):
+        if lines[number] is None:   # a line of an item left out
+            continue
+        if target in skip:   # left out whole, so that the line numbers of the others hold
+            for dropped in range(number, number + _extent(written, number)):
+                lines[dropped] = None
+        elif target in copies:
+            lines[number] = _copied_include(lines, written, number, target, copies)
+    return "\n".join(line for line in lines if line is not None)
+
+
+def _copied_include(lines, written, number, target, copies):
+    indent = lines[number][:len(lines[number]) - len(lines[number].lstrip())]
+    named = any(DIRECTORY.match(line) for line in written[number + 1:number + _extent(written, number)])
+    return (f"{indent}- path: {json.dumps(str(copies[target]))}" if named else
+                     f"{indent}- path: {json.dumps(str(copies[target]))}\n"
+                     f"{indent}  project_directory: {json.dumps(str((ROOT / target).parent))}")
 
 
 def raw(path, skip=(), timeout=120):
@@ -684,7 +791,7 @@ def _project_path(folder, name):
     return name if rel == "." else f"{rel}/{name}"
 
 
-def x_gravitee(text, folder, name="compose.yml"):
+def x_gravitee(text, folder, name=COMPOSE_MANIFEST):
     """The x-gravitee block of a compose text as Compose reads it in `folder`, where the item is, the way raw() reads the item for
     gather: what it includes is found from there, and what it includes under the catalogs' folder that is not there is left out
     by the same rule and the same code (left_out, _readable), so that the readings agree; an included file never brings an x- key
@@ -714,18 +821,23 @@ def x_gravitee(text, folder, name="compose.yml"):
         raise ComposeError("Compose answered what is not a compose file") from None
 
 
-def cause(error, known=()):
-    """What a refusal shows of why Compose could not read a file: the kind of failure, and of the files the Lab knows the item
-    reads (`known`: project paths, the files it includes) the one Compose names, by its path in the Lab's folder. Nothing else
-    of what Compose said: it may print back what a file holds, or a name its author chose."""
-    text, spots = str(error), []
+def _named_in_refusal(text, known):
+    spots = []
     for rel in dict.fromkeys(known):
         for spelling in (str(ROOT / rel), os.path.realpath(ROOT / rel), rel):
             at = text.find(spelling)
             if at >= 0:
                 spots.append((at, rel))
                 break
-    file = min(spots)[1] if spots else ""
+    return min(spots)[1] if spots else ""
+
+
+def cause(error, known=()):
+    """What a refusal shows of why Compose could not read a file: the kind of failure, and of the files the Lab knows the item
+    reads (`known`: project paths, the files it includes) the one Compose names, by its path in the Lab's folder. Nothing else
+    of what Compose said: it may print back what a file holds, or a name its author chose."""
+    text = str(error)
+    file = _named_in_refusal(text, known)
     low = text.lower()
     if "did not answer within" in low:
         return "Compose took too long to read it"
@@ -793,7 +905,7 @@ def explained(error, known=(), defined=(), file="", fine_here=False):
     return cause(error, known), f"run docker compose -f {file or 'its compose file'} config from the Lab's folder to see why"
 
 
-def named_by(text, folder, name="compose.yml"):
+def named_by(text, folder, name=COMPOSE_MANIFEST):
     """The project files a refusal may name (cause) of the compose `text`, the file `name` in `folder` of the project: the file
     itself, its folder's .env, which Compose reads with it, and the files its includes reach. An empty list outside the project."""
     path = _project_path(folder, name)
@@ -898,7 +1010,9 @@ def target_names(copy):
     except OSError:
         return {}
     found = re.fullmatch(re.escape(HEADER) + r"\S+ \((.*)\)", first)
-    return dict(pair.split("=", 1) for pair in found.group(1).split(",") if "=" in pair) if found else {}
+    if not found:
+        return {}
+    return {name: target for name, sep, target in (pair.partition("=") for pair in found.group(1).split(",")) if sep}
 
 
 def own_services(names, core_names, theirs):
@@ -917,12 +1031,13 @@ def top_keys(text, block):
             continue
         if re.match(r"[^\s#]", line):
             inside = False
-        if inside and line.strip() and not line.lstrip().startswith("#"):
-            here = len(line) - len(line.lstrip())
-            indent = here if indent is None else indent
-            key = re.match(r"\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)[\"']?\s*:", line)
-            if here == indent and key:
-                found.add(key.group(1))
+        if not (inside and line.strip() and not line.lstrip().startswith("#")):
+            continue
+        here = len(line) - len(line.lstrip())
+        indent = here if indent is None else indent
+        key = re.match(r"\s*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*)[\"']?\s*:", line)
+        if here == indent and key:
+            found.add(key.group(1))
     return found
 
 
@@ -938,45 +1053,79 @@ def _include_items(text, file, copied=False):
     copy writes again in its place, each a line of the list: not those of a list on one line nor the files an item lists under
     its `path:`, which are read where they are."""
     base = ROOT if file == ON_FILE else (ROOT / file).parent
-    inside, column, key = False, None, None   # the column of the dashes of the items, the last key opened without a value
+    for number, written, is_copy in _include_lines(text, copied):
+        if is_copy:
+            path = _original(written)
+        else:
+            absolute = Path(os.path.normpath(base / written))
+            path = absolute.relative_to(ROOT).as_posix() if absolute.is_relative_to(ROOT) else None
+        yield number, written, path
+
+
+def _one_line_paths(body):
+    for item in body.split(","):
+        written = item.strip().strip("\"'")
+        if written and not re.search(r"[{}:#\s]", written):
+            yield written
+
+
+def _include_lines(text, copied):
+    """Yield each include path, its line, and whether it uses a generated copy."""
+    for number, body, block in _include_sections(text, copied):
+        if body is not None:
+            yield from ((number, written, False) for written in _one_line_paths(body))
+        else:
+            yield from _block_include_paths(block, copied)
+
+
+def _include_sections(text, copied):
+    """Split the file into top-level include sections without reading other sections."""
+    block = None
     for number, line in enumerate(text.split("\n")):
-        indent = len(line) - len(line.lstrip())
         one_line = None if copied else FLOW_INCLUDE.match(line)
-        if one_line:   # the list on one line: its plain items
-            for written in (item.strip().strip("\"'") for item in one_line.group(1).split(",")):
-                if written and not re.search(r"[{}:#\s]", written):
-                    path = Path(os.path.normpath(base / written))
-                    yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
-            inside = False
-            continue
-        if re.match(r"include:\s*(#.*)?$", line):
-            inside, column, key = True, None, None
-            continue
-        if re.match(r"[^\s#-]", line):
-            inside = False
-        if not inside:
-            continue
+        if one_line or re.match(r"[^\s#-]", line):
+            if block is not None:
+                yield None, None, block
+                block = None
+            if one_line:
+                yield number, one_line.group(1), None
+            elif re.match(r"include:\s*(#.*)?$", line):
+                block = []
+        elif block is not None:
+            block.append((number, line))
+    if block is not None:
+        yield None, None, block
+
+
+def _block_include_paths(block, copied):
+    column, key = None, None
+    for number, line in block:
+        indent = len(line) - len(line.lstrip())
         opened = KEY.fullmatch(line)
-        if opened:   # `- path:` starts an item whose files are listed below, `env_file:` opens a list of something else
-            dash, name = opened.groups()
-            column = indent if dash and column is None else column
-            key = name if not dash or indent <= column else None
+        if opened:
+            column, key = _open_include_key(opened, column, indent)
             continue
         target = TARGET_ITEM.fullmatch(line)
         item = target or INCLUDE_ITEM.fullmatch(line)
         if not item:
             continue
         column = indent if column is None else column
-        if indent <= column:   # an item of the list; deeper, a line of the list of a key of the item above
+        if indent <= column:
             key = None
         elif copied or key != "path":
             continue
-        if target:
-            yield number, target.group(1), _original(target.group(1))
-        else:
-            written = next(filter(None, item.groups()))
-            path = Path(os.path.normpath(base / written))
-            yield number, written, path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
+        yield number, _include_path(item, target), bool(target)
+
+
+def _open_include_key(opened, column, indent):
+    dash, name = opened.groups()
+    if dash and column is None:
+        column = indent
+    return column, name if not dash or indent <= column else None
+
+
+def _include_path(item, target):
+    return target.group(1) if target else next(filter(None, item.groups()))
 
 
 def includes(path):
@@ -989,7 +1138,7 @@ def retargeted(path, text, targets):
     """A compose file's text with the items of its `include` list that name one of `targets` ({project file: the file
     to include instead}) written again, relative to its folder: a copy next to it includes copies in their place."""
     file, lines = ROOT / path, text.split("\n")
-    for number, written, target in list(_include_items(text, path)):
+    for number, written, target in _include_items(text, path):
         if target in targets:
             relative = Path(os.path.relpath(ROOT / targets[target], file.parent)).as_posix()
             lines[number] = lines[number].replace(written, relative, 1)
@@ -1014,9 +1163,9 @@ def _braced(body):
     if not m:
         return []
     key, rest = m.group(), body[m.end():].lstrip(":")
-    if rest[:1] == "-":
+    if rest.startswith("-"):
         return [(key, rest[1:], False)] + references(rest[1:])
-    if rest[:1] == "+":
+    if rest.startswith("+"):
         return [(key, None, False)] + references(rest[1:])
     return [(key, None, True)]
 
@@ -1165,9 +1314,10 @@ def _inspect(names, variable=None):
         age = time.time() - calendar.timegm(time.strptime(started[:19], "%Y-%m-%dT%H:%M:%S"))
         found[name.lstrip("/")] = {"oom": oom == "true", "restarts": int(restarts) if age < RESTART_WINDOW else 0,
                                    "config_hash": config_hash or None, "image_id": image or None}
-        if variable:
-            _, set_, value = parts[6].partition("=")
-            found[name.lstrip("/")]["variable"] = digest(value) if set_ else None
+        if not variable:
+            continue
+        _, set_, value = parts[6].partition("=")
+        found[name.lstrip("/")]["variable"] = digest(value) if set_ else None
     return found
 
 
@@ -1230,7 +1380,7 @@ def config_hashes(files=(), env=None, dotenv=None):
             copy.unlink(missing_ok=True)
     if rc != 0:
         return None
-    return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+    return {name: value for name, sep, value in (line.partition(" ") for line in out.splitlines()) if sep}
 
 
 def reference(image):
@@ -1248,7 +1398,7 @@ def image_ids():
         rc, out, err = run(["docker", "images", "--no-trunc", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}"], timeout=30)
         if rc != 0:
             raise ComposeError(_last_line(err))
-        return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+        return {name: value for name, sep, value in (line.partition(" ") for line in out.splitlines()) if sep}
     try:
         return CACHE.get("local:image-ids", DOCKER_TTL, ask)
     except ComposeError:

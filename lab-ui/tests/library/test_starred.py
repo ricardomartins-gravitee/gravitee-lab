@@ -15,7 +15,7 @@ class Stars(Folder):
 
     def setUp(self):
         super().setUp()
-        self.own()
+        self._own()
 
     def saved(self):
         return json.loads(self.text(starred.FILE))

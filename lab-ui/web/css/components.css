@@ -789,6 +789,9 @@ p.panel-row { padding-block: 9px; }
 .combo-btn:is(:disabled, [aria-disabled="true"]) { opacity: .45; cursor: default; border-color: var(--field-line); }
 
 /* Placed and sized by popup.js: its search, its buttons and its foot stay, its list scrolls in the height that is left */
+/* The native modeless dialogs keep the positions and dimensions of page overlays. */
+:where(dialog[data-inline-dialog]) { inset: auto; margin: 0; padding: 0; color: inherit; }
+dialog[data-inline-dialog]:not([open]) { display: none; }
 .combo-pop {
   position: fixed; z-index: 60;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-pop); box-shadow: var(--shadow-md);
@@ -881,7 +884,7 @@ p.panel-row { padding-block: 9px; }
 
 /* --- Dialogs -------------------------------------------------------------------------- */
 
-dialog {
+dialog:not([data-inline-dialog]) {
   width: min(440px, 92vw); padding: var(--sp-5); border: 1px solid var(--border-strong); border-radius: var(--radius);
   background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg);
 }

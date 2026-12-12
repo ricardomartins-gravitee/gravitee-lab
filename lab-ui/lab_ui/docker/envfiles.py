@@ -7,7 +7,7 @@ import threading
 from ..paths import ENV_FILE, ROOT, write_atomic
 
 # A variable line as Compose reads it: `export` before the name and spaces around it are allowed
-LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_](?a:\w*))\s*=(.*)$")
 SINGLE_QUOTED = re.compile(r"'((?:[^'\\]|\\.)*)'")
 DOUBLE_QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 # The writes of this process, one at a time: each reads the file and writes it again, and none loses what another set
@@ -28,7 +28,8 @@ def _unquote(text):
     m = DOUBLE_QUOTED.match(text)
     if m:
         return re.sub(r'\\(["\\$])', r"\1", m.group(1))
-    return re.split(r"\s+#", text)[0]
+    comment = re.search(r"(?<=\s)#", text)
+    return text[:comment.start()].rstrip() if comment else text
 
 
 def read(path):

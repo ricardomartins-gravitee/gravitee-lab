@@ -225,6 +225,7 @@ class Run(unittest.TestCase):
             return mock.Mock(stdout=lines(), wait=lambda: -15, returncode=-15, poll=lambda: -15 if ended.is_set() else None)
         job = Job("Start the stack", [UP], key="platform", verb="start")
         with mock.patch.object(jobs.compose.subprocess, "Popen", command), mock.patch.multiple(jobs, SILENT=0.2, WATCH=0.02), \
+                mock.patch.object(jobs.compose, "finished", side_effect=lambda process: process.poll() is not None), \
                 mock.patch.object(jobs.compose, "end", side_effect=lambda process: ended.set()):
             job.run()
         self.assertEqual((len(started), job.ok), (1, False))

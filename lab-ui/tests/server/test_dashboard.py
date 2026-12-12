@@ -267,7 +267,7 @@ class Products(Case):
         self.tags.side_effect = RuntimeError("Not found on Docker Hub")
         dashboard.products(self.project, {})
         self.settle()
-        self.assertEqual(dashboard.products(self.project, {})[1], False)
+        self.assertIs(dashboard.products(self.project, {})[1], False)
 
 
 class Read(Case):

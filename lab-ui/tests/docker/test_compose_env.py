@@ -145,7 +145,7 @@ class Layout(Case):
         which, seen = parsed(done.stdout)
         return which, seen, done.returncode, done.stderr.strip()
 
-    def fresh_scratch(self):
+    def _fresh_scratch(self):
         """The folder of this run made for the first time, as when a Lab UI has just started, with a `mkdtemp` that takes
         its time so that the threads which ask together are all in it: answers the list of the folders made."""
         self.patch(compose, "_scratch_folder", None)
@@ -392,14 +392,14 @@ class Plugin(Layout):
 
     def test_threads_that_ask_for_the_scratch_folder_together_the_first_time_get_one_folder(self):
         # (the check resolves the units of a catalog with eight workers: the first calls are at the same moment)
-        made = self.fresh_scratch()
+        made = self._fresh_scratch()
         found = self.together(8, compose.scratch)
         self.assertEqual((len(made), len(set(found))), (1, 1), "not a folder for each thread")
         self.assertEqual(compose.scratch(), found[0])
 
     def test_threads_that_ask_for_the_environment_together_the_first_time_get_the_same_home_and_configuration(self):
         self.plugin(self.system[0], which="system")
-        made = self.fresh_scratch()
+        made = self._fresh_scratch()
         answers = self.together(8, compose.scrubbed_environment)
         self.assertEqual(len(made), 1, "one folder of the run")
         self.assertEqual(len({json.dumps(environment, sort_keys=True) for environment in answers}), 1)

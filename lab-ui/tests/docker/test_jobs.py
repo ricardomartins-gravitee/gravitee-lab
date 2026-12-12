@@ -158,11 +158,11 @@ class Running(Case):
         first = self.start("Start Kazoo", [lambda job: release.wait(5)])
         with self.assertRaisesRegex(RuntimeError, "'Start Kazoo' is still running"):
             self.start("Start Jade", [])
-        self.assertEqual((self.jobs.current, len(self.jobs.jobs)), (first, 1))
+        self.assertEqual((self.jobs.current, len(self.jobs.history)), (first, 1))
         release.set()
         self.assertTrue(self.finished(first).ok)
         second = self.finished(self.start("Start Jade", []))
-        self.assertEqual((self.jobs.current, self.jobs.jobs), (second, [first, second]))
+        self.assertEqual((self.jobs.current, self.jobs.history), (second, [first, second]))
 
     def test_a_job_says_what_it_acts_on_and_what_it_does(self):
         # The button that started it shows it by them; a job that would not say is refused
@@ -173,7 +173,7 @@ class Running(Case):
 
     def test_the_last_ones_are_kept(self):
         started = [self.finished(self.start(f"Job {number}", [])) for number in range(KEPT + 2)]
-        self.assertEqual(self.jobs.jobs, started[2:])
+        self.assertEqual(self.jobs.history, started[2:])
         self.assertEqual(self.jobs.get(started[-1].id), started[-1])
         with self.assertRaises(paths.NotFound):
             self.jobs.get(started[0].id)
@@ -668,7 +668,7 @@ class Failures(Case):
 
     def failure(self, *jobs, kind="addon", uid="kazoo"):
         found = Jobs()
-        found.jobs = list(jobs)
+        found.history = list(jobs)
         return found.failed_job(kind, uid)
 
     @staticmethod
@@ -727,7 +727,7 @@ class Failures(Case):
         # Docker Hub's refusal, or another reason, is said as it is
         hub = Job("Start Kazoo", [], key=KAZOO, verb="start")
         hub.done, hub.ok, hub.lines = True, False, ["pull access denied for nope/kazoo, repository does not exist"]
-        self.assertEqual(self.failure(hub)["login"], None)
+        self.assertIsNone(self.failure(hub)["login"])
 
     def test_a_failed_stop_of_what_stopped_it_too(self):
         # The playground's stop failed once the on file was written: Kazoo, which it brought and was stopping, still

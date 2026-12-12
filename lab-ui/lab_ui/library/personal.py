@@ -17,6 +17,8 @@ from ..catalogs.registry import CatalogError
 from ..paths import NOUNS
 from .project import brought
 
+COMPOSE_FILE = "compose.yml"
+
 OWN = re.compile(r"local/[a-z0-9-]+")   # the id of what belongs to this machine: nothing else is moved or removed
 IMAGE = re.compile(rf"((?:[a-z0-9.-]+(?::\d+)?/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*)(?::({images.TAG.pattern}))?")
 PORT = re.compile(r"(\d+)(?::(\d+))?")
@@ -108,14 +110,20 @@ def _chosen(project, kind, ids, ns):
         raise ValueError(f"The {NOUNS[kind]}s must be a list of ids")
     ids, units = sorted(set(ids or [])), project[kind + "s"]
     declared = set((registry.inputs().get(ns) or {}).get("requires_catalogs") or ()) if ns else set()
+    declared.add(ns)
     for uid in ids:
         if uid not in units:
             raise ValueError(f"No such {NOUNS[kind]}: {uid}")
-        if ns and units[uid]["personal"]:
-            raise ValueError(f"{units[uid]['name']} is of this machine: share it first")
-        if ns and paths.origin(uid) not in (ns, *declared):
-            raise ValueError(f"{units[uid]['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
+        if ns:
+            _require_declared(units[uid], uid, ns, declared)
     return ids
+
+
+def _require_declared(unit, uid, ns, declared):
+    if unit["personal"]:
+        raise ValueError(f"{unit['name']} is of this machine: share it first")
+    if paths.origin(uid) not in declared:
+        raise ValueError(f"{unit['name']} is in a catalog that {registry.inputs()[ns]['name']} does not declare")
 
 
 def _together(project, addons):
@@ -201,7 +209,7 @@ def _write(project, kind, uid, texts):
     try:
         for name, text in texts.items():
             paths.write_atomic(folder / name, text)
-        files.accepted(project, path, texts["compose.yml"])
+        files.accepted(project, path, texts[COMPOSE_FILE])
     except Exception:
         shutil.rmtree(folder)
         raise
@@ -236,7 +244,7 @@ def create_addon(project, name, description, category, image, port=None, catalog
     service = _service(slug, name, description, found.group(1), variable, found.group(2) or "latest",
                        _port(project, port))
     text = _metadata("addon", name, category, description) + "\n" + service
-    return _write(project, "addon", uid, {"compose.yml": text, "README.md": f"# {name}\n\n{description}\n"})
+    return _write(project, "addon", uid, {COMPOSE_FILE: text, "README.md": f"# {name}\n\n{description}\n"})
 
 
 def save_setup(project, name, description, addons, sid=None, category=None, catalog=None, check_only=False):
@@ -293,7 +301,7 @@ def create_playground(project, name, description, category=None, setups=None, ad
         + (_include(paths.unit_file("playground", uid), included) + "\n" if included else "") + "services: {}\n"
     guide = f"# {name}\n\n{description}\n\n## 1. First step\n"
     return _write(project, "playground", uid,
-                  {"compose.yml": text, "guide.md": guide, "README.md": f"# {name}\n\n{description}\n"})
+                  {COMPOSE_FILE: text, "guide.md": guide, "README.md": f"# {name}\n\n{description}\n"})
 
 
 # ---------------------------------------------------------------------------------------------------------------------

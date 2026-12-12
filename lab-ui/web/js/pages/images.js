@@ -8,7 +8,8 @@ import { runJob, runPlatform, busy, confirmApply, savedOnly } from "../activity/
 import { Combo } from "../components/combo.js";
 
 // What can be typed as a registry: a host or a namespace, then a path, as the server checks it when it saves
-const REGISTRY = /^[a-z0-9]+([._-][a-z0-9]+)*(:\d+)?(\/[a-z0-9]+([._-][a-z0-9]+)*)*$/;
+const REGISTRY_SEGMENT = /[a-z0-9]+(?:[._-][a-z0-9]+)*/;
+const REGISTRY = new RegExp(String.raw`^${REGISTRY_SEGMENT.source}(?::\d+)?(?:/${REGISTRY_SEGMENT.source})*$`);
 const TAG = /^[A-Za-z0-9._-]+$/;   // what can be typed as a tag
 const PER_GROUP = 80;   // the tags of a group listed until a search finds the others
 
@@ -36,7 +37,7 @@ const saved = (key) => images.components
 const valueOf = (key) => (key in draft ? draft[key] : saved(key));
 function resolve(value, depth = 0) {
   if (!value || depth > 5) return value || "";
-  return value.replace(/\$\{(\w+)\}/g, (_, key) => resolve(valueOf(key), depth + 1));
+  return value.replaceAll(/\$\{(\w+)\}/g, (_, key) => resolve(valueOf(key), depth + 1));
 }
 const verOf = (c) => resolve(valueOf(c.version_key));
 const regOf = (c) => (c.registry_key ? resolve(valueOf(c.registry_key)) : null);
@@ -47,7 +48,11 @@ const sharesRegistry = (c, follow) => !!follow?.registry && valueOf(c.registry_k
 const componentOf = (el) => images.components.find((c) => c.id === el.closest("tr").dataset.component);
 // A component of several services goes by what owns them, with the services under it
 const titleOf = (c) => (c.services.length > 1 ? c.detail : c.label);
-const subOf = (c) => (c.services.length > 1 ? c.label : c.detail !== c.label ? c.detail : "");
+const subOf = (c) => {
+  if (c.services.length > 1) return c.label;
+  if (c.detail !== c.label) return c.detail;
+  return "";
+};
 const followedTitle = (follow) => titleOf(images.components.find((c) => c.id === follow.id));
 // What a field says after its value when that value follows another component's: whose it is, in muted words that give way first,
 // its tooltip the value and whose it is in full
@@ -59,9 +64,16 @@ const registryName = (registry) => images.registries.find((r) => r.value === reg
 const nameOf = (image) => image.replace(/^docker\.io\/(library\/)?/, "").replace(/:[^:/]+$/, "");
 // What owns a component, as the state holds it and names its progress: a group of the platform, an add-on or a
 // playground
-const ownerKey = (c) => sandbox ? jobKey() : `${c.owner.kind === "platform" ? "group" : c.owner.kind}:${c.owner.id}`;
-const ownerOf = (c) => sandbox ? store.item("playground", sandbox) : (c.owner.kind === "platform" ? store.state.platform.groups.find((g) => g.id === c.owner.id)
-  : store.item(c.owner.kind, c.owner.id));
+function ownerKey(c) {
+  if (sandbox) return jobKey();
+  const kind = c.owner.kind === "platform" ? "group" : c.owner.kind;
+  return `${kind}:${c.owner.id}`;
+}
+const ownerOf = (c) => {
+  if (sandbox) return store.item("playground", sandbox);
+  if (c.owner.kind === "platform") return store.state.platform.groups.find((g) => g.id === c.owner.id);
+  return store.item(c.owner.kind, c.owner.id);
+};
 
 function set(key, value) {
   if (value === saved(key)) delete draft[key]; else draft[key] = value;
@@ -69,7 +81,11 @@ function set(key, value) {
 
 // The section a component is listed in: the Gravitee ones of a group of the platform (the add-on's gateway too, it is a
 // gateway of its group), what the platform's own add-ons run, and the rest, which is not Gravitee's (the databases, Kazoo, a playground's)
-const sectionOf = (c) => (c.kind === "gravitee" && c.group ? "platform" : ofPlatform(store.item("addon", c.owner.id)) && c.owner.kind === "addon" ? "addons" : "third");
+const sectionOf = (c) => {
+  if (c.kind === "gravitee" && c.group) return "platform";
+  if (ofPlatform(store.item("addon", c.owner.id)) && c.owner.kind === "addon") return "addons";
+  return "third";
+};
 
 const dirty = () => Object.keys(draft).length > 0;
 
@@ -154,6 +170,13 @@ function tagMissing(c) {
 
 const pill = (tone, text) => `<span class="pill ${tone}">${text}</span>`;
 
+function draftStatus(c) {
+  if (!imageChanged(c)) return pill("warn", followOf(c) ? "Will link" : "Will unlink");
+  if (tagMissing(c)) return pill("warn", "Will change") + noteHtml({ note: "Tag not listed", note_tone: "warn" });
+  const registry = regChanged(c) ? ` (${c.registry_resolved})` : "";
+  return pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${registry}` });
+}
+
 // The State cell, as on a list: the state component (a dot and its word) and what it adds on its line. A change of the draft says
 // what it will do, as a pill; while a job starts or stops what owns the component, its state says how far it is under its word; what
 // is off or stopped is a muted word; what runs behind what is saved says "Apply needed", and the tag it runs when that is not the one
@@ -162,9 +185,7 @@ const pill = (tone, text) => `<span class="pill ${tone}">${text}</span>`;
 function status(c) {
   const changed = isChanged(c), key = ownerKey(c);
   let html;
-  if (changed && !imageChanged(c)) html = pill("warn", followOf(c) ? "Will link" : "Will unlink");
-  else if (changed && tagMissing(c)) html = pill("warn", "Will change") + noteHtml({ note: "Tag not listed", note_tone: "warn" });
-  else if (changed) html = pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${regChanged(c) ? ` (${c.registry_resolved})` : ""}` });
+  if (changed) html = draftStatus(c);
   else if (store.progress(key) !== null && ownerOf(c)?.state) {
     const { key: dot, label } = ownerOf(c).state;
     html = statusHtml(dot, label, { extra: progressBar(key) });
@@ -173,8 +194,10 @@ function status(c) {
   else {
     // What runs behind, also a container that keeps restarting on the image it runs: the badge says which tag runs, so that
     // what follows it keeps only what it does not say
-    html = (behind(c) ? applyBadge(reasonOf(c), causesOf(c)) : !c.running.length ? statusHtml("stopped", "Stopped", { quiet: true })
-      : statusHtml("running", "Running")) + (c.outside ? noteBadge(c.outside) : "");
+    if (behind(c)) html = applyBadge(reasonOf(c), causesOf(c));
+    else if (c.running.length) html = statusHtml("running", "Running");
+    else html = statusHtml("stopped", "Stopped", { quiet: true });
+    if (c.outside) html += noteBadge(c.outside);
   }
   return `<div class="list-state">${html}</div>`;
 }
@@ -184,7 +207,7 @@ function status(c) {
 function registryCell(c) {
   if (!c.registry_key) return `<span class="field-text source-label">${esc(c.source)}</span>`;
   const follow = followOf(c), registry = regOf(c), shared = sharesRegistry(c, follow) ? follow : null;
-  return `<button class="combo-btn ${valueOf(c.registry_key) !== c.registry ? "changed" : ""}" data-registry data-tip="${fieldTip(registry, shared)}">
+  return `<button class="combo-btn ${valueOf(c.registry_key) === c.registry ? "" : "changed"}" data-registry data-tip="${fieldTip(registry, shared)}">
     <span class="source-label">${esc(registryName(registry))}</span>${shared ? sameAs(shared) : ""}${icon("chevron")}</button>`;
 }
 
@@ -200,7 +223,7 @@ function row(c) {
         ${sub ? `<div class="list-sub"><span data-tip="${esc(sub)}" data-tip-cut>${esc(sub)}</span></div>` : ""}</td>
       <td>${registryCell(c)}</td>
       <td>${status(c)}</td>
-      <td><button class="combo-btn ${valueOf(c.version_key) !== c.version ? "changed" : ""}" data-version data-tip="${fieldTip(verOf(c), follow)}">${version}${follow ? sameAs(follow) : ""}${icon("chevron")}</button>
+      <td><button class="combo-btn ${valueOf(c.version_key) === c.version ? "" : "changed"}" data-version data-tip="${fieldTip(verOf(c), follow)}">${version}${follow ? sameAs(follow) : ""}${icon("chevron")}</button>
         <div class="registry-under">${registryCell(c)}</div></td>
     </tr>`;
 }
@@ -212,8 +235,9 @@ function band(id, label, hidden, { sub = false, plain = false } = {}) {
   if (plain) return `<tr class="section"><td colspan="4"><div class="${cls}">${esc(label)}</div></td></tr>`;
   const on = hidden.filter((c) => c.enabled).map((c) => `<span>${esc(titleOf(c))} <code>${esc(verOf(c))}</code></span>`).join("");
   const changed = hidden.some(isChanged) ? pill("warn", "Will change") : "";
+  const summary = open[id] ? "" : `<span class="fold-summary">${on}${changed}</span>`;
   return `<tr class="section"><td colspan="4"><button class="${cls}" data-fold="${id}" aria-expanded="${open[id]}">
-    <span class="s-toggle">${icon("chevron")}</span>${esc(label)}${open[id] ? "" : `<span class="fold-summary">${on}${changed}</span>`}</button></td></tr>`;
+    <span class="s-toggle">${icon("chevron")}</span>${esc(label)}${summary}</button></td></tr>`;
 }
 
 // The platform's components, then under a band of their own those of its add-ons, then what is not Gravitee's
@@ -281,15 +305,22 @@ function reveal(c) {
 function renderActions() {
   const changed = dirty(), wait = store.wait(), idle = changed && !restarted().length;
   const needed = sandbox && images?.components.some(behind);
-  const why = wait || (needed ? "" : !changed ? "No changes" : idle ? "No running container changes" : "");
+  let why = wait || "";
+  if (!why && !needed) {
+    if (!changed) why = "No changes";
+    else if (idle) why = "No running container changes";
+  }
   const title = "Save, then recreate the containers that changed";
+  const saveTitle = sandbox ? "Save sandbox versions" : "Write .env only";
+  const saveStatus = changed ? `data-tip="${saveTitle}"` : 'aria-disabled="true" data-why="No changes"';
+  const applyStatus = why ? `aria-disabled="true" data-why="${esc(why)}"` : `data-tip="${title}"`;
   $("#images-unsaved").hidden = !changed;
   setOff($("#images-discard"), !changed, "No changes");
   setHTML($("#images-save-slot"), actionButton({ key: sandbox ? `images:${sandbox}` : "images", verb: "save", label: "Save",
-    attrs: `id="images-save" ${changed ? `data-tip="${sandbox ? "Save sandbox versions" : "Write .env only"}"` : 'aria-disabled="true" data-why="No changes"'}` }));
+    attrs: `id="images-save" ${saveStatus}` }));
   setHTML($("#images-apply-slot"), actionButton({ key: jobKey(), verb: ["apply", "save"],
     label: changed ? "Save & apply" : "Apply", icon: "apply", cls: "primary",
-    attrs: `id="images-apply" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : `data-tip="${title}"`}` }));
+    attrs: `id="images-apply" ${applyStatus}` }));
   paintActions($("#images-actions"));
 }
 
@@ -329,7 +360,7 @@ function pickTag(button, c) {
     segments: () => (variants.size < 2 ? null : {
       label: "Variant", value: variant, set: (v) => (variant = v),
       options: ["all", ...VARIANTS.filter((v) => variants.has(v)), ...(variants.has("default") ? ["default"] : [])]
-        .map((v) => ({ value: v, label: v === "all" ? "All" : v === "default" ? "Plain" : v })),
+        .map((v) => ({ value: v, label: VARIANT_LABELS.get(v) || v })),
     }),
     groups(q) {
       const tags = listed.filter((t) => (variant === "all" || variantOf(t.name) === variant) && t.name.toLowerCase().includes(q));
@@ -350,7 +381,7 @@ function pickTag(button, c) {
         set(c.version_key, followed.version);
       } else {
         // A tag of its own ends the link to another component, registry included
-        if (c.kind === "gravitee" && /^\$\{/.test(valueOf(c.registry_key) || "")) set(c.registry_key, regOf(c));
+        if (c.kind === "gravitee" && String(valueOf(c.registry_key) || "").startsWith("${")) set(c.registry_key, regOf(c));
         set(c.version_key, value);
       }
       draw();
@@ -388,9 +419,11 @@ function refocusField(c, field) {
 // A component that is on takes its images from Azure, the draft's registry included: a login is needed to pull them.
 // The server names the registry for any Azure one in the files, a default or what is off too. What is saved is the
 // server's to say (`azure_in_use`); a draft is only known here.
-const AZURE = /\.azurecr\.io$/;
-const azureInUse = () => (!dirty() ? images.azure_in_use
-  : images.components.some((c) => c.enabled && AZURE.test((regOf(c) || "").split("/")[0])));
+const azureInUse = () => (dirty()
+  ? images.components.some((c) => c.enabled && (regOf(c) || "").split("/")[0].endsWith(".azurecr.io"))
+  : images.azure_in_use);
+
+const VARIANT_LABELS = new Map([["all", "All"], ["default", "Plain"]]);
 
 // The registry that asks for a login, with its state and its button; nothing while no component that is on uses it
 function paintRegistry() {
@@ -398,9 +431,10 @@ function paintRegistry() {
   el.hidden = !r?.host || !images || !azureInUse();
   if (el.hidden) return;
   const text = r.registry_login ? r.account || "logged in" : "log in needed";
+  const login = actionButton({ key: `registry:${r.host}`, verb: "login", label: r.registry_login ? "Log in again" : "Log in",
+    icon: "login", attrs: `data-busy data-login="${esc(r.host)}" data-tip="Log in to ${esc(r.label)}"` });
   setHTML(el, `<span class="state ${r.registry_login ? "ok" : "warn"}">${esc(r.label)}: ${esc(text)}</span>
-    ${actionButton({ key: `registry:${r.host}`, verb: "login", label: r.registry_login ? "Log in again" : "Log in",
-      icon: "login", attrs: `data-busy data-login="${esc(r.host)}" data-tip="Log in to ${esc(r.label)}"` })}`);
+    ${login}`);
   // The button waits for Docker and for the running job like the others, and shows its login at work
   paintBusy(el);
   paintActions(el);
@@ -472,6 +506,17 @@ async function save(apply) {
   }
 }
 
+async function applySandboxPlan(id, path, key, sent, plan, clear) {
+  const title = `${dirty() ? "Save & apply" : "Apply"} to ${sandboxName()}`;
+  if (!(await confirmEffects(title, [...(dirty() ? [changes()] : []), ...planRows(plan)], dirty() ? "Save & apply" : "Apply"))) return;
+  await runJob(async () => {
+    const job = await api(path, { values: sent, apply: true, fingerprint: plan.fingerprint });
+    if (sandbox === id) clear();
+    return job;
+  }, { key, verb: "apply" });
+
+}
+
 async function saveSandbox(apply) {
   const id = sandbox, path = imagesPath(id), key = jobKey(), sent = { ...draft };
   const clear = () => {
@@ -483,13 +528,7 @@ async function saveSandbox(apply) {
       const plan = await busy(key, "save", api(path, { values: sent, check: true }), { quiet: true });
       if (sandbox !== id) return;
       if (plan.runs) {
-        const title = `${dirty() ? "Save & apply" : "Apply"} to ${sandboxName()}`;
-        if (!(await confirmEffects(title, [...(dirty() ? [changes()] : []), ...planRows(plan)], dirty() ? "Save & apply" : "Apply"))) return;
-        await runJob(async () => {
-          const job = await api(path, { values: sent, apply: true, fingerprint: plan.fingerprint });
-          if (sandbox === id) clear();
-          return job;
-        }, { key, verb: "apply" });
+        await applySandboxPlan(id, path, key, sent, plan, clear);
         return;
       }
       if (!dirty()) return;

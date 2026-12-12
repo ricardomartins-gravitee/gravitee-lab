@@ -26,7 +26,7 @@ def _digests(pairs, escaped=False):
     `escaped`: what `compose config` prints, which writes a dollar sign that is no variable's as two ("$${gravitee.home}"
     for the "${gravitee.home}" the container has): it is read as the container has it."""
     if isinstance(pairs, list):
-        pairs = dict(item.partition("=")[::2] for item in pairs)
+        pairs = {name: value for name, _, value in (item.partition("=") for item in pairs)}
     return {name: compose.digest(str(value).replace("$$", "$") if escaped else str(value))
             for name, value in (pairs or {}).items() if value is not None}
 

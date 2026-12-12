@@ -130,18 +130,25 @@ def _flaws(document) -> List[Tuple[str, str, str, str, str]]:
     results = document.get("Results") if isinstance(document, dict) else None
     for result in results if isinstance(results, list) else ():
         for each in (result.get("Vulnerabilities") if isinstance(result, dict) else None) or ():
-            if not isinstance(each, dict) or each.get("Severity") not in ("CRITICAL", "HIGH"):
+            flaw = _reported_flaw(each)
+            if flaw is None:
                 continue
-            identity, package, version, fixed = (each.get(key) for key in ("VulnerabilityID", "PkgName", "InstalledVersion",
-                                                                         "FixedVersion"))
-            if not (isinstance(identity, str) and ID.fullmatch(identity) and isinstance(package, str) and isinstance(version, str)
-                    and package and version):
-                continue
-            fixed = fixed.strip() if isinstance(fixed, str) else ""
-            found.add((identity, package, version, fixed, each["Severity"]))
+            found.add(flaw)
             if len(found) >= FINDINGS * 4:
                 break
     return sorted(found)
+
+
+def _reported_flaw(each):
+    if not isinstance(each, dict) or each.get("Severity") not in ("CRITICAL", "HIGH"):
+        return None
+    identity, package, version, fixed = (each.get(key) for key in ("VulnerabilityID", "PkgName", "InstalledVersion",
+                                                                 "FixedVersion"))
+    if not (isinstance(identity, str) and ID.fullmatch(identity) and isinstance(package, str) and isinstance(version, str)
+            and package and version):
+        return None
+    fixed = fixed.strip() if isinstance(fixed, str) else ""
+    return identity, package, version, fixed, each["Severity"]
 
 
 def findings_of(image: str, document) -> List[Problem]:
@@ -175,7 +182,7 @@ def read_report(folder: str) -> object:
         raise Unavailable(f"the report of the scan cannot be read: {report.printable(str(error))[:100]}") from None
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
         raise Unavailable("the report of the scan is not JSON") from None
 
 
@@ -199,56 +206,71 @@ def scan_images(images: Sequence[str], scanner: str, token: str, user: str, seam
         if any(char in where for where in folders for char in BAD_PATH):
             raise Unavailable("a path of this scan holds a character a bind mount cannot carry")
         uid = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else None
-        code, _, _ = ask(["docker", "image", "inspect", scanner], 60, folders.config, runner)
-        if code != 0:
-            code, said, more = ask(["docker", "pull", "-q", scanner], PULL_TIMEOUT, folders.config, runner)
-            if code != 0:
-                raise Unavailable("the scanner image could not be pulled: " + " ".join(
-                    report.printable(line) for line in tail(more or said, 2)))
+        _ensure_scanner(scanner, folders, runner)
         for kind in ("db", "java-db"):
             download(scanner, folders, kind, uid, runner)
         if token and pull:
-            code, why = sign_in(HOST, user, token, folders.config)
-            if code != 0:
-                raise Unavailable(f"the sign-in to {HOST} failed" + (": " + report.printable(why.splitlines()[-1])[:120] if why else ""))
+            _scan_sign_in(sign_in, token, user, folders.config)
         found: List[Problem] = []
         missing: List[str] = []
         for number, reference in enumerate(images):
-            if pull:
-                code, said, more = ask(["docker", "pull", "--quiet", reference], PULL_TIMEOUT, folders.config, runner)
-                if code != 0:
-                    if NOT_THERE.search((more or "") + (said or "")):
-                        missing.append(reference)
-                        continue
-                    raise Unavailable(f"{report.printable(reference)} could not be pulled: "
-                                      + " ".join(report.printable(line) for line in tail(more or said, 2)))
-            else:
-                code, _, _ = ask(["docker", "image", "inspect", reference], 60, folders.config, runner)
-                if code != 0:
-                    missing.append(reference)
-                    continue
-            archive = f"{number}.tar"
-            code, said, more = ask(["docker", "save", "--output", os.path.join(folders.images, archive), reference], SAVE_TIMEOUT,
-                                   folders.config, runner)
-            if code != 0:
-                raise Unavailable(f"{report.printable(reference)} could not be saved to scan it: "
-                                  + " ".join(report.printable(line) for line in tail(more or said, 2)))
-            report_file = os.path.join(folders.out, "report.json")
-            if os.path.exists(report_file):
-                os.unlink(report_file)
-            code, said, more = ask(scan_command(scanner, folders, archive, uid), SCAN_TIMEOUT, folders.config, runner)
-            if code != 0:
-                raise Unavailable(f"the scan of {report.printable(reference)} did not run (exit {code}): "
-                                  + " ".join(report.printable(line) for line in tail(more or said, 3)))
-            found += findings_of(reference, read_report(folders.out))
-            try:
-                os.unlink(os.path.join(folders.images, archive))
-            except OSError:
-                pass
-            print(f"Scanned {reference}", file=out, flush=True)
+            if not _scan_image_available(reference, pull, folders, runner):
+                missing.append(reference)
+                continue
+            found += _scan_archive(reference, f"{number}.tar", scanner, folders, uid, runner, out)
         return found, missing
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _ensure_scanner(scanner, folders, runner):
+    code, _, _ = ask(["docker", "image", "inspect", scanner], 60, folders.config, runner)
+    if code != 0:
+        code, said, more = ask(["docker", "pull", "-q", scanner], PULL_TIMEOUT, folders.config, runner)
+        if code != 0:
+            raise Unavailable("the scanner image could not be pulled: " + " ".join(
+                report.printable(line) for line in tail(more or said, 2)))
+
+
+def _scan_sign_in(sign_in, token, user, config):
+    code, why = sign_in(HOST, user, token, config)
+    if code != 0:
+        raise Unavailable(f"the sign-in to {HOST} failed" + (": " + report.printable(why.splitlines()[-1])[:120] if why else ""))
+
+
+def _scan_image_available(reference, pull, folders, runner):
+    if not pull:
+        code, _, _ = ask(["docker", "image", "inspect", reference], 60, folders.config, runner)
+        return code == 0
+    code, said, more = ask(["docker", "pull", "--quiet", reference], PULL_TIMEOUT, folders.config, runner)
+    if code != 0:
+        if NOT_THERE.search((more or "") + (said or "")):
+            return False
+        raise Unavailable(f"{report.printable(reference)} could not be pulled: "
+                          + " ".join(report.printable(line) for line in tail(more or said, 2)))
+    return True
+
+
+def _scan_archive(reference, archive, scanner, folders, uid, runner, out):
+    code, said, more = ask(["docker", "save", "--output", os.path.join(folders.images, archive), reference], SAVE_TIMEOUT,
+                           folders.config, runner)
+    if code != 0:
+        raise Unavailable(f"{report.printable(reference)} could not be saved to scan it: "
+                          + " ".join(report.printable(line) for line in tail(more or said, 2)))
+    report_file = os.path.join(folders.out, "report.json")
+    if os.path.exists(report_file):
+        os.unlink(report_file)
+    code, said, more = ask(scan_command(scanner, folders, archive, uid), SCAN_TIMEOUT, folders.config, runner)
+    if code != 0:
+        raise Unavailable(f"the scan of {report.printable(reference)} did not run (exit {code}): "
+                          + " ".join(report.printable(line) for line in tail(more or said, 3)))
+    findings = findings_of(reference, read_report(folders.out))
+    try:
+        os.unlink(os.path.join(folders.images, archive))
+    except OSError:
+        pass
+    print(f"Scanned {reference}", file=out, flush=True)
+    return findings
 
 
 def _to_fix(problems: Sequence[Problem]) -> int:

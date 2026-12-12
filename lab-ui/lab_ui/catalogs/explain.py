@@ -12,6 +12,9 @@ from . import standard, trust
 from .report import ERROR, INFO, WARNING, printable
 from .rules import FAMILIES, codeowners, commits, dockerfiles, family, guides, images, secrets, structure, workflows
 
+PUBLISH_GATE = "publish gate"
+E2E_PLAN = "e2e plan"
+
 # Why a rule exists, for the rules of this package
 DETAILS: Dict[str, str] = {
     "ST01": "A link can lead out of the catalog to a file of whoever reads the folder, and a tool that follows it reads "
@@ -124,24 +127,24 @@ STAGES = (
     ("SM01", ERROR, "smoke", "{service} was not healthy after 240 s"),
     ("SM02", ERROR, "smoke", "{service} exited with {code}"),
     ("SM03", WARNING, "smoke", "{unit} was not tried: it needs settings or a license."),
-    ("PB01", ERROR, "publish gate", "The version in catalog.yml ({a}) is not the tag ({b}). Fix: bump the version, then tag again."),
-    ("PB02", ERROR, "publish gate", "The tag {tag} is not on main."),
-    ("PB03", ERROR, "publish gate", "Catalog CI result has not passed on {sha7}. Fix: wait for it, or fix what failed."),
+    ("PB01", ERROR, PUBLISH_GATE, "The version in catalog.yml ({a}) is not the tag ({b}). Fix: bump the version, then tag again."),
+    ("PB02", ERROR, PUBLISH_GATE, "The tag {tag} is not on main."),
+    ("PB03", ERROR, PUBLISH_GATE, "Catalog CI result has not passed on {sha7}. Fix: wait for it, or fix what failed."),
     ("PB04", ERROR, "publish", "{image}:{version} was published from another commit. Fix: bump the version."),
-    ("PB05", ERROR, "publish gate", "catalog.yml images is {x}; this repository publishes to {y}."),
+    ("PB05", ERROR, PUBLISH_GATE, "catalog.yml images is {x}; this repository publishes to {y}."),
     ("PB06", ERROR, "publish", "{image} carries a license label but is built from another project's source."),
     ("PB07", ERROR, "guard", "main was force-pushed, it was at {sha}: the commits people pinned are gone. Fix: restore it from "
                              "that commit, then run catalog.py repo-settings."),
-    ("PB08", ERROR, "publish gate", "The commit {sha7} carries a tool credit in its message or its author. main is never "
+    ("PB08", ERROR, PUBLISH_GATE, "The commit {sha7} carries a tool credit in its message or its author. main is never "
                                     "rewritten. Fix: find how it got there (the merge settings) and write the next title "
                                     "without it."),
-    ("E2E01", ERROR, "e2e plan", "{item}: {service} reads GRAVITEE_LICENSE. Fix: only an overlay on a core service may read it."),
-    ("E2E02", ERROR, "e2e plan", "A pull request is tried from the workflow of main. Fix: run this workflow on main."),
+    ("E2E01", ERROR, E2E_PLAN, "{item}: {service} reads GRAVITEE_LICENSE. Fix: only an overlay on a core service may read it."),
+    ("E2E02", ERROR, E2E_PLAN, "A pull request is tried from the workflow of main. Fix: run this workflow on main."),
     ("E2E03", ERROR, "e2e plan and gate", "The head of pull request {n} is {sha7}, not the commit you read ({sha7}). Fix: read the "
                                           "new commits, then run again with the new one."),
-    ("E2E04", ERROR, "e2e plan", "{input} is not what it says. Fix: pr is digits only; sha is 40 hexadecimal characters; items "
+    ("E2E04", ERROR, E2E_PLAN, "{input} is not what it says. Fix: pr is digits only; sha is 40 hexadecimal characters; items "
                                  "are words that name an item and do not start with a dash."),
-    ("E2E05", ERROR, "e2e plan", "The change touches {paths}, which this workflow does not try. Fix: merge it first, a maintainer "
+    ("E2E05", ERROR, E2E_PLAN, "The change touches {paths}, which this workflow does not try. Fix: merge it first, a maintainer "
                                  "reads it as code, then try the items."),
     ("LK01", WARNING, "nightly", "{path}:{line}: the link {url} answers {status}."),
     ("SC01", ERROR, "scan", "{image}: {id} in {package} {version}, fixed in {fixed}. Fix: update the package or the base image."),

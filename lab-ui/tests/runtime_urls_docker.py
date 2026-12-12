@@ -104,7 +104,7 @@ class RuntimeUrlsDocker(unittest.TestCase):
                 expected["url"] = "http://localhost:28083/callback"
                 expected["nested"]["definition"] = '{"target":"http://host.docker.internal:28082/api"}'
                 self.assertEqual(json.loads(out), expected)
-                self.assertEqual(storage.inspect("container", [cid])[0]["State"]["Paused"], False)
+                self.assertIs(storage.inspect("container", [cid])[0]["State"]["Paused"], False)
             finally:
                 cleanup()
 

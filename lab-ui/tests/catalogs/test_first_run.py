@@ -278,7 +278,7 @@ class Content(Quiet):
     def test_none_without_a_listed_catalog_offers_nothing(self):
         (self.root / "catalogs.default.json").unlink()
         self.put()
-        self.assertEqual(firstrun.content()["offer"], None, "the page then offers to browse")
+        self.assertIsNone(firstrun.content()["offer"], "the page then offers to browse")
 
     def test_no_file_at_all_is_none_too(self):
         self.assertEqual(firstrun.content()["key"], "none")

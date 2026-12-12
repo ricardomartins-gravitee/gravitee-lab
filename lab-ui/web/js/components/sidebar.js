@@ -67,7 +67,8 @@ function renderHealth() {
   const state = store.state, sandboxes = $("#sandbox-health");
   const running = store.offline || store.error || state?.docker.error ? 0
     : Object.values(state?.runtime_scopes || {}).filter((scope) => scope.running).length;
-  const summary = running ? `${running} ${running === 1 ? "sandbox" : "sandboxes"} running` : "";
+  const noun = running === 1 ? "sandbox" : "sandboxes";
+  const summary = running ? `${running} ${noun} running` : "";
   sandboxes.hidden = !summary;
   $("#sandbox-health-text").textContent = summary;
   sandboxes.dataset.tip = summary;
@@ -93,13 +94,13 @@ let applying = [];   // what the Apply notice named last: it names it alone whil
 
 // The pages whose head has the platform's Start: the Containers' and the Dashboard's, which draw one head; the banner leaves its Start
 // notice out there. Its Apply notice is left out on Containers alone (lab())
-const PLATFORM_HEAD = ["stack", "dashboard"];
+const PLATFORM_HEAD = new Set(["stack", "dashboard"]);
 
 // The pages with a Start of their own that runs the platform: those, a playground's page, whose Start brings the
 // platform with the playground, and Logs while nothing runs
 function ownStart() {
   const id = router.current?.page.id;
-  return PLATFORM_HEAD.includes(id) || id === "runtimes" || id === "playground" || (id === "logs" && offersStart());
+  return PLATFORM_HEAD.has(id) || id === "runtimes" || id === "playground" || (id === "logs" && offersStart());
 }
 
 // What the notices about Docker offer: the machine's checks, each with its fix
@@ -145,8 +146,14 @@ function lab({ docker, platform, license, addons, playgrounds }) {
 function banner(state) {
   // Before the first state, the page says it in its place (core.js): the banner says nothing yet
   if (!state) return { html: "", calm: true };
-  const notices = store.error ? [{ tone: "err", title: esc(store.error) }]
-    : store.offline ? [{ tone: "err", title: "Lab UI offline", text: "What the page shows is what it last heard" }] : [];
+  let notices;
+  if (store.error) {
+    notices = [{ tone: "err", title: esc(store.error) }];
+  } else if (store.offline) {
+    notices = [{ tone: "err", title: "Lab UI offline", text: "What the page shows is what it last heard" }];
+  } else {
+    notices = [];
+  }
   if (state.docker.error) notices.push({ tone: "err", title: esc(state.docker.title || "Docker is not reachable"), text: esc(state.docker.error), action: MACHINE });
   else if (!state.blind) notices.push(...lab(state));
   notices.push(...state.problems.map(problem));
@@ -161,7 +168,10 @@ export function renderShell() {
   const { html, calm } = banner(state), el = $("#banner");
   el.hidden = !html;
   el.classList.toggle("calm", calm);
-  if (setHTML(el, html)) paintActions(el);
+  if (setHTML(el, html)) {
+    $("#banner-said").textContent = el.textContent.trim();
+    paintActions(el);
+  }
   if (!state) return;
 
   // While the Lab UI does not answer, what it said last of its job is no longer known to be true: the chip
@@ -170,7 +180,9 @@ export function renderShell() {
   const job = store.offline ? null : state.job, busy = !!job && !job.done, canceled = job?.error === "Canceled";
   const activity = $("#activity");
   activity.hidden = !job || (job.done && job.ok);
-  activity.className = "activity meter" + (!job ? "" : busy ? " running" : job.ok || canceled ? "" : " failed");
+  activity.className = "activity meter";
+  activity.classList.toggle("running", busy);
+  activity.classList.toggle("failed", Boolean(job?.done && !job.ok && !canceled));
   $("#activity-text").textContent = activity.hidden ? "" : jobTitle(job);
   if (activity.hidden) {
     delete activity.dataset.tip;

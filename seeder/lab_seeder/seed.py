@@ -103,7 +103,8 @@ def main():
     except SeedError as e:
         log("seed", f"✗ {e}")
         return 1
-    except Exception:  # noqa: BLE001 - its traceback is for the container logs, its last line for the person
+    # its traceback is for the container logs, its last line for the person
+    except Exception:  # noqa: BLE001
         traceback.print_exc()
         sys.stderr.flush()
         log("seed", "✗ The seed stopped on an error it did not expect: the lines above say where")

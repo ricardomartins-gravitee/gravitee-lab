@@ -48,6 +48,14 @@ def _clauses(whys):
     image, configuration, not created. `cause` is the clause as data: {kind: tag, saved, running, older} (None for both
     tags when there are too many to say), {kind: image, tag, built}, {kind: settings, settings}, {kind: config} or
     {kind: absent}."""
+    clauses = _tag_clauses(whys) + _image_clause(whys) + _config_clauses(whys)
+    absent = [name for name, found in whys.items() if found["kind"] == "absent"]
+    if absent:
+        clauses.append((absent, "not created yet", None, {"kind": "absent"}))
+    return clauses
+
+
+def _tag_clauses(whys):
     clauses, tags = [], {}
     for name, found in whys.items():
         if found["kind"] == "tag":
@@ -59,14 +67,24 @@ def _clauses(whys):
         clauses.extend((names, f"{saved} is saved, {running} still runs", None,
                         {"kind": "tag", "saved": saved, "running": running, "older": versions.older(saved, running)})
                        for (saved, running), names in tags.items())
+    return clauses
+
+
+def _image_clause(whys):
     images = [name for name, found in whys.items() if found["kind"] == "image"]
-    if images:
-        single = whys[images[0]]
-        one = len(images) == 1
-        clauses.append((images, "its image was built again since it started" if single["built"] and one
-                        else f"image {single['tag']} changed since it started" if one
-                        else "their images changed since they started", None,
-                        {"kind": "image", "tag": single["tag"] if one else None, "built": bool(single["built"] and one)}))
+    if not images:
+        return []
+    single = whys[images[0]]
+    one = len(images) == 1
+    built = bool(single["built"] and one)
+    message = "their images changed since they started"
+    if one:
+        message = "its image was built again since it started" if built else f"image {single['tag']} changed since it started"
+    return [(images, message, None, {"kind": "image", "tag": single["tag"] if one else None, "built": built})]
+
+
+def _config_clauses(whys):
+    clauses = []
     configs = {}
     for name, found in whys.items():
         if found["kind"] == "config":
@@ -76,10 +94,15 @@ def _clauses(whys):
         clauses.append((names, f"its {what} changed since it started" + (f": {spelled(settings)}" if settings else ""),
                         f"their {what} changed since they started" + (f": {spelled(settings)}" if settings else ""),
                         {"kind": "settings", "settings": list(settings)} if settings else {"kind": "config"}))
-    absent = [name for name, found in whys.items() if found["kind"] == "absent"]
-    if absent:
-        clauses.append((absent, "not created yet", None, {"kind": "absent"}))
     return clauses
+
+
+def _phrase(subject, wording, owner):
+    if owner:
+        return f"{subject} ({wording})" if subject else wording
+    if subject:
+        return f"{subject}: {wording}"
+    return wording[:1].upper() + wording[1:]
 
 
 def line(whys, labels=None, owner="", whole=False):
@@ -95,11 +118,11 @@ def line(whys, labels=None, owner="", whole=False):
     for names, text, plural, _ in clauses:
         subject = ", ".join(_services(names, labels, sole))
         wording = plural if plural and len(names) > 1 and not (sole and owner) else text
-        if owner:
-            said.append(f"{subject} ({wording})" if subject else wording)
-        else:
-            said.append(f"{subject}: {wording}" if subject else wording[:1].upper() + wording[1:])
-    return (f"{owner}: " if owner else "") + "; ".join(said) + "." if said else ""
+        said.append(_phrase(subject, wording, owner))
+    if not said:
+        return ""
+    prefix = f"{owner}: " if owner else ""
+    return prefix + "; ".join(said) + "."
 
 
 def causes(whys, labels=None, whole=False):

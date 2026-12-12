@@ -15,8 +15,8 @@ For each unit the trust policy judged OK (`ci.load`, the same reading the build 
    the smoke never gives), a license (`x-gravitee.requires.license`) or a remote platform (`x-gravitee.gateway`: it runs the
    gateway of a platform, and works only with that platform's token) is **not tried**: said (SM03, a warning) and never taken for a
    pass, the convention of the engine's `e2e.py`, whose exit code 2 is "not tried".
-3. The bind directories the unit keeps its state in (`.state/` inside its own folder) are made, mode 777, as the Lab's `make init`
-   did, then `docker compose -p catalog-smoke-<unit> -f docker-compose.yml -f on.yml up -d --wait --wait-timeout 240 --no-build
+3. Writable bind mounts use a fresh tmpfs at each target so that a non-root container can write without access to host state.
+   Then `docker compose -p catalog-smoke-<unit> -f docker-compose.yml -f on.yml up -d --wait --wait-timeout 240 --no-build
    --pull missing --no-deps <services>` runs in a temporary project of this process in which the catalog is linked (the way `check`
    reads a folder: nothing is linked into the Lab and nothing of it is written), with the build environment of 5.5. The services
    start in waves, one for each level of `depends_on` among them, so that a service never starts before what it waits for. A unit
@@ -41,7 +41,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import time
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
@@ -62,8 +61,6 @@ UP_TIMEOUT = 900    # seconds for one `up`: the wait, and what is pulled before 
 LOG_LINES = 60      # lines of the log of a container that is not up
 SEED = "seed"
 ROLE = "io.gravitee.role"
-STATE = ".state"
-STATE_FOLDERS = 100   # the most state folders a unit has made for it: a handful is what a unit names
 PROJECT = "catalog-smoke"
 NAME_LIMIT = 63
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -71,7 +68,7 @@ SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # `error while interpolating services.web.environment.TOKEN: required variable TOKEN is missing a value: set TOKEN`) after its own
 # `Cannot be read: `. Anchored at the start and with the variable a plain name, so that a name in a stranger's file that happens to
 # spell the words inside another error cannot make a unit that does not load look like one that only lacks a setting
-NEEDS_SETTING = re.compile(r"Cannot be read: error while interpolating \S{1,300}: required variable [A-Za-z_][A-Za-z0-9_]* is missing a value")
+NEEDS_SETTING = re.compile(r"Cannot be read: error while interpolating \S{1,300}: required variable [A-Za-z_](?a:\w*) is missing a value")
 # What `up` says when an image is neither here nor to be had: the machine's registry access, not the unit's health
 NO_IMAGE = re.compile(r"pull access denied|manifest unknown|no matching manifest|toomanyrequests|failed to resolve reference|"
                       r"repository does not exist|image .{1,200} not found|No such image|failed to pull|error pulling image", re.I)
@@ -128,25 +125,56 @@ def select(unit: Loaded) -> Selection:
     in a chain costs what ten thousand cost."""
     services = unit.config.get("services") if isinstance(unit.config, dict) else None
     services = services if isinstance(services, dict) else {}
+    kept, left = _own_services(unit.own, services)
+    needed_by = _reverse_dependencies(kept)
+    own = set(unit.own)
+    _prune_dependencies(kept, left, needed_by, own)
+    _prune_unused_setup(kept, left, own, services)
+    waves = _start_waves(kept, needed_by)
+    placed = {name for wave in waves for name in wave}
+    for name in kept.keys() - placed:
+        left[name] = "its dependencies form a cycle"
+    once = {tie for name in kept for tie in completed(services[name]) if tie in kept}
+    waves = _group_once_services(waves, once, kept, services)
+    return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
+
+
+def _own_services(own, services):
+    """Choose the unit’s services that can run independently of the platform and license."""
     left: Dict[str, str] = {}
     kept: Dict[str, Set[str]] = {}
-    for name in unit.own:
+    for name in own:
         service = services.get(name)
-        if not isinstance(service, dict) or not SERVICE.fullmatch(str(name)):
-            left[name] = "it cannot be read"
-            continue
-        labels = service.get("labels") or {}
-        if labels.get(ROLE) == SEED:
-            left[name] = "it is the seed, which needs the platform"
-        elif labels.get(LICENSE_LABEL) == "required":
-            left[name] = "it exits without a license"
+        reason = _not_independent(name, service)
+        if reason:
+            left[name] = reason
         else:
             kept[name] = dependencies(service)
-    own = set(unit.own)
+    return kept, left
+
+
+def _not_independent(name, service):
+    if not isinstance(service, dict) or not SERVICE.fullmatch(str(name)):
+        return "it cannot be read"
+    labels = service.get("labels") or {}
+    if labels.get(ROLE) == SEED:
+        return "it is the seed, which needs the platform"
+    if labels.get(LICENSE_LABEL) == "required":
+        return "it exits without a license"
+    return ""
+
+
+def _reverse_dependencies(kept):
+    """Index dependents so they can be reconsidered when a service is dropped or started."""
     needed_by: Dict[str, List[str]] = {}
     for name, ties in kept.items():
         for tie in ties:
             needed_by.setdefault(tie, []).append(name)
+    return needed_by
+
+
+def _prune_dependencies(kept, left, needed_by, own):
+    """Remove services whose dependencies are outside the selection."""
     every = set(kept)
     pending = [name for name, ties in kept.items() if not ties <= every]
     while pending:
@@ -159,6 +187,10 @@ def select(unit: Loaded) -> Selection:
         left[name] = ("it depends on " + ", ".join(report.printable(each) for each in missing[:5]) +
                       (", which this unit does not run" if outside else ", which is left out"))
         pending.extend(needed_by.get(name, ()))
+
+
+def _prune_unused_setup(kept, left, own, services):
+    """Drop a one-shot setup if every service it serves was left out."""
     # A service that runs once for others (they wait for it to complete) prepares what they need: when every one of them is left out
     # and no service started here depends on it, it would exit alone, which is no verdict on the unit, so it is left out with them
     waiters: Dict[str, List[str]] = {}
@@ -166,40 +198,49 @@ def select(unit: Loaded) -> Selection:
         for tie in completed(services[name]) if isinstance(services.get(name), dict) else ():
             waiters.setdefault(tie, []).append(name)
     for name in sorted(set(kept) & set(waiters)):
-        if not any(name in ties for other, ties in kept.items() if other != name):
-            kept.pop(name)
-            shown = sorted(waiters[name])
-            left[name] = ("it runs once for " + ", ".join(report.printable(each) for each in shown[:5]) +
-                          (", which is left out" if len(shown) == 1 else ", which are left out"))
+        if any(name in ties for other, ties in kept.items() if other != name):
+            continue
+        kept.pop(name)
+        shown = sorted(waiters[name])
+        left[name] = ("it runs once for " + ", ".join(report.printable(each) for each in shown[:5]) +
+                      (", which is left out" if len(shown) == 1 else ", which are left out"))
+
+
+def _start_waves(kept, needed_by):
+    """Group services by the earliest wave in which all their dependencies are ready."""
     waves: List[List[str]] = []
     degree = {name: len(ties) for name, ties in kept.items()}
     ready = [name for name in kept if degree[name] == 0]
     while ready:
         waves.append(ready)
-        following: List[str] = []
-        for name in ready:
-            for other in needed_by.get(name, ()):
-                if other in degree:
-                    degree[other] -= 1
-                    if degree[other] == 0:
-                        following.append(other)
-        ready = following
-    placed = {name for wave in waves for name in wave}
-    for name in kept:
-        if name not in placed:   # a cycle: Compose would refuse it, and so is it not started
-            left[name] = "its dependencies form a cycle"
-    once = {tie for name in kept for tie in completed(services[name]) if tie in kept}
+        ready = _ready_dependents(ready, degree, needed_by)
+    return waves
+
+
+def _ready_dependents(ready, degree, needed_by):
+    following: List[str] = []
+    for name in ready:
+        for other in needed_by.get(name, ()):
+            if other not in degree:
+                continue
+            degree[other] -= 1
+            if degree[other] == 0:
+                following.append(other)
+    return following
+
+
+def _group_once_services(waves, once, kept, services):
     # `up --wait` of a service that runs once and exits answers no ("exited (0)") when it is alone in its call, and well when
     # the service that waits for it is in the same call: it goes to the wave of the first one that does
     wave_of = {name: at for at, wave in enumerate(waves) for name in wave}
     for name in sorted(once & set(wave_of)):
         first = min((wave_of[each] for each in kept if each in wave_of and name in completed(services[each])), default=None)
-        if first is not None and wave_of[name] < first:
-            waves[wave_of[name]].remove(name)
-            waves[first].append(name)
-            wave_of[name] = first
-    waves = [wave for wave in waves if wave]
-    return Selection(waves, [(name, left[name]) for name in unit.own if name in left], frozenset(once))
+        if not (first is not None and wave_of[name] < first):
+            continue
+        waves[wave_of[name]].remove(name)
+        waves[first].append(name)
+        wave_of[name] = first
+    return [wave for wave in waves if wave]
 
 
 def nameless(unit: Loaded, services: Sequence[str]) -> List[str]:
@@ -215,57 +256,6 @@ def project_name(unit: Loaded) -> str:
     the first twelve characters of its hash."""
     name = f"{PROJECT}-{unit.kind}-{unit.name}"
     return name if len(name) <= NAME_LIMIT else f"{PROJECT}-{hashlib.sha256(unit.key.encode()).hexdigest()[:12]}"
-
-
-def state_folders(unit: Loaded, services: Sequence[str]) -> List[str]:
-    """The folders below the `.state` of the unit that its started services bind, relative to the unit's folder (`.state`,
-    `.state/data`): the only place a unit may write in its own folder (T12). The resolved JSON names them as they were when it was
-    read, in a project of that moment, so what is taken is the part after the unit's own folder. At most STATE_FOLDERS, each once."""
-    marker = "/" + os.path.dirname(unit.file) + "/"
-    found: Dict[str, None] = {}
-    config = unit.config.get("services") if isinstance(unit.config, dict) else None
-    for name in services:
-        service = (config or {}).get(name)
-        for volume in (service.get("volumes") if isinstance(service, dict) else None) or ():
-            source = volume.get("source") if isinstance(volume, dict) and volume.get("type") == "bind" else None
-            if not isinstance(source, str) or marker not in source:
-                continue
-            rest = source.split(marker, 1)[1].rstrip("/")
-            parts = rest.split("/")
-            if parts[0] == STATE and all(re.fullmatch(r"[A-Za-z0-9._+-]+", part) and part not in (".", "..") for part in parts):
-                found[rest] = None
-                if len(found) >= STATE_FOLDERS:
-                    return sorted(found)
-    return sorted(found)
-
-
-def make_state(unit: Loaded, wanted: Sequence[str]) -> List[str]:
-    """Makes (mode 777, as `make init` did, so that a container that does not run as root can write) the folders of `wanted` below
-    the unit's real folder, and answers the ones it made. It never follows a link and never leaves the folder: a name that is a
-    link, or a file, is left as it is (Compose will say what it makes of it)."""
-    made: List[str] = []
-    base = unit.folder
-    if not base or not os.path.isdir(base):
-        return made
-    for rest in wanted:
-        here = base
-        for part in rest.split("/"):
-            here = os.path.join(here, part)
-            try:
-                info = os.lstat(here)
-            except FileNotFoundError:
-                try:
-                    os.mkdir(here, 0o777)
-                    os.chmod(here, 0o777)
-                    made.append(os.path.relpath(here, base))
-                except OSError:
-                    break
-                continue
-            except OSError:
-                break
-            if not stat.S_ISDIR(info.st_mode):   # (lstat: a link is not a folder, whatever it points to)
-                break
-    return made
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -292,16 +282,7 @@ def project_session(folder: str):
             if unit.key not in configs:
                 value = compose.config_json(["-p", project_name(unit), *compose.all_files([
                     paths.CATALOG_FILES[unit.kind].format(ns=ns, name=unit.name)])], environ=compose.build_environment())
-                selected = {name for wave in select(unit).waves for name in wave}
-                value["services"] = {name: service for name, service in value["services"].items() if name in selected}
-                for service_name, service in value["services"].items():
-                    service.pop("container_name", None)
-                    for index, mount in enumerate(service.get("volumes", [])):
-                        if mount.get("type") == "bind" and not mount.get("read_only"):
-                            # A smoke starts fresh; never give it the catalog's existing .state.
-                            rest = f".state/{unit.kind}-{unit.name}/{service_name}-{index}"
-                            make_state(unit._replace(folder=str(linked.root)), [rest])
-                            mount["source"] = str(Path(linked.root) / rest)
+                _isolate_smoke_services(value, select(unit))
                 target = Path(linked.root) / ("smoke-" + unit.kind + "-" + unit.name + ".json")
                 paths.write_atomic(target, json.dumps(value))
                 configs[unit.key] = value, target
@@ -319,6 +300,16 @@ def project_session(folder: str):
 # ---------------------------------------------------------------------------------------------------------------------
 # Starting, looking, tearing down
 # ---------------------------------------------------------------------------------------------------------------------
+
+def _isolate_smoke_services(value, selection):
+    selected = {name for wave in selection.waves for name in wave}
+    value["services"] = {name: service for name, service in value["services"].items() if name in selected}
+    for service in value["services"].values():
+        service.pop("container_name", None)
+        for index, mount in enumerate(service.get("volumes", [])):
+            if mount.get("type") == "bind" and not mount.get("read_only"):
+                service["volumes"][index] = {"type": "tmpfs", "target": mount["target"]}
+
 
 class Outcome(NamedTuple):
     """How a unit went: `state` is started, failed, not_tried or nothing (no service of it can start without the platform)."""
@@ -437,36 +428,47 @@ def start_unit(unit: Loaded, selection: Selection, docker: Docker, sleep: Callab
     logs: Dict[str, List[str]] = {}
     started: List[str] = []
     for wave in selection.waves:
-        for name in nameless(unit, wave):
-            docker.tag(unit, name)
-        code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
-        text = said + "\n" + out
-        if code == 127 or compose.missing(text):
-            raise Unavailable(COMPOSE_GONE)
-        if compose.unreachable(text):
-            raise Unavailable(DOCKER_DOWN_FIX)
-        if code == 0:
-            sleep(SETTLE)   # (a service with no health check is "running" the moment it starts: it may still die)
-        states = state_of(docker.ps(unit), wave)
-        bad = [name for name in wave if not healthy(states[name], name in selection.done)]
-        if code != 0:
-            if NO_IMAGE.search(text) and all(states[name][0] == "missing" for name in bad):
-                raise Unavailable("an image of " + report.printable(unit.key) + " is not here and cannot be pulled (" +
-                                  " ".join(report.printable(line) for line in tail(text, 1)) + "): build it first "
-                                  "(catalog.py ci build)")
-            bad = bad or list(wave)   # (up said no and everything looks fine: the wave is not shown to have worked)
+        states, bad = _start_wave(unit, wave, selection.done, docker, sleep)
         if not bad:
             started += wave
             continue
-        for name in bad:
-            state, _, exit_code = states[name]
-            if state in ("exited", "dead"):
-                problems.append(problem("SM02", unit.file, service=report.printable(name), code=exit_code))
-            else:
-                problems.append(problem("SM01", unit.file, service=report.printable(name)))
-            logs[name] = docker.logs(unit, name)
+        problems, logs = _wave_failures(unit, docker, states, bad)
         return Found(problems, logs, started + [name for name in wave if name not in bad])
     return Found(problems, logs, started)
+
+
+def _start_wave(unit, wave, done, docker, sleep):
+    for name in nameless(unit, wave):
+        docker.tag(unit, name)
+    code, out, said = docker.compose(unit, *up_words(wave), timeout=UP_TIMEOUT)
+    text = said + "\n" + out
+    if code == 127 or compose.missing(text):
+        raise Unavailable(COMPOSE_GONE)
+    if compose.unreachable(text):
+        raise Unavailable(DOCKER_DOWN_FIX)
+    if code == 0:
+        sleep(SETTLE)   # (a service with no health check is "running" the moment it starts: it may still die)
+    states = state_of(docker.ps(unit), wave)
+    bad = [name for name in wave if not healthy(states[name], name in done)]
+    if code != 0:
+        if NO_IMAGE.search(text) and all(states[name][0] == "missing" for name in bad):
+            raise Unavailable("an image of " + report.printable(unit.key) + " is not here and cannot be pulled (" +
+                              " ".join(report.printable(line) for line in tail(text, 1)) + "): build it first "
+                              "(catalog.py ci build)")
+        bad = bad or list(wave)   # (up said no and everything looks fine: the wave is not shown to have worked)
+    return states, bad
+
+
+def _wave_failures(unit, docker, states, bad):
+    problems, logs = [], {}
+    for name in bad:
+        state, _, exit_code = states[name]
+        if state in ("exited", "dead"):
+            problems.append(problem("SM02", unit.file, service=report.printable(name), code=exit_code))
+        else:
+            problems.append(problem("SM01", unit.file, service=report.printable(name)))
+        logs[name] = docker.logs(unit, name)
+    return problems, logs
 
 
 def lines_of(outcomes: Sequence[Outcome]) -> List[str]:
@@ -509,14 +511,7 @@ def main(argv, out, err, **seams) -> int:
     root = os.path.abspath(args.path)
     runner, sleep, session = seams.get("runner"), seams.get("sleep") or time.sleep, seams.get("session") or project_session
     loading = load(root, names)
-    problems: List[Problem] = []
-    outcomes: List[Outcome] = []
-    for each in loading.refused:
-        if needs_settings(each):
-            problems.append(problem("SM03", each.file, unit=each.key))
-            outcomes.append(Outcome(each.key, "not_tried", (), 0.0, "it needs settings or a license"))
-        else:
-            problems += refusals([each], "tried")
+    problems, outcomes = _smoke_refusals(loading.refused)
     logs: Dict[str, List[str]] = {}
     ready = False
     for unit in loading.units:
@@ -535,21 +530,7 @@ def main(argv, out, err, **seams) -> int:
         if not ready:
             docker_ready(runner)
             ready = True
-        started_at = time.monotonic()
-        project = project_name(unit)
-        try:
-            with session(root) as opened:
-                docker = Docker(project, opened, runner)
-                try:
-                    result = start_unit(unit, selection, docker, sleep)
-                finally:
-                    stuck = docker.down(unit)   # whatever happened, nothing is left running
-                    if stuck:
-                        raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
-                    docker.untag()
-        except check.ComposeGone:
-            raise Unavailable(COMPOSE_GONE) from None
-        spent = time.monotonic() - started_at
+        result, spent = _run_smoke(root, unit, selection, runner, sleep, session)
         problems += result.problems
         logs.update({f"{unit.key} {name}": lines for name, lines in result.logs.items()})
         if result.problems:
@@ -557,13 +538,50 @@ def main(argv, out, err, **seams) -> int:
             outcomes.append(Outcome(unit.key, "failed", tuple(result.started), spent, "; ".join(bad)))
         else:
             outcomes.append(Outcome(unit.key, "started", tuple(result.started), spent))
+    extra = _report_smoke(out, args.ci, outcomes, logs)
+    return conclude(problems, args, out, "make ci", title="Start what does not need the platform", extra=extra)
+
+
+
+def _smoke_refusals(refused):
+    problems: List[Problem] = []
+    outcomes: List[Outcome] = []
+    for each in refused:
+        if needs_settings(each):
+            problems.append(problem("SM03", each.file, unit=each.key))
+            outcomes.append(Outcome(each.key, "not_tried", (), 0.0, "it needs settings or a license"))
+        else:
+            problems += refusals([each], "tried")
+    return problems, outcomes
+
+
+def _report_smoke(out, ci, outcomes, logs):
     out.write("\n".join(lines_of(outcomes)) + "\n")
     for label, lines in logs.items():
         out.write(f"The last {len(lines)} lines of the log of {report.printable(label)}:\n")
         out.write(report.untrusted_text("\n".join(lines) + "\n"))
     extra = ""
-    if args.ci:
+    if ci:
         extra = "### Units started\n\n" + (table(outcomes) if outcomes else "No unit to start.\n")
         for label, lines in logs.items():
             extra += f"\nThe last {len(lines)} lines of the log of `{label.replace('`', '')}`:\n\n" + fence(lines)
-    return conclude(problems, args, out, "make ci", title="Start what does not need the platform", extra=extra)
+    return extra
+
+
+def _run_smoke(root, unit, selection, runner, sleep, session):
+    started_at = time.monotonic()
+    project = project_name(unit)
+    try:
+        with session(root) as opened:
+            docker = Docker(project, opened, runner)
+            try:
+                result = start_unit(unit, selection, docker, sleep)
+            finally:
+                stuck = docker.down(unit)   # whatever happened, nothing is left running
+                if stuck:
+                    raise Unavailable(f"The smoke of {report.printable(unit.key)} could not remove its project {project}: {stuck}")
+                docker.untag()
+    except check.ComposeGone:
+        raise Unavailable(COMPOSE_GONE) from None
+    spent = time.monotonic() - started_at
+    return result, spent

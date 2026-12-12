@@ -146,11 +146,15 @@ def collisions(order, owned, closures, blocked=()):
         if found:
             hit[key] = f"Same name as {shown(found[1], 80)}"
         elif key not in skip:
-            display = mine.get("name") or key[-1]
-            for group in claimed:
-                for name in mine.get(group) or ():
-                    claimed[group].setdefault(name, (key, display, mine))
+            _claim_names(claimed, key, mine)
     return hit
+
+
+def _claim_names(claimed, key, mine):
+    display = mine.get("name") or key[-1]
+    for group in claimed:
+        for name in mine.get(group) or ():
+            claimed[group].setdefault(name, (key, display, mine))
 
 
 def _twins(owner, mine):
@@ -175,16 +179,21 @@ def owned_names(unit_config, core_config, own, included=()):
     config, core = unit_config or {}, core_config or {}
     services = config.get("services") if isinstance(config.get("services"), dict) else {}
     kept = [name for name in own if name in services]
+    containers = _container_aliases(services, kept)
+    declared = config.get("volumes") if isinstance(config.get("volumes"), dict) else {}
+    theirs = set(core.get("volumes") or ()) | {name for other in included for name in (other or {}).get("volumes") or ()}
+    return {"services": list(kept), "containers": list(dict.fromkeys(name for name in containers if isinstance(name, str) and name)),
+            "volumes": sorted(name for name in declared if name not in theirs)}
+
+
+def _container_aliases(services, kept):
     containers = [services[name].get("container_name") for name in kept if isinstance(services[name], dict)]
     for name in kept:
         networks = services[name].get("networks") if isinstance(services[name], dict) else None
         for options in networks.values() if isinstance(networks, dict) else ():
             aliases = options.get("aliases") if isinstance(options, dict) else None
             containers += aliases if isinstance(aliases, list) else []
-    declared = config.get("volumes") if isinstance(config.get("volumes"), dict) else {}
-    theirs = set(core.get("volumes") or ()) | {name for other in included for name in (other or {}).get("volumes") or ()}
-    return {"services": list(kept), "containers": list(dict.fromkeys(name for name in containers if isinstance(name, str) and name)),
-            "volumes": sorted(name for name in declared if name not in theirs)}
+    return containers
 
 
 def rank(audience):
@@ -220,6 +229,20 @@ def catalog_needs(unit, catalogs, missing):
     unit, catalogs = unit if isinstance(unit, dict) else {}, catalogs if isinstance(catalogs, dict) else {}
     own = unit.get("ns")
     declared = ((catalogs.get(own) or {}).get("requires_catalogs") or {}) if own != "local" else {}
+    absent, wanted = _required_namespaces(unit, own, missing)
+    needs = []
+    for ns in sorted(wanted):
+        want = declared.get(ns)
+        if not isinstance(want, dict) and own != "local":
+            continue
+        installed = catalogs.get(ns)
+        entry = _need(ns, as_dict(want), installed if isinstance(installed, dict) else None, absent.get(ns))
+        if entry:
+            needs.append(entry)
+    return needs
+
+
+def _required_namespaces(unit, own, missing):
     absent = {}
     for target in missing or ():
         found = target_of(target) or _loose(target)
@@ -230,16 +253,7 @@ def catalog_needs(unit, catalogs, missing):
         found = target_of(target) or _loose(target)
         if found and found[0] not in (own, *wanted):
             wanted.append(found[0])
-    needs = []
-    for ns in sorted(wanted):
-        want = declared.get(ns) if isinstance(declared.get(ns), dict) else None
-        if want is None and own != "local":
-            continue
-        installed = catalogs.get(ns)
-        entry = _need(ns, want or {}, installed if isinstance(installed, dict) else None, absent.get(ns))
-        if entry:
-            needs.append(entry)
-    return needs
+    return absent, wanted
 
 
 def _loose(path):
