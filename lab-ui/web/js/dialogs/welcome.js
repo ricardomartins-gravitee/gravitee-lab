@@ -235,20 +235,24 @@ function guidePanel() {
 
 const PANELS = { machine: machinePanel, core: corePanel, start: startPanel, guide: guidePanel };
 
+function machineContinue() {
+  const blocked = machineBlocked() || !machine.report;
+  let disabled = "";
+  if (blocked) {
+    const reason = machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine";
+    disabled = ` aria-disabled="true" data-why="${esc(reason)}"`;
+  }
+  const style = blocked ? "btn" : "btn primary";
+  return `<span class="grow"></span><button type="button" class="${style}" data-next${disabled}>Continue</button>`;
+}
+
 // The foot of a step: Back, then what moves on. On the start: Done, to go on later, then Start the platform while it is stopped (Try again
 // once it failed, with its output), nothing more while it starts, and Discover the playgrounds once it runs (paintLead writes into it).
 function footHtml() {
   const order = steps(), at = order.indexOf(current), back = at > 0 ? '<button type="button" class="btn" data-back>Back</button>' : "";
   if (current === "guide") return '<span class="grow"></span><button type="button" class="btn primary" data-close>Close</button>';
   if (current === "machine") {
-    const blocked = machineBlocked() || !machine.report;
-    let disabled = "";
-    if (blocked) {
-      const reason = machine.report ? machineWorking()?.detail || "Fix the lines in red first" : "Checking your machine";
-      disabled = ` aria-disabled="true" data-why="${esc(reason)}"`;
-    }
-    const style = blocked ? "btn" : "btn primary";
-    return `<span class="grow"></span><button type="button" class="${style}" data-next${disabled}>Continue</button>`;
+    return machineContinue();
   }
   if (current === "core") return `${back}<span class="grow"></span><button type="button" class="btn primary" data-next>Continue</button>`;
   const gap = onCloud() && gatewayWhy() ? ` aria-disabled="true" data-why="${esc(gatewayWhy())}"` : "";

@@ -85,6 +85,28 @@ function settleApply(id) {
   delete applying[id];
 }
 
+async function readInstalled(id) {
+  // When what the images bundle cannot be read (an image not pulled, Docker not answering), the rows would say
+  // "Not installed" of it: the reason shows in their place
+  let read = true;
+  try {
+    const answer = await api(`/api/plugins/installed?product=${id}`);
+    if (answer.bundled_error) {
+      delete installed[id];
+      if (id === product) say(unknown(answer));
+      read = false;
+    } else {
+      installed[id] = answer;
+      settleApply(id);
+    }
+  } catch (err) {
+    delete installed[id];
+    if (id === product) say(`<span class="err-text">${esc(err.message)}</span>`);
+    read = false;
+  }
+  return read;
+}
+
 // Reads the catalog of the product on screen and what it loads, then draws them. Answers whether both were read:
 // what was not is said in place of the rows.
 async function load(force = false) {
@@ -111,24 +133,7 @@ async function load(force = false) {
   }
   // Until what it loads is read, the rows of the product shown before do not stay under its head
   if (!installed[id] && id === product) say(loading("Loading"));
-  // When what the images bundle cannot be read (an image not pulled, Docker not answering), the rows would say
-  // "Not installed" of it: the reason shows in their place
-  let read = true;
-  try {
-    const answer = await api(`/api/plugins/installed?product=${id}`);
-    if (answer.bundled_error) {
-      delete installed[id];
-      if (id === product) say(unknown(answer));
-      read = false;
-    } else {
-      installed[id] = answer;
-      settleApply(id);
-    }
-  } catch (err) {
-    delete installed[id];
-    if (id === product) say(`<span class="err-text">${esc(err.message)}</span>`);
-    read = false;
-  }
+  const read = await readInstalled(id);
   if (id === product) draw();   // the rows, or the line that says why there are none; Apply follows
   return read;
 }

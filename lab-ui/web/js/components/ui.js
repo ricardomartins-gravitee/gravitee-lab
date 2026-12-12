@@ -1409,13 +1409,7 @@ function there(job) {
 function settle() {
   const job = store.state?.job;
   if (!job) return lost();
-  if (!job.done) {
-    follow(job);
-    for (const id of followed.keys()) if (id !== job.id) followed.delete(id);
-    const watched = followed.get(job.id);
-    if (watched) watched.seen = true;
-    return;
-  }
+  if (!job.done) return followCurrent(job);
   if (job.id !== arrived && there(job)) arrived = job.id;
   // An ended job can still be settling when the page first sees it.
   if (job.ok && job.id !== arrived) follow(job);
@@ -1427,6 +1421,13 @@ function settle() {
   }
   followed.delete(job.id);
   if (job.error !== "Canceled") recordCompleted(job, watched);
+}
+
+function followCurrent(job) {
+  follow(job);
+  for (const id of followed.keys()) if (id !== job.id) followed.delete(id);
+  const watched = followed.get(job.id);
+  if (watched) watched.seen = true;
 }
 
 function recordCompleted(job, { key, verb, title }) {
@@ -1491,14 +1492,18 @@ function paint(b, { act, flash: ended }) {
   }
   if (up) b.setAttribute("aria-disabled", "true");
   if (act) {
-    const measured = act.progress !== null && act.progress !== undefined;
-    const percent = Math.round((act.progress || 0) * 100);
-    b.dataset.tip = act.title;
-    b.classList.toggle("measured", measured);
-    fill.style.width = measured ? `${percent}%` : "";
-    $(".pbtn-text > span > :last-child", side).textContent = measured ? `${ing(act.verb)} ${percent}%` : `${ing(act.verb)}…`;
+    paintWorking(b, side, fill, act);
   }
   paintOutcome(b, side, act, ended);
+}
+
+function paintWorking(b, side, fill, act) {
+  const measured = act.progress !== null && act.progress !== undefined;
+  const percent = Math.round((act.progress || 0) * 100);
+  b.dataset.tip = act.title;
+  b.classList.toggle("measured", measured);
+  fill.style.width = measured ? `${percent}%` : "";
+  $(".pbtn-text > span > :last-child", side).textContent = measured ? `${ing(act.verb)} ${percent}%` : `${ing(act.verb)}…`;
 }
 
 function paintOutcome(b, side, act, ended) {

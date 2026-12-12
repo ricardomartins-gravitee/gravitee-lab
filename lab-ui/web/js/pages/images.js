@@ -170,6 +170,13 @@ function tagMissing(c) {
 
 const pill = (tone, text) => `<span class="pill ${tone}">${text}</span>`;
 
+function draftStatus(c) {
+  if (!imageChanged(c)) return pill("warn", followOf(c) ? "Will link" : "Will unlink");
+  if (tagMissing(c)) return pill("warn", "Will change") + noteHtml({ note: "Tag not listed", note_tone: "warn" });
+  const registry = regChanged(c) ? ` (${c.registry_resolved})` : "";
+  return pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${registry}` });
+}
+
 // The State cell, as on a list: the state component (a dot and its word) and what it adds on its line. A change of the draft says
 // what it will do, as a pill; while a job starts or stops what owns the component, its state says how far it is under its word; what
 // is off or stopped is a muted word; what runs behind what is saved says "Apply needed", and the tag it runs when that is not the one
@@ -178,12 +185,7 @@ const pill = (tone, text) => `<span class="pill ${tone}">${text}</span>`;
 function status(c) {
   const changed = isChanged(c), key = ownerKey(c);
   let html;
-  if (changed && !imageChanged(c)) html = pill("warn", followOf(c) ? "Will link" : "Will unlink");
-  else if (changed && tagMissing(c)) html = pill("warn", "Will change") + noteHtml({ note: "Tag not listed", note_tone: "warn" });
-  else if (changed) {
-    const registry = regChanged(c) ? ` (${c.registry_resolved})` : "";
-    html = pill("warn", "Will change") + noteHtml({ note: `from ${c.version_resolved}${registry}` });
-  }
+  if (changed) html = draftStatus(c);
   else if (store.progress(key) !== null && ownerOf(c)?.state) {
     const { key: dot, label } = ownerOf(c).state;
     html = statusHtml(dot, label, { extra: progressBar(key) });
@@ -504,6 +506,17 @@ async function save(apply) {
   }
 }
 
+async function applySandboxPlan(id, path, key, sent, plan, clear) {
+  const title = `${dirty() ? "Save & apply" : "Apply"} to ${sandboxName()}`;
+  if (!(await confirmEffects(title, [...(dirty() ? [changes()] : []), ...planRows(plan)], dirty() ? "Save & apply" : "Apply"))) return;
+  await runJob(async () => {
+    const job = await api(path, { values: sent, apply: true, fingerprint: plan.fingerprint });
+    if (sandbox === id) clear();
+    return job;
+  }, { key, verb: "apply" });
+
+}
+
 async function saveSandbox(apply) {
   const id = sandbox, path = imagesPath(id), key = jobKey(), sent = { ...draft };
   const clear = () => {
@@ -515,13 +528,7 @@ async function saveSandbox(apply) {
       const plan = await busy(key, "save", api(path, { values: sent, check: true }), { quiet: true });
       if (sandbox !== id) return;
       if (plan.runs) {
-        const title = `${dirty() ? "Save & apply" : "Apply"} to ${sandboxName()}`;
-        if (!(await confirmEffects(title, [...(dirty() ? [changes()] : []), ...planRows(plan)], dirty() ? "Save & apply" : "Apply"))) return;
-        await runJob(async () => {
-          const job = await api(path, { values: sent, apply: true, fingerprint: plan.fingerprint });
-          if (sandbox === id) clear();
-          return job;
-        }, { key, verb: "apply" });
+        await applySandboxPlan(id, path, key, sent, plan, clear);
         return;
       }
       if (!dirty()) return;

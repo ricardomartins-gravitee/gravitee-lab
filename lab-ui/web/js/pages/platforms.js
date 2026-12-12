@@ -358,6 +358,17 @@ function gatewayJob(p) {
   return !!job && !job.done && !!addon && job.for === `addon:${addon.id}`;
 }
 
+function pollConnection(p, was) {
+  const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0;
+  let every = 1;
+  if (n > FAST) every = n < SLOW ? 2 : 6;
+  if (n) waits.set(p.id, n);
+  else waits.delete(p.id);
+  if (n === SLOW) draw();   // it has waited long enough to be said
+  const lost = checks.get(p.id)?.state === "unreachable" && ticks % 6 === 0;
+  if ((n && n % every === 0) || working || was || lost) check(p.id);
+}
+
 // What the page reads again: a gateway that has not connected yet, every 5 seconds for a minute, every 10 for another, then every 30 and
 // said not to be connected; an account that does not answer, every 30; all of them while a gateway job runs and once more after it
 function poll() {
@@ -366,14 +377,7 @@ function poll() {
   const was = working;
   working = (platforms || []).some(gatewayJob);
   for (const p of platforms || []) {
-    const n = waiting(p) && !working && !was ? (waits.get(p.id) || 0) + 1 : 0;
-    let every = 1;
-    if (n > FAST) every = n < SLOW ? 2 : 6;
-    if (n) waits.set(p.id, n);
-    else waits.delete(p.id);
-    if (n === SLOW) draw();   // it has waited long enough to be said
-    const lost = checks.get(p.id)?.state === "unreachable" && ticks % 6 === 0;
-    if ((n && n % every === 0) || working || was || lost) check(p.id);
+    pollConnection(p, was);
   }
 }
 
@@ -539,6 +543,24 @@ function accountMenu(p) {
   ];
 }
 
+function environmentRemovals(p, env, st) {
+  const g = st.gateway, removals = [], own = kept(p, env), token = st.deploy.key !== "unset";
+  if (token) removals.push({ label: "Remove Cloud Token", danger: true, hint: "Deploys stop", onSelect: () => removeToken(p, env.id) });
+  if (g.id && g.key !== "orphan") removals.push({ label: "Remove gateway", danger: true, hint: "Deleted in Gravitee Cloud", onSelect: () => removeGateway(p, g.id) });
+  if (token && own.length) removals.push({ label: `Stop using ${env.name}`, danger: true, hint: "Removes its token and gateway", onSelect: () => stopUsing(p, env) });
+  return removals;
+}
+
+function gatewayWhileReplacing(p, env, gateway, action, addon) {
+  if (action !== "replace-token" || !addon) return [];
+  if (!gateway.here && !gateway.kept) {
+    const label = gateway.id || gateway.key === "orphan" ? "Replace gateway" : "Create gateway";
+    return [{ label, onSelect: () => perform(p, env, "create-gateway") }];
+  }
+  if (gateway.here && runs(addon)) return [];
+  return [{ label: "Start gateway", onSelect: () => perform(p, env, "start-gateway") }];
+}
+
 // What an environment offers besides its one action, in groups: its gateway, its Cloud Token, then what removes. The console is the
 // account's: Gravitee Cloud has no address for an environment that the Lab knows.
 function menuOf(p, env, st = environmentStatus(p, checks.get(p.id), env)) {
@@ -550,18 +572,12 @@ function menuOf(p, env, st = environmentStatus(p, checks.get(p.id), env)) {
   // A Cloud Token that expired or is refused is the row's action: what the gateway needs comes here meanwhile. These entries exist only with
   // the add-on that runs the gateway (`addon`), which is what the server names only when one can: no hold for want of one is possible here (the
   // page offers Add catalog in the cell of an environment that has none)
-  if (now === "replace-token" && addon) {
-    if (!(g.here || g.kept)) add({ label: g.id || g.key === "orphan" ? "Replace gateway" : "Create gateway", onSelect: () => perform(p, env, "create-gateway") });
-    else if (!(g.here && runs(addon))) add({ label: "Start gateway", onSelect: () => perform(p, env, "start-gateway") });
-  }
+  items.push(...gatewayWhileReplacing(p, env, g, now, addon));
   if (st.deploy.key === "unset" && now !== "add-token") add({ label: "Add Cloud Token", onSelect: () => perform(p, env, "add-token") });
   if (["ready", "gateway"].includes(st.deploy.key) || (["expired", "refused"].includes(st.deploy.key) && now !== "replace-token")) {
     add({ label: "Replace Cloud Token", onSelect: () => perform(p, env, "replace-token") });
   }
-  const removals = [], own = kept(p, env), token = st.deploy.key !== "unset";
-  if (token) removals.push({ label: "Remove Cloud Token", danger: true, hint: "Deploys stop", onSelect: () => removeToken(p, env.id) });
-  if (g.id && g.key !== "orphan") removals.push({ label: "Remove gateway", danger: true, hint: "Deleted in Gravitee Cloud", onSelect: () => removeGateway(p, g.id) });
-  if (token && own.length) removals.push({ label: `Stop using ${env.name}`, danger: true, hint: "Removes its token and gateway", onSelect: () => stopUsing(p, env) });
+  const removals = environmentRemovals(p, env, st);
   return removals.length && items.length ? [...items, { separator: true }, ...removals] : [...items, ...removals];
 }
 

@@ -286,6 +286,16 @@ function barHtml(flag) {
     `<button type="button" role="tab" id="pg-tab-${esc(id)}" data-tab="${esc(id)}" aria-controls="pg-panel-${esc(id)}" aria-selected="false" tabindex="-1"><span>${esc(label)}</span>${id === DETAILS ? alert : ""}</button>`).join("");
 }
 
+function updatePanel(tab) {
+  if (!panels.has(tab.id)) panels.set(tab.id, makePanel(tab));
+  const panel = panels.get(tab.id);
+  panel.tab = tab;
+  // A UI that went down or came back is looked at once more, at once
+  if (panel.opened && panel.up !== tab.up) check(panel);
+  panel.up = tab.up;
+  if (panel.status && panel.status !== "framed") paintNotice(panel);   // what its service is now
+}
+
 // The tabs as the state declares them, from one refresh to the next: a tab still declared keeps its frame
 function sync(flag) {
   // A tab no longer declared, or declared at another address (a file edited while it runs), is another UI: made again
@@ -296,15 +306,7 @@ function sync(flag) {
       panels.delete(id);
     }
   }
-  for (const tab of tabs) {
-    if (!panels.has(tab.id)) panels.set(tab.id, makePanel(tab));
-    const panel = panels.get(tab.id);
-    panel.tab = tab;
-    // A UI that went down or came back is looked at once more, at once
-    if (panel.opened && panel.up !== tab.up) check(panel);
-    panel.up = tab.up;
-    if (panel.status && panel.status !== "framed") paintNotice(panel);   // what its service is now
-  }
+  for (const tab of tabs) updatePanel(tab);
   setHTML($(".segmented", card), barHtml(flag));
   // The tab to show: the one on screen, else the person's, kept for this playground, else the first console
   const list = [...tabs, { id: DETAILS }];

@@ -182,6 +182,31 @@ const GET_ONE = `${INTRO}
     </section>
   </div>`;
 
+function factsHtml() {
+  // A value that can be too long for its line is an element of its own: only an element ends with an ellipsis
+  const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
+  // What is counted with the license model shows only with one; without, the Model row says why
+  const { model } = info;
+  return [
+    row("Tier", `${esc(info.tier ? title(info.tier) : "None")}${info.tier && info.tier_known === false ? ' <span class="pill warn">Unknown to this version</span>' : ""}`),
+    ...(model ? [
+      row("Packs", `${info.packs.length} <span class="muted">(${info.tier_packs.length} from the tier, ${info.extra_packs.length} added)</span>`),
+      row("Features", `${info.features.length}`),
+    ] : []),
+    row("Expires", info.expires ? esc(date(info.expires)) : "Never"),
+    row("Signature", info.valid ? '<span class="ok-text">GraviteeSource</span>' : '<span class="err-text">Not verified</span>'),
+    row("Model", model ? `<code data-tip="From the ${esc(model.service)} image">${esc(model.source)}</code>` : modelWhy()),
+    row("Source", `<code>.env</code> <span class="muted">(${esc(variable())})</span>`),
+    // Who the license belongs to: hidden until asked, for screen sharing
+    ...(showOwner ? [
+      row("Company", `<span>${esc(info.company || "–")}</span>`),
+      row("Contact", `<span>${esc(info.email || "–")}</span>`),
+      row("License ID", `<code>${esc(info.id || "–")}</code>${info.id ? copyButton(info.id, "Copy the license ID") : ""}`),
+    ] : []),
+    `<button class="text-link" data-owner>${showOwner ? "Hide" : "Show"} company, contact and ID</button>`,
+  ].join("");
+}
+
 function renderFacts() {
   if (!info) return;
   // Without a license, where to get one; the place stays when there is one, empty
@@ -199,28 +224,7 @@ function renderFacts() {
     setHTML($("#license-facts"), `<div class="empty">${why}</div>`);
     return;
   }
-  // A value that can be too long for its line is an element of its own: only an element ends with an ellipsis
-  const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
-  // What is counted with the license model shows only with one; without, the Model row says why
-  const { model } = info;
-  setHTML($("#license-facts"), [
-    row("Tier", `${esc(info.tier ? title(info.tier) : "None")}${info.tier && info.tier_known === false ? ' <span class="pill warn">Unknown to this version</span>' : ""}`),
-    ...(model ? [
-      row("Packs", `${info.packs.length} <span class="muted">(${info.tier_packs.length} from the tier, ${info.extra_packs.length} added)</span>`),
-      row("Features", `${info.features.length}`),
-    ] : []),
-    row("Expires", info.expires ? esc(date(info.expires)) : "Never"),
-    row("Signature", info.valid ? '<span class="ok-text">GraviteeSource</span>' : '<span class="err-text">Not verified</span>'),
-    row("Model", model ? `<code data-tip="From the ${esc(model.service)} image">${esc(model.source)}</code>` : modelWhy()),
-    row("Source", `<code>.env</code> <span class="muted">(${esc(variable())})</span>`),
-    // Who the license belongs to: hidden until asked, for screen sharing
-    ...(showOwner ? [
-      row("Company", `<span>${esc(info.company || "–")}</span>`),
-      row("Contact", `<span>${esc(info.email || "–")}</span>`),
-      row("License ID", `<code>${esc(info.id || "–")}</code>${info.id ? copyButton(info.id, "Copy the license ID") : ""}`),
-    ] : []),
-    `<button class="text-link" data-owner>${showOwner ? "Hide" : "Show"} company, contact and ID</button>`,
-  ].join(""));
+  setHTML($("#license-facts"), factsHtml());
 }
 
 // The packs of the license model, with what the license includes: none without a readable license, or without the

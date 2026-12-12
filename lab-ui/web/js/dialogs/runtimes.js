@@ -51,28 +51,30 @@ export async function createRuntime(item, current = null) {
 
 export const sandboxActionLabel = (verb) => verb === "apply" ? SANDBOX_SETTINGS_LABEL : verb[0].toUpperCase() + verb.slice(1);
 
+async function sandboxActionRows(item, verb) {
+  const syncing = verb === "apply";
+  const path = verb === "start" ? `/api/playgrounds/${item.id}/check` : `/api/runtimes/${item.id}/check?action=${verb}`;
+  const checks = await api(path);
+  if (checks.blocked != null) throw new Error(checks.blocked);
+  const rows = planRows(checks.dialog || {});
+  rows.push(...checks.checks.filter((row) => row.state === "warn").map((row) => ({
+    label: row.name, items: [row.detail], hint: row.help, note: true,
+  })));
+  if (checks.dialog?.scope) rows.push({ label: "Containers", items: [checks.dialog.scope], note: true });
+  rows.push({ label: "Keeps", items: [
+    ...(syncing ? ["Sandbox data and ports", "Versions chosen in Images"] : ["All its data"]),
+    "Other playgrounds and the shared platform",
+  ], note: true });
+  return rows;
+}
+
 export async function independentAction(item, verb) {
   try {
     if (verb === "update") return runJob(() => api(`/api/runtimes/${item.id}/update`, {}), { key: `playground:${item.id}`, verb });
     const syncing = verb === "apply", label = sandboxActionLabel(verb);
-    let rows;
-    if (["start", "apply"].includes(verb)) {
-      const path = verb === "start" ? `/api/playgrounds/${item.id}/check` : `/api/runtimes/${item.id}/check?action=${verb}`;
-      const checks = await api(path);
-      if (checks.blocked != null) throw new Error(checks.blocked);
-      rows = planRows(checks.dialog || {});
-      rows.push(...checks.checks.filter((row) => row.state === "warn").map((row) => ({
-        label: row.name, items: [row.detail], hint: row.help, note: true,
-      })));
-      if (checks.dialog?.scope) rows.push({ label: "Containers", items: [checks.dialog.scope], note: true });
-      rows.push({ label: "Keeps", items: [
-        ...(syncing ? ["Sandbox data and ports", "Versions chosen in Images"] : ["All its data"]),
-        "Other playgrounds and the shared platform",
-      ], note: true });
-    } else {
-      rows = [{ label: "Stops", items: ["Only this playground's platform and apps"] },
+    const rows = verb === "start" || syncing ? await sandboxActionRows(item, verb)
+      : [{ label: "Stops", items: ["Only this playground's platform and apps"] },
         { label: "Keeps", items: ["All its data", "Other playgrounds and the shared platform"], note: true }];
-    }
     const confirmed = await effectsDialog({ title: syncing ? `${label} for ${item.name}` : `${label} ${item.name}`,
       options: [{ value: true, rows,
         sub: syncing ? "This sandbox picks up the Lab’s saved settings and the source playground’s settings and configuration files." : "" }],

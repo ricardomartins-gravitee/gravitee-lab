@@ -184,6 +184,23 @@ function alone(action) {
 // icon is glued to its first word, so that the two move to the next line together, and a name of up to three words (SHORT) moves
 // to the next line whole, as a name is read, unless it is longer than a line (pages.css).
 const SHORT = 3;
+function decorateInline(action, svg) {
+  if (action.textContent.trim().split(/\s+/).length <= SHORT) action.classList.add("short");
+  const glue = Object.assign(document.createElement("span"), { className: "guide-glue", innerHTML: svg });
+  const first = action.firstChild;
+  if (first?.nodeType === 3) {
+    const start = first.data.search(/\S/);
+    const wordLength = start < 0 ? -1 : first.data.slice(start).search(/\s/);
+    const end = wordLength < 0 ? first.data.length : start + wordLength;
+    glue.append(first.data.slice(0, end));
+    first.data = first.data.slice(end);
+    action.prepend(glue);
+  } else {
+    action.prepend(glue);
+    if (first && !/\s/.test(first.textContent.trim())) glue.append(first);   // a word in code or in bold, glued as a word is
+  }
+}
+
 function withLines(page) {
   const actions = [...page.content.querySelectorAll(".guide-action")];
   const buttons = new Set(actions.filter(alone));   // all decided first: an action turned into a button stays an action of its row
@@ -197,20 +214,7 @@ function withLines(page) {
       action.append(text);
       continue;
     }
-    if (action.textContent.trim().split(/\s+/).length <= SHORT) action.classList.add("short");
-    const glue = Object.assign(document.createElement("span"), { className: "guide-glue", innerHTML: svg });
-    const first = action.firstChild;
-    if (first?.nodeType === 3) {
-      const start = first.data.search(/\S/);
-      const wordLength = start < 0 ? -1 : first.data.slice(start).search(/\s/);
-      const end = wordLength < 0 ? first.data.length : start + wordLength;
-      glue.append(first.data.slice(0, end));
-      first.data = first.data.slice(end);
-      action.prepend(glue);
-    } else {
-      action.prepend(glue);
-      if (first && !/\s/.test(first.textContent.trim())) glue.append(first);   // a word in code or in bold, glued as a word is
-    }
+    decorateInline(action, svg);
   }
 }
 

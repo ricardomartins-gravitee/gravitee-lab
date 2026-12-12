@@ -304,18 +304,7 @@ async function showView() {
   }
 }
 
-async function open(path, forceReload = false) {
-  const env = isEnv(path);
-  current = path;
-  $("#editor").hidden = env;
-  $("#editor-view").hidden = $("#editor-preview").hidden = true;
-  $("#env-form").hidden = !env;
-  if (env) $("#editor-problems").hidden = true;
-  $("#editor-path").textContent = shownPath(path);
-  renderList();
-  if (env) return openEnv(path, forceReload);
-  ready ||= startEditor();
-  await ready;
+async function readDocument(path, forceReload) {
   let doc = docs.get(path);
   if (!doc || forceReload || !unsaved(path)) {
     let file;
@@ -333,6 +322,23 @@ async function open(path, forceReload = false) {
       doc.version = file.version;
     }
   }
+  return doc;
+}
+
+async function open(path, forceReload = false) {
+  const env = isEnv(path);
+  current = path;
+  $("#editor").hidden = env;
+  $("#editor-view").hidden = $("#editor-preview").hidden = true;
+  $("#env-form").hidden = !env;
+  if (env) $("#editor-problems").hidden = true;
+  $("#editor-path").textContent = shownPath(path);
+  renderList();
+  if (env) return openEnv(path, forceReload);
+  ready ||= startEditor();
+  await ready;
+  const doc = await readDocument(path, forceReload);
+  if (!doc) return;
   if (current !== path) return;   // another file was asked for meanwhile
   show(doc);
   renderState();
@@ -376,6 +382,11 @@ drawSaves({ disabled: true, title: "No changes" }, { label: "Apply", disabled: t
 // platform show once the popup is closed (Images, the Stack)
 const working = (path, apply, request) => busy(apply ? "platform" : `file:${path}`, "save", request);
 
+function invalidFileReason(environment, checking) {
+  if (environment) return "A required setting is empty";
+  return checking ? "Checking" : "Fix the problems first";
+}
+
 // The head's buttons and the pane, for the file on screen. A disabled button says why: "No changes" when it has
 // nothing to act on. Applying recreates what runs: Save & apply shows only while something of the file's unit runs
 // (`runs`: never for a setup, whose add-ons are what runs); otherwise what is saved applies at the next start, as
@@ -401,19 +412,11 @@ function renderState() {
   const section = sectionOf(current), guide = isGuide(current), runs = !!section?.runs && !guide;
   const needed = !changed && runs && !!store.state?.platform.apply.needed;
   // What keeps both buttons from being used is said on both, before what keeps one only
-  let reason = "";
-  if (invalid) {
-    if (env) {
-      reason = "A required setting is empty";
-    } else if (checking) {
-      reason = "Checking";
-    } else {
-      reason = "Fix the problems first";
-    }
-  }
+  const reason = invalid ? invalidFileReason(env, checking) : "";
   const held = (other ? `Save or discard ${other} first` : wait) || "";
-  let saveTip = "No changes";
-  if (changed) saveTip = section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
+  const savedTitle = section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
+  const saveTip = changed ? savedTitle : "No changes";
+  const applyTitle = changed ? "Save, then recreate the containers that changed" : "No changes";
   drawSaves({
     disabled: !changed || invalid || !!locked,
     title: locked ? locked.reason : reason || saveTip,
@@ -421,7 +424,7 @@ function renderState() {
     label: changed ? "Save & apply" : "Apply",
     hidden: !runs,
     disabled: !changed || invalid || !!held,
-    title: reason || held || (changed ? "Save, then recreate the containers that changed" : "No changes"),
+    title: reason || held || applyTitle,
   });
 }
 
@@ -531,6 +534,11 @@ async function write(path, draft, apply) {
   }
 }
 
+function savePlan(path, draft) {
+  const body = draft.values ? { file: path, values: draft.values } : { path, content: draft.content };
+  return confirmApply("Save & apply", body, [{ label: "Changes", items: draft.values ? Object.keys(draft.values) : [path] }]);
+}
+
 // Save, or Save & apply (`apply`), of the file on screen as it is when clicked. What applying recreates is said
 // first: when it is nothing, Save & apply only saves, and says why. With nothing unsaved, Apply is the platform's,
 // which says first what it restarts: the popup closes once it goes ahead.
@@ -542,15 +550,9 @@ async function save(apply) {
   }
   if (!unsaved(path)) return renderState();
   const draft = draftOf(path);
-  let applying = false, said = "Saved";
-  if (apply) {
-    const body = draft.values ? { file: path, values: draft.values } : { path, content: draft.content };
-    const found = await confirmApply("Save & apply", body,
-      [{ label: "Changes", items: draft.values ? Object.keys(draft.values) : [path] }]);
-    if (!found) return;
-    applying = found.apply;
-    if (!applying) said = savedOnly(found);
-  }
+  const plan = apply ? await savePlan(path, draft) : { apply: false };
+  if (!plan) return;
+  const applying = plan.apply, said = apply && !applying ? savedOnly(plan) : "Saved";
   if (!(await write(path, draft, apply))) return;
   toast(said);
   renderState();

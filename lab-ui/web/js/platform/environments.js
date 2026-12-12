@@ -91,34 +91,36 @@ const addressOf = (gateway, addon) => gateway.domains.find((domain) => domain.sp
 // license is its own state), else its container's state while it does not run; then Cloud's word. A gateway Cloud says is connected and
 // does not run here is connected elsewhere. While Docker does not answer, what runs here is not known: only what Cloud says is. `late`:
 // it has run here for long without Cloud seeing it.
+function localGatewayState(gateway, addon, connected, late) {
+  const { key } = addon.state;
+  // Its own note says what keeps it from running as it should, in its tone: a license it lacks, settings it lacks (its action is
+  // then Settings), a failure
+  if (addon.note && ["warn", "err"].includes(addon.note_tone)) {
+    let own = "issue";
+    if (unlicensed(addon)) {
+      own = "license";
+    } else if (addon.note_causes?.some((cause) => cause.kind === "unset")) {
+      own = "settings";
+    }
+    const more = addon.note_title && addon.note_title !== addon.note ? [addon.note_title] : [];
+    // The card the add-on's own badge opens, wherever its note is said: the settings it lacks as chips, where they are set
+    return { key: own, dot: addon.note_tone === "err" ? "issue" : "warn", word: addon.note, tip: noteCard(addon) || (more.length ? [addon.note, ...more] : lines(gateway)) };
+  }
+  if (CONTAINER[key]) {
+    const [dot, word] = CONTAINER[key];
+    return { key, dot, word, tip: lines(gateway) };
+  }
+  if (connected) return { key: "running", dot: "healthy", word: "Running here", tip: lines(gateway) };
+  return late ? { key: "late", dot: "warn", word: "Not connected", tip: lines(gateway, "Gravitee Cloud has not seen it for 2 minutes", "Its logs say why") }
+    : { key: "connecting", dot: "starting", word: "Connecting", tip: lines(gateway, "Running here, waiting for Gravitee Cloud to see it") };
+}
+
 function gatewayState(gateway, addon, late) {
   const connected = gateway.connection === "CONNECTED";
   if (gateway.here && addon && dockerDown()) {
     return { key: "unknown", dot: "", word: connected ? "Connected" : "Not connected", tip: lines(gateway, "Docker is not reachable") };
   }
-  if (gateway.here && addon) {
-    const { key } = addon.state;
-    // Its own note says what keeps it from running as it should, in its tone: a license it lacks, settings it lacks (its action is
-    // then Settings), a failure
-    if (addon.note && ["warn", "err"].includes(addon.note_tone)) {
-      let own = "issue";
-      if (unlicensed(addon)) {
-        own = "license";
-      } else if (addon.note_causes?.some((cause) => cause.kind === "unset")) {
-        own = "settings";
-      }
-      const more = addon.note_title && addon.note_title !== addon.note ? [addon.note_title] : [];
-      // The card the add-on's own badge opens, wherever its note is said: the settings it lacks as chips, where they are set
-      return { key: own, dot: addon.note_tone === "err" ? "issue" : "warn", word: addon.note, tip: noteCard(addon) || (more.length ? [addon.note, ...more] : lines(gateway)) };
-    }
-    if (CONTAINER[key]) {
-      const [dot, word] = CONTAINER[key];
-      return { key, dot, word, tip: lines(gateway) };
-    }
-    if (connected) return { key: "running", dot: "healthy", word: "Running here", tip: lines(gateway) };
-    return late ? { key: "late", dot: "warn", word: "Not connected", tip: lines(gateway, "Gravitee Cloud has not seen it for 2 minutes", "Its logs say why") }
-      : { key: "connecting", dot: "starting", word: "Connecting", tip: lines(gateway, "Running here, waiting for Gravitee Cloud to see it") };
-  }
+  if (gateway.here && addon) return localGatewayState(gateway, addon, connected, late);
   if (CLOUD[gateway.status]) return { key: "issue", dot: CLOUD[gateway.status][0], word: CLOUD[gateway.status][1], tip: [] };
   if (connected) return { key: "elsewhere", dot: "stopped", word: "Connected elsewhere", tip: lines(gateway, "Another machine runs it") };
   return { key: "stopped", dot: "stopped", word: "Stopped here", tip: lines(gateway) };
@@ -160,16 +162,22 @@ function soon(expires) {
 // What the Lab may do in an environment: {key, dot, word, note, tip}. A Cloud Token that is set and valid is no use without a
 // gateway of the environment on this machine, which a deploy goes through: the word says what is missing and the note that the token is
 // set; with a gateway that another machine runs it says it needs one here. `note` is the line under the word, the expiry in amber when it is near.
+function validDeployState(gateway, dated, near) {
+  const expiry = dated ? [dated] : [];
+  if (usable(gateway)) {
+    return { key: "ready", dot: near ? "warn" : "healthy", word: "Can deploy", note: near, soon: !!near, tip: expiry };
+  }
+  const note = near ? `Cloud Token set, ${near.toLowerCase()}` : "Cloud Token set";
+  return { key: "gateway", dot: "stopped", word: gateway ? "Needs a gateway here" : "Needs a gateway", note, soon: !!near,
+    tip: ["A deploy goes through a gateway of this environment that runs here", ...expiry] };
+}
+
 function deployState(token, gateway) {
   const state = token.state === "valid" || TOKENS[token.state] ? token.state : "unset";
   const expires = token.expires || null, expiry = state === "expired" ? "Expired on" : "Expires";
   const dated = expires ? `${expiry} ${day(expires)}` : "";
   const near = state === "valid" && expires ? soon(expires) : "";
-  if (state === "valid") {
-    return usable(gateway) ? { key: "ready", dot: near ? "warn" : "healthy", word: "Can deploy", note: near, soon: !!near, tip: dated ? [dated] : [] }
-      : { key: "gateway", dot: "stopped", word: gateway ? "Needs a gateway here" : "Needs a gateway", note: near ? `Cloud Token set, ${near.toLowerCase()}` : "Cloud Token set", soon: !!near,
-        tip: ["A deploy goes through a gateway of this environment that runs here", ...(dated ? [dated] : [])] };
-  }
+  if (state === "valid") return validDeployState(gateway, dated, near);
   const [dot, word] = TOKENS[state];
   return { key: state, dot, word, note: "", soon: false, tip: dated ? [dated] : [] };
 }
@@ -195,20 +203,24 @@ const said = (deployed) => {
 // gateway to start (the add-on's own Start swaps the one that runs here; with no license it cannot start, so the license comes first),
 // then the Cloud Token to add, then the gateway to stop. Nothing to run gateways means no gateway action, and with the catalogs there, Add
 // catalog. An environment that is not in use is offered to set up.
+function gatewayOffer(main, gateway, deploy, addon, act) {
+  const license = () => act("add-license", /expired|not in/i.test(addon.note) ? "Replace license" : "Add license");
+  if (gateway.key === "license") return license();
+  if (gateway.key === "settings") return act("settings", "Settings");
+  if (["expired", "refused"].includes(deploy.key)) return act("replace-token", "Replace Cloud Token");
+  if (!usable(main)) return act("create-gateway", main || gateway.key === "orphan" ? "Replace gateway" : "Create gateway");
+  if (!(main.here && runs(addon))) return unlicensed(addon) ? license() : act("start-gateway", "Start gateway");
+  return null;
+}
+
 function actionOf(used, main, gateway, deploy, addon, gap) {
   const act = (name, label, disabled = false, reason = "") => ({ do: name, label, disabled, reason });
   if (!used) return act("set-up", "Set up");
   // Nothing can run a gateway here, and the catalogs are there: a catalog that has such an add-on is what it takes, after a token that
   // cannot be used. While they are on their way or missing, the cell has the button that mends it.
   if (gap?.ready) return ["expired", "refused"].includes(deploy.key) ? act("replace-token", "Replace Cloud Token") : act("add-catalog", "Add catalog");
-  if (addon) {
-    const license = () => act("add-license", /expired|not in/i.test(addon.note) ? "Replace license" : "Add license");
-    if (gateway.key === "license") return license();
-    if (gateway.key === "settings") return act("settings", "Settings");
-    if (["expired", "refused"].includes(deploy.key)) return act("replace-token", "Replace Cloud Token");
-    if (!usable(main)) return act("create-gateway", main || gateway.key === "orphan" ? "Replace gateway" : "Create gateway");
-    if (!(main.here && runs(addon))) return unlicensed(addon) ? license() : act("start-gateway", "Start gateway");
-  }
+  const gatewayAction = addon && gatewayOffer(main, gateway, deploy, addon, act);
+  if (gatewayAction) return gatewayAction;
   if (["unset", "expired", "refused"].includes(deploy.key)) {
     return deploy.key === "unset" ? act("add-token", "Add Cloud Token") : act("replace-token", "Replace Cloud Token");
   }

@@ -306,21 +306,16 @@ const leadOf = (platform) => {
 // that is still at work. With API Management in the Cloud, the lean head's Start all and Stop all follow it (state.core): its
 // gateway here, the rest of the platform and what is on, without the local API Management; Start all leads while none of that
 // runs, and says why it cannot start when it cannot.
+function headLead(platform, cloud, runs, starts) {
+  if (!cloud) return leadOf(platform);
+  if (!runs && starts) return "start";
+  return platform.apply.needed ? "apply" : "";
+}
+
 export function paintHead(root, { platform }) {
   const lean = !!$("[data-lean]", root), cloud = lean && onCloud(), core = coreOf();
   const runs = cloud ? core.stop.needed : platform.restart.needed, starts = cloud ? core.start.needed : platform.start.needed;
-  let lead;
-  if (cloud) {
-    if (!runs && starts) {
-      lead = "start";
-    } else if (platform.apply.needed) {
-      lead = "apply";
-    } else {
-      lead = "";
-    }
-  } else {
-    lead = leadOf(platform);
-  }
+  const lead = headLead(platform, cloud, runs, starts);
   const buttons = $$("[data-stack]", root), kept = (button) => showing("platform", button.dataset.actVerb);
   let offered = { start: platform.start.needed, apply: platform.apply.needed, stop: runs, restart: runs, update: platform.update.needed };
   if (lean) {
@@ -333,14 +328,16 @@ export function paintHead(root, { platform }) {
     const verb = button.dataset.stack;
     button.hidden = !kept(button) && !offered[verb];
     if (!kept(button)) button.classList.toggle("primary", verb === lead);
-    if (lean && verb === "start" && (cloud || button._core)) {
-      button._core = cloud;
-      // No add-on that runs the gateway, or the catalogs not there: it says why before the server would refuse it (gatewayWhy)
-      const why = cloud ? gatewayWhy() : "";
-      holdOff(button, cloud && (!core.start.enabled || !!why), cloud ? why || core.start.reason || "" : "",
-        cloud ? `Starts the hybrid gateway of ${core.name} and the rest of the platform, not the local ${core.group?.name || ""}` : "");
-    }
+    if (lean && verb === "start" && (cloud || button._core)) cloudStart(button, cloud, core);
   }
+}
+
+function cloudStart(button, cloud, core) {
+  button._core = cloud;
+  // No add-on that runs the gateway, or the catalogs not there: it says why before the server would refuse it (gatewayWhy)
+  const why = cloud ? gatewayWhy() : "";
+  holdOff(button, cloud && (!core.start.enabled || !!why), cloud ? why || core.start.reason || "" : "",
+    cloud ? `Starts the hybrid gateway of ${core.name} and the rest of the platform, not the local ${core.group?.name || ""}` : "");
 }
 
 function runtimeHead(scope) {
@@ -495,6 +492,23 @@ function flip(map, name, key) {
   store.notify();
 }
 
+function foldDetails(on, section) {
+  // A band folds the same way: from its toggle, or a click on its line but its controls
+  const band = on(".core-sep.opens");
+  if (band && (!on("button") || on("[data-fold]"))) {
+    flip(shut, "shut", bandKey(band.dataset.key));
+    if (on("[data-fold]")) $(`.core-sep[data-key="${CSS.escape(band.dataset.key)}"] [data-fold]`, section)?.focus();
+    return;
+  }
+  // A group opens from its toggle, or a click anywhere on its row but its controls; the toggle keeps the focus as it is drawn again
+  const row = on(".group-row.opens");
+  if (row && (!on("button") || on("[data-toggle]"))) {
+    const key = row.parentElement.dataset.key;
+    flip(folds, "expanded", key);
+    if (on("[data-toggle]")) $(`.group[data-key="${CSS.escape(key)}"] [data-toggle]`, section)?.focus();
+  }
+}
+
 function init(section) {
   page = section;
   section.innerHTML = SKELETON;
@@ -517,20 +531,7 @@ function init(section) {
     if (on("button[data-act]")) return act(on("button[data-act]"));
     if (on("[data-file], [data-settings]")) return edit(on("[data-file], [data-settings]"));
     if (on("a")) return;
-    // A band folds the same way: from its toggle, or a click on its line but its controls
-    const band = on(".core-sep.opens");
-    if (band && (!on("button") || on("[data-fold]"))) {
-      flip(shut, "shut", bandKey(band.dataset.key));
-      if (on("[data-fold]")) $(`.core-sep[data-key="${CSS.escape(band.dataset.key)}"] [data-fold]`, section)?.focus();
-      return;
-    }
-    // A group opens from its toggle, or a click anywhere on its row but its controls; the toggle keeps the focus as it is drawn again
-    const row = on(".group-row.opens");
-    if (row && (!on("button") || on("[data-toggle]"))) {
-      const key = row.parentElement.dataset.key;
-      flip(folds, "expanded", key);
-      if (on("[data-toggle]")) $(`.group[data-key="${CSS.escape(key)}"] [data-toggle]`, section)?.focus();
-    }
+    foldDetails(on, section);
   });
 }
 

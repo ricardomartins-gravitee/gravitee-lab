@@ -116,6 +116,13 @@ function destinationHtml(p) {
     option("imported", "Imported")}</span>`;
 }
 
+function originRow(preview, hint) {
+  const address = preview.imported ? preview.file : preview.address;
+  const items = address ? [{ text: address, code: true }] : [];
+  // Imported playgrounds show the file the person selected.
+  return preview.imported ? { label: "From", items } : { label: "From", items, hint };
+}
+
 // What the preview of a catalog says it adds, in a fixed order, a row omitted when it is empty
 function previewRows(p, allow, all = false) {
   if (!all && toPersonal(p)) return personalRows(p);
@@ -132,9 +139,7 @@ function previewRows(p, allow, all = false) {
       hint: `From ${[...new Set((p.reused || []).map((one) => one.catalog))].join(", ")}` },
     // The settings kept from a removed import of that name: only the same file takes them, any other leaves them where they are
     { label: "Kept settings", items: p.kept ? [{ text: "From an earlier import" }] : [], hint: p.kept?.used ? "Used" : "Not used by this file" },
-    // An imported playground comes from the file the person chose: where the Lab keeps it is the Lab's own business
-    p.imported ? { label: "From", items: p.file ? [{ text: p.file, code: true }] : [] }
-      : { label: "From", items: p.address ? [{ text: p.address, code: true }] : [], hint: visibility },
+    originRow(p, visibility),
     // The newest version needs a newer Lab: the one installed is older
     { label: "Version", items: p.newer && c.version ? [{ text: c.version, code: true }] : [], hint: "Newer ones need a newer Gravitee Lab" },
     { label: "Runs", html: `<span>Containers on this machine</span>${mark(RUNS, "Runs")}` },
@@ -419,6 +424,14 @@ async function read(text, branch, direct, host = false) {
   }
 }
 
+async function allowAddedCatalog(id) {
+  try {
+    await api(`/api/catalogs/${id}/allow`, { enabled: true });
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 // Adds the catalog the preview showed; with the choice made to allow, then the allowance. The dialog may be closed while the request is at
 // work: the catalog is added all the same and that is said, but the allowance the person chose is not given once they walked away from the
 // dialog that asked for it, and the page does not move under whatever they have opened since.
@@ -429,13 +442,7 @@ async function add() {
   sending = true;
   try {
     const answer = await busy(`catalog-op:${id}`, preview.imported ? "import" : "add", api("/api/catalogs", { ticket: preview.ticket }));
-    if (allow && live() && answer.catalog?.host !== "allowed") {
-      try {
-        await api(`/api/catalogs/${id}/allow`, { enabled: true });
-      } catch (err) {
-        toast(err.message, true);
-      }
-    }
+    if (allow && live() && answer.catalog?.host !== "allowed") await allowAddedCatalog(id);
     const stay = live(), imported = !!preview.imported;
     if (stay) dialog.close();
     toast(imported ? "Imported" : "Added");
