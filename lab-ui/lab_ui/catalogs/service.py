@@ -277,6 +277,12 @@ def _kind_state(ns, found, held, entry, contract):
     if key in ("unreachable", "noaccess", "needs_git", "needs_docker", "failed") and held.get("error"):
         reason, after = _failure(held["error"], url)
         return _state(key, reason=reason, next=after)
+    if key in ("uptodate", "update", "downloading"):
+        return _catalog_progress_state(key, found, held, seen, url)
+    return _catalog_problem_state(key, found, held, seen, ns)
+
+
+def _catalog_progress_state(key, found, held, seen, url):
     if key == "uptodate":   # a copy that is no release (a catalog that makes none, commits made after the last one) says so
         said = [f"Version {found['version']}"] if found.get("version") else []
         said += [] if held.get("release") else ["unreleased"]
@@ -286,10 +292,8 @@ def _kind_state(ns, found, held, entry, contract):
     if key == "update":   # a version the catalog did not raise says nothing of the update
         raised = seen["version"] and seen["version"] != held.get("version")
         return _state(key, reason=f"Version {seen['version']}" if raised else "")
-    if key == "downloading":
-        address = _address_of(url) if url else None
-        return _state(key, reason=f"From {address.display}" if address else "")
-    return _catalog_problem_state(key, found, held, seen, ns)
+    address = _address_of(url) if url else None
+    return _state(key, reason=f"From {address.display}" if address else "")
 
 
 def _refine_catalog_state(key, held, found, contract, seen):
@@ -495,8 +499,7 @@ def _held_of(ns, project_, held, on):
 
 def _catalog_row(ns, found, summary, project_, entry, contract, on=frozenset()):
     held = registry.lock_of(ns)
-    url = defaults.effective(entry)[0] if entry and entry["kind"] == "git" else None
-    address = registry.display_address(url or (entry or {}).get("path") or "")
+    url, address = _catalog_row_address(entry)
     state = _folder_state(found["state"]) if found["kind"] == "folder" else _kind_state(ns, found, held, entry, contract)
     progress = _progress_of(ns, state["key"])
     seen = _seen(held) if state["key"] in UPDATES else {}
@@ -518,6 +521,11 @@ def _catalog_row(ns, found, summary, project_, entry, contract, on=frozenset()):
         "ignored": found.get("ignored") or 0,
         "problems": _problem_lines(summary),
     }
+
+
+def _catalog_row_address(entry):
+    url = defaults.effective(entry)[0] if entry and entry["kind"] == "git" else None
+    return url, registry.display_address(url or (entry or {}).get("path") or "")
 
 
 def _machine_row(found, summary):
@@ -1613,11 +1621,7 @@ def _preflight_units(found, fresh, closure):
     for kind, uid in closure:
         unit = (fresh.get(f"{kind}s") or {}).get(uid)
         if unit is None:   # it was there for the caller and is not now: a unit of a catalog whose manifest went is gone with it
-            old = ((found or {}).get(f"{kind}s") or {}).get(uid) or {}
-            if old.get("catalog") not in (None, paths.LOCAL):
-                _mark_damaged(old["catalog"])
-                raise Refused("damaged", f"{resolve.shown(old.get('name') or uid, NAME_CUT)} changed on disk after it was installed. Repair "
-                              f"{registry.name_of(old['catalog'])}, then start it again.", 409, id=old["catalog"])
+            _preflight_missing(found, kind, uid)
             continue
         if unit.get("file") in blocked:
             raise RuntimeError(f"{resolve.shown(unit['name'], NAME_CUT)} is blocked: {blocked[unit['file']]}")
@@ -1625,6 +1629,14 @@ def _preflight_units(found, fresh, closure):
         if ns and ns != paths.LOCAL:
             wanted.setdefault(ns, []).append((kind, uid, unit))
     return wanted
+
+
+def _preflight_missing(found, kind, uid):
+    old = ((found or {}).get(f"{kind}s") or {}).get(uid) or {}
+    if old.get("catalog") not in (None, paths.LOCAL):
+        _mark_damaged(old["catalog"])
+        raise Refused("damaged", f"{resolve.shown(old.get('name') or uid, NAME_CUT)} changed on disk after it was installed. Repair "
+                      f"{registry.name_of(old['catalog'])}, then start it again.", 409, id=old["catalog"])
 
 
 def _verify_installed_units(ns, units):

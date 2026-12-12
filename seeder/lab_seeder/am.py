@@ -179,11 +179,7 @@ class AccessManagement:
         held = {scope["key"]: scope for scope in self._scopes()}
         made = changed = 0
         for spec in wanted:
-            spec = {"key": spec} if isinstance(spec, str) else spec
-            if not spec.get("key"):
-                raise SeedError("seed/am/domain.yaml: a scope needs a key")
-            if any(char.isspace() for char in str(spec["key"])):   # AM would keep it with `_` and not find it again
-                raise SeedError(f"seed/am/domain.yaml: the scope '{spec['key']}' holds a space, which a scope key cannot")
+            spec = self._scope_spec(spec)
             key, current = spec["key"], held.get(spec["key"])
             said = {"name": spec.get("name", key), "description": spec.get("description", spec.get("name", key))}
             if not current:
@@ -197,6 +193,15 @@ class AccessManagement:
                 changed += 1
         done = ([f"{made} created"] if made else []) + ([f"{changed} put back"] if changed else [])
         log(SECTION, f"✓ Scopes: {', '.join(done)}" if done else f"{len(wanted)} scopes as the file says")
+
+    @staticmethod
+    def _scope_spec(spec):
+        spec = {"key": spec} if isinstance(spec, str) else spec
+        if not spec.get("key"):
+            raise SeedError("seed/am/domain.yaml: a scope needs a key")
+        if any(char.isspace() for char in str(spec["key"])):   # AM would keep it with `_` and not find it again
+            raise SeedError(f"seed/am/domain.yaml: the scope '{spec['key']}' holds a space, which a scope key cannot")
+        return spec
 
     # --- Applications ---------------------------------------------------------------------
 
@@ -217,7 +222,15 @@ class AccessManagement:
             log(SECTION, f"✓ Application '{name}' created")
             # What AM made of it, which the file is compared with: a kind of agent brings settings of its own
             found = self.api.get(f"{self.domain_url}/applications/{app_id}").json()
-        patched, settings = False, {}
+        settings = self._application_settings(spec, found)
+        patched = bool(settings)
+        if settings:
+            self.api.patch(f"{self.domain_url}/applications/{app_id}", json={"settings": settings})
+        patched = self._sync_identity_provider(app_id, found) or patched
+        log(SECTION, "  ✓ OAuth settings and identity provider" if patched else "  OAuth settings and identity provider as the file says")
+
+    def _application_settings(self, spec, found):
+        settings = {}
         wanted = self._oauth(spec) if spec.get("oauth") or spec.get("kind") else {}
         if wanted:
             held = (found.get("settings") or {}).get("oauth") or {}
@@ -232,17 +245,17 @@ class AccessManagement:
             advanced = {"skipConsent": spec["skipConsent"]}
             if not contains((found.get("settings") or {}).get("advanced"), advanced):
                 settings["advanced"] = advanced
-        if settings:
-            self.api.patch(f"{self.domain_url}/applications/{app_id}", json={"settings": settings})
-            patched = True
+        return settings
+
+    def _sync_identity_provider(self, app_id, found):
         # Users of the domain sign in with its default identity provider
         system = next((i for i in self.api.get(f"{self.domain_url}/identities").json() if i.get("system")), None)
         if system:
             providers = [{"identity": system["id"], "selectionRule": "", "priority": 0}]
             if not contains(found.get("identityProviders"), providers):
                 self.api.patch(f"{self.domain_url}/applications/{app_id}", json={"identityProviders": providers})
-                patched = True
-        log(SECTION, "  ✓ OAuth settings and identity provider" if patched else "  OAuth settings and identity provider as the file says")
+                return True
+        return False
 
     def find_application(self, client_id):
         for app in items(self.api.get(f"{self.domain_url}/applications", params={"q": client_id, "size": 200}).json()):
@@ -261,21 +274,7 @@ class AccessManagement:
         # Where the application's public keys are, for `private_key_jwt`: the address AM fetches them from, or the keys
         keys = {key: oauth[key] for key in ("jwksUri", "jwks") if oauth.get(key)}
         if spec.get("kind"):
-            # An agent keeps what its kind gives it (grant types, response types, validity): the file adds what it may
-            # ask a person for, what its tokens say, where it is sent back to and how it proves who it is
-            settings = {}
-            if spec.get("oauth"):
-                settings["tokenCustomClaims"] = claims
-            if spec.get("scopes") is not None:
-                settings["scopeSettings"] = scope_settings(spec["scopes"])
-            if spec.get("redirectUris") and spec["kind"] != "AUTONOMOUS":   # it has no one to send back
-                settings["redirectUris"] = spec["redirectUris"]
-            method = oauth.get("tokenEndpointAuthMethod")
-            if not method and spec.get("clientSecret") and spec["kind"] in KEYED_KINDS:
-                method = "client_secret_basic"
-            if method:
-                settings["tokenEndpointAuthMethod"] = method
-            return {**settings, **keys}
+            return AccessManagement._agent_oauth(spec, oauth, claims, keys)
         grants = oauth.get("grantTypes") or []
         # Those of the flows it is granted, none for the password or client credentials grant alone: AM would take away
         # those of a flow it is not granted, or grant that flow, on every save
@@ -298,6 +297,24 @@ class AccessManagement:
             settings["tokenExchangeOAuthSettings"] = {"inherited": oauth["tokenExchange"].get("inherited", True),
                                                       "scopeHandling": oauth["tokenExchange"].get("scopeHandling", "downscoping")}
         return settings
+
+    @staticmethod
+    def _agent_oauth(spec, oauth, claims, keys):
+        # An agent keeps what its kind gives it (grant types, response types, validity): the file adds what it may
+        # ask a person for, what its tokens say, where it is sent back to and how it proves who it is
+        settings = {}
+        if spec.get("oauth"):
+            settings["tokenCustomClaims"] = claims
+        if spec.get("scopes") is not None:
+            settings["scopeSettings"] = scope_settings(spec["scopes"])
+        if spec.get("redirectUris") and spec["kind"] != "AUTONOMOUS":   # it has no one to send back
+            settings["redirectUris"] = spec["redirectUris"]
+        method = oauth.get("tokenEndpointAuthMethod")
+        if not method and spec.get("clientSecret") and spec["kind"] in KEYED_KINDS:
+            method = "client_secret_basic"
+        if method:
+            settings["tokenEndpointAuthMethod"] = method
+        return {**settings, **keys}
 
     # --- Users ----------------------------------------------------------------------------
 

@@ -253,6 +253,19 @@ def policy_group_problems(groups, definitions):
     ([(definition, file)]) that use one of them. A step that names a crossId no file of the folder has is left to the
     platform: it makes groups of its own in its environments (InitializeSharedPolicyGroupUseCase)."""
     phases = {}
+    yield from _policy_group_definitions(groups, phases)
+    for definition, path in definitions:
+        for phase, step in _api_flow_steps(definition):
+            if step.get("policy") != "shared-policy-group-policy":
+                continue
+            config = object_configuration(step).get("configuration")
+            cross = config.get("sharedPolicyGroupId") if isinstance(config, dict) else None
+            if cross in phases and phases[cross] != phase:
+                yield path, f"shared policy group {cross} must have phase {phase}"
+
+
+
+def _policy_group_definitions(groups, phases):
     for spec, path in groups:
         spec = spec if isinstance(spec, dict) else {}
         lacking = [key for key in ("crossId", "name", *POLICY_GROUP_FIXED) if not isinstance(spec.get(key), str) or not spec[key].strip()]
@@ -262,14 +275,6 @@ def policy_group_problems(groups, definitions):
             yield path, f"two shared policy groups have crossId {spec['crossId']}"
         else:
             phases[spec["crossId"]] = spec["phase"]
-    for definition, path in definitions:
-        for phase, step in _api_flow_steps(definition):
-            if step.get("policy") != "shared-policy-group-policy":
-                continue
-            config = object_configuration(step).get("configuration")
-            cross = config.get("sharedPolicyGroupId") if isinstance(config, dict) else None
-            if cross in phases and phases[cross] != phase:
-                yield path, f"shared policy group {cross} must have phase {phase}"
 
 
 def _api_flow_steps(definition):
@@ -799,22 +804,12 @@ class ApiManagement:
         groups = self.groups_of(api.get("groups"))   # the ids, or None when the file names none
         imported = self.named_groups(wanted, groups)
         live = self.live_api(api)
-        mine = live and made_by_seed(live["id"])
-        if live and not mine and adopted(SECTION, "api", name, live["id"], **self.scope()):
-            mine = made_by_seed(live["id"])
-        if live and not mine:
-            held = f"{api['id']} is the id" if live["id"] == api.get("id") else f"{self.address(api)} is the path"
-            raise SeedError(f"API {name}: {held} of '{live['name']}', which the seed did not create")
+        mine = self._owned_import(api, live, name)
         if not live:
             api_id = self.create(imported, name, digest)
             self.said(name, found)
         elif mine.get("digest") == digest and self.in_place(live["id"], name, found, deploy=live.get("state") == "STARTED"):
-            self.restrict(live["id"], groups, name, known=live.get("groups"))
-            if live.get("state") == "STARTED" and live.get("lifecycleState") == "PUBLISHED":
-                log(SECTION, f"✓ API up to date: {name}")
-            else:
-                self.start(live["id"])   # the definition has not changed, but the API does not run: no new import
-            transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
+            self._keep_import(live, groups, name, owner)
             return
         else:
             api_id = self.update(live, imported, name, digest)   # the export changed or the live definition needs another import
@@ -822,6 +817,23 @@ class ApiManagement:
         self.restrict(api_id, groups, name)
         self.start(api_id)
         transfer_ownership(self.api, f"{self.v2}/apis/{api_id}", owner, f"API {name}", SECTION)
+
+    def _owned_import(self, api, live, name):
+        mine = live and made_by_seed(live["id"])
+        if live and not mine and adopted(SECTION, "api", name, live["id"], **self.scope()):
+            mine = made_by_seed(live["id"])
+        if live and not mine:
+            held = f"{api['id']} is the id" if live["id"] == api.get("id") else f"{self.address(api)} is the path"
+            raise SeedError(f"API {name}: {held} of '{live['name']}', which the seed did not create")
+        return mine
+
+    def _keep_import(self, live, groups, name, owner):
+        self.restrict(live["id"], groups, name, known=live.get("groups"))
+        if live.get("state") == "STARTED" and live.get("lifecycleState") == "PUBLISHED":
+            log(SECTION, f"✓ API up to date: {name}")
+        else:
+            self.start(live["id"])   # the definition has not changed, but the API does not run: no new import
+        transfer_ownership(self.api, f"{self.v2}/apis/{live['id']}", owner, f"API {name}", SECTION)
 
     def groups_of(self, hrids):
         """The live ids of the groups an API or an application of an environment names by hrid, in the order it names them.
@@ -1063,13 +1075,7 @@ class ApiManagement:
             raise SeedError(f"Subscription {label}: the plan accepts a subscription by itself, so it cannot stay pending")
         configuration = spec.get("consumerConfiguration")
         if pending or comment:
-            if key and by_itself:
-                raise SeedError(f"Subscription {label}: a comment goes with a request, which this plan accepts at once with a key of its own")
-            body = {"application": app_id, "plan": plan["id"]}
-            if comment:
-                body["request"] = comment
-            if configuration:
-                body["configuration"] = configuration
+            body = _portal_request_body(label, app_id, plan["id"], by_itself, key, comment, configuration)
         with making(SECTION, "subscription", "subscriptions", label, missing=True, api=api_id, **self.scope()):
             if pending or comment:
                 sub = self.api.post(f"{self.portal}/subscriptions", json=body).json()
@@ -1098,6 +1104,17 @@ class ApiManagement:
         body = {key: live[key] for key in ("metadata", "startingAt", "endingAt") if live.get(key) is not None}
         self.api.put(f"{self.v2}/apis/{api_id}/subscriptions/{found['id']}", json={**body, "consumerConfiguration": wanted})
         return True
+
+
+def _portal_request_body(label, app_id, plan_id, auto, key, comment, configuration):
+    if key and auto:
+        raise SeedError(f"Subscription {label}: a comment goes with a request, which this plan accepts at once with a key of its own")
+    body = {"application": app_id, "plan": plan_id}
+    if comment:
+        body["request"] = comment
+    if configuration:
+        body["configuration"] = configuration
+    return body
 
 
 # --- The gateway ----------------------------------------------------------------------------
@@ -1415,37 +1432,13 @@ def remove(records):
     def delete(x):
         """Deletes the object of one record and forgets the record, unless the platform keeps the object."""
         apim = platform.at(x["env"]) if x.get("env") else platform   # where the record says it was made
-        if x.get("env") and x["kind"] in IN_ENVIRONMENT:
-            if x["env"] not in present:
-                present[x["env"]] = apim.has_environment()
-            if not present[x["env"]]:   # an environment that is gone has nothing left in it to delete
-                forget(x)
-                log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}': its environment is gone")
-                return
-        if x["kind"] == "subscription":
-            apim.api.post(f"{apim.v2}/apis/{x['api']}/subscriptions/{x['id']}/_close", expect=ENDED, idempotent=True)
-        elif x["kind"] == "application":
-            apim.api.delete(f"{apim.v1}/applications/{x['id']}")
-        elif x["kind"] == "group":
-            apim.api.delete(f"{apim.v1}/configuration/groups/{x['id']}")
-        elif x["kind"] == POLICY_GROUP:
-            apim.api.delete(f"{apim.v2}/{POLICY_GROUPS}/{x['id']}")
-        elif x["kind"] == "category":
-            apim.api.delete(f"{apim.v1}/configuration/categories/{x['id']}")
-        elif x["kind"] == "user":
-            try:
-                apim.api.delete(f"{apim.org_v1}/users/{x['id']}")
-            except HttpError as e:
-                log(SECTION, f"! User '{x['name']}' kept: HTTP {e.status} {excerpt(e.body, 200)}")
-                return
-        elif x["kind"] == "membership":
-            apim.api.put(f"{apim.org_v1}/users/{x['id']}/roles",
-                         json={"user": x["id"], "referenceType": "ENVIRONMENT", "referenceId": apim.env, "roles": []})
-        else:
-            apim.api.post(f"{apim.v2}/apis/{x['id']}/_stop", expect=ENDED, idempotent=True)
-            apim.api.delete(f"{apim.v2}/apis/{x['id']}", params={"closePlans": "true"})
-        forget(x)
-        log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}'")
+        if _missing_record_environment(apim, x, present):
+            forget(x)
+            log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}': its environment is gone")
+            return
+        if _remove_record(apim, x):
+            forget(x)
+            log(SECTION, f"✓ Deleted {x['kind']} '{x['name']}'")
 
     for kind in ORDER:   # what depends on what is removed first, kind by kind; the records of one kind do not depend on one another
         batch = [x for x in mine if x["kind"] == kind]
@@ -1455,6 +1448,41 @@ def remove(records):
                 delete(x)
         else:
             parallel(delete, batch)
+
+
+
+def _missing_record_environment(apim, x, present):
+    if x.get("env") and x["kind"] in IN_ENVIRONMENT:
+        if x["env"] not in present:
+            present[x["env"]] = apim.has_environment()
+        return not present[x["env"]]
+    return False
+
+
+_REMOVAL_ROUTES = {"application": ("v1", "applications"), "group": ("v1", "configuration/groups"),
+                   POLICY_GROUP: ("v2", POLICY_GROUPS), "category": ("v1", "configuration/categories")}
+
+
+def _remove_record(apim, x):
+    kind = x["kind"]
+    if kind == "subscription":
+        apim.api.post(f"{apim.v2}/apis/{x['api']}/subscriptions/{x['id']}/_close", expect=ENDED, idempotent=True)
+    elif kind in _REMOVAL_ROUTES:
+        prefix, resource = _REMOVAL_ROUTES[kind]
+        apim.api.delete(f"{getattr(apim, prefix)}/{resource}/{x['id']}")
+    elif kind == "user":
+        try:
+            apim.api.delete(f"{apim.org_v1}/users/{x['id']}")
+        except HttpError as e:
+            log(SECTION, f"! User '{x['name']}' kept: HTTP {e.status} {excerpt(e.body, 200)}")
+            return False
+    elif kind == "membership":
+        apim.api.put(f"{apim.org_v1}/users/{x['id']}/roles",
+                     json={"user": x["id"], "referenceType": "ENVIRONMENT", "referenceId": apim.env, "roles": []})
+    else:
+        apim.api.post(f"{apim.v2}/apis/{x['id']}/_stop", expect=ENDED, idempotent=True)
+        apim.api.delete(f"{apim.v2}/apis/{x['id']}", params={"closePlans": "true"})
+    return True
 
 
 def check():

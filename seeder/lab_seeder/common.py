@@ -257,6 +257,21 @@ def _copied(root):
     pairs of the mappings it names into its own mapping, and each of those may have merged others before: the loader works
     on the pairs each time it reaches a mapping (the merge, the scan of the mapping it merges, the construction), so the
     count adds those. An anchor is walked once, whatever refers to it, and a cycle ends."""
+    mappings = _yaml_mappings(root)
+    own, merged = _merge_edges(mappings)
+    size = _merge_sizes(mappings, own, merged)
+    work = 0
+    for node in mappings:
+        if not merged[id(node)]:
+            continue
+        work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
+        if work > COPIED:
+            return COPIED + 1
+    return work
+
+
+
+def _yaml_mappings(root):
     mappings, seen, pending = [], set(), [root]
     while pending:   # the nodes of the document, once each: an alias is the node it names
         node = pending.pop()
@@ -269,6 +284,10 @@ def _copied(root):
                 pending.extend((key, value))
         elif isinstance(node, yaml.SequenceNode):
             pending.extend(node.value)
+    return mappings
+
+
+def _merge_edges(mappings):
     own, merged = {}, {}
     for node in mappings:
         pairs, names = 0, []
@@ -280,6 +299,10 @@ def _copied(root):
             elif isinstance(value, yaml.SequenceNode):
                 names.extend(each for each in value.value if isinstance(each, yaml.MappingNode))
         own[id(node)], merged[id(node)] = pairs, names
+    return own, merged
+
+
+def _merge_sizes(mappings, own, merged):
     size, entered = {}, set()   # the pairs a mapping holds once it has merged the others (a cycle counts as none)
     for start in mappings:
         pending = [(start, False)]
@@ -291,14 +314,7 @@ def _copied(root):
                 entered.add(id(node))
                 pending.append((node, True))
                 pending.extend((each, False) for each in merged[id(node)])
-    work = 0
-    for node in mappings:
-        if not merged[id(node)]:
-            continue
-        work += size[id(node)] + 2 * sum(size[id(each)] for each in merged[id(node)])
-        if work > COPIED:
-            return COPIED + 1
-    return work
+    return size
 
 
 def merged_pairs(text):
@@ -536,11 +552,15 @@ class Api:
             else:
                 if r.status_code in expect:
                     return r
-                problem = f"HTTP {r.status_code}"
-                if attempt == tries or not (self.busy(r) and (repeatable or r.status_code in NOT_TAKEN)):
-                    raise HttpError(f"{said}: {problem} {excerpt(r.text)}".rstrip() + tried, r.status_code, r.text)
+                problem = self._response_retry(r, said, tried, attempt == tries, repeatable)
             log(self.section, f"! {said}: {problem}, trying again in {RETRY_PAUSE} s ({attempt}/{RETRIES})")
             pause(RETRY_PAUSE)
+
+    def _response_retry(self, r, said, tried, last_attempt, repeatable):
+        problem = f"HTTP {r.status_code}"
+        if last_attempt or not (self.busy(r) and (repeatable or r.status_code in NOT_TAKEN)):
+            raise HttpError(f"{said}: {problem} {excerpt(r.text)}".rstrip() + tried, r.status_code, r.text)
+        return problem
 
     def get(self, path, **kw):
         return self.call("GET", path, **kw)

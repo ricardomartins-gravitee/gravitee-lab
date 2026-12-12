@@ -146,7 +146,7 @@ def _cannot_move(units, node, unit, verdict, codes):
         return f"{resolve.name_of(units, node)} cannot run: {until[0]}. Fix: {until[1]}."
     if not unit.get("verdict"):
         return f"{resolve.name_of(units, node)} cannot run: the Lab has not judged it yet. Fix: try again in a moment."
-    if verdict.get("state") == "blocked" and not codes <= HOST_CODES | {NEEDS_BLOCKED}:
+    if verdict.get("state") == "blocked" and codes.difference(HOST_CODES, {NEEDS_BLOCKED}):
         return f"{resolve.name_of(units, node)} cannot run: {(verdict.get('reasons') or [''])[0]}"
     return ""
 

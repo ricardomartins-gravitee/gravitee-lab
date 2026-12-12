@@ -119,17 +119,7 @@ def rule_body(spec, chosen):
         raise invalid(APPROVALS_FILE, f"the rule '{name}': {', '.join(other)}: this platform's rules have "
                                         f"{', '.join(RULE_KEYS[chosen])} instead")
     if chosen == "rules":
-        approvers = spec.get("approvers")
-        if not (isinstance(approvers, list) and approvers and all(
-                user_of(a) is not None or (isinstance(a, dict) and set(a) == {"group"} and isinstance(a["group"], str)
-                                           and a["group"]) for a in approvers)):
-            raise invalid(APPROVALS_FILE, f"the rule '{name}': approvers is a list of {{user: NAME}}, "
-                                            "{user: NAME, source: SOURCE} or {group: NAME}")
-        if not (whole(spec.get("timeToDecideSeconds")) and spec["timeToDecideSeconds"] >= 30):
-            raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToDecideSeconds is a number of seconds, 30 or "
-                                            "more")
-        if "timeToRunSeconds" in spec and not (whole(spec["timeToRunSeconds"]) and spec["timeToRunSeconds"] > 0):
-            raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToRunSeconds is a number of seconds, 1 or more")
+        _rule_approvals(name, spec)
     if not isinstance(conditions, list) or not all(
             isinstance(c, dict) and {"path", "operator", "value"} <= set(c) for c in conditions):
         raise invalid(APPROVALS_FILE, f"the rule '{name}': when is a list of {{path, operator, value}}")
@@ -142,6 +132,20 @@ def rule_body(spec, chosen):
     if chosen == "rules":
         body.setdefault("priority", 0)   # required there: the lowest number is evaluated first
     return body
+
+
+def _rule_approvals(name, spec):
+    approvers = spec.get("approvers")
+    if not (isinstance(approvers, list) and approvers and all(
+            user_of(a) is not None or (isinstance(a, dict) and set(a) == {"group"} and isinstance(a["group"], str)
+                                       and a["group"]) for a in approvers)):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': approvers is a list of {{user: NAME}}, "
+                                        "{user: NAME, source: SOURCE} or {group: NAME}")
+    if not (whole(spec.get("timeToDecideSeconds")) and spec["timeToDecideSeconds"] >= 30):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToDecideSeconds is a number of seconds, 30 or "
+                                        "more")
+    if "timeToRunSeconds" in spec and not (whole(spec["timeToRunSeconds"]) and spec["timeToRunSeconds"] > 0):
+        raise invalid(APPROVALS_FILE, f"the rule '{name}': timeToRunSeconds is a number of seconds, 1 or more")
 
 
 def rules_of(spec, chosen):
@@ -161,22 +165,26 @@ def compliance_of(spec):
     if not isinstance(frameworks, list) or not all(isinstance(f, str) and f for f in frameworks):
         raise invalid(COMPLIANCE_FILE, "frameworks is a list of framework ids")
     for entry in agents:
-        if not isinstance(entry, dict) or not entry.get("agent"):
-            raise invalid(COMPLIANCE_FILE, "an agent needs the entity id of the agent in the catalog")
-        who = entry["agent"]
-        metadata = entry.get("metadata") or {}
-        if not isinstance(metadata, dict):
-            raise invalid(COMPLIANCE_FILE, f"the metadata of '{who}' is a mapping of keys to values")
-        if "riskClassification" in metadata:
-            raise invalid(COMPLIANCE_FILE, f"riskClassification of '{who}' is set on the agent: write it in the "
-                                             "metadata of its file in aim/agents")
-        for key, value in metadata.items():
-            if isinstance(value, dict) and user_of(value) is None:
-                raise invalid(COMPLIANCE_FILE, f"the value of {key} for '{who}' is a text or {{user: ...}}")
-        attest = entry.get("attest") or []
-        if not isinstance(attest, list) or not all(isinstance(control, str) and control for control in attest):
-            raise invalid(COMPLIANCE_FILE, f"attest of '{who}' is a list of control ids")
+        _validate_compliance_agent(entry)
     return frameworks, agents
+
+
+def _validate_compliance_agent(entry):
+    if not isinstance(entry, dict) or not entry.get("agent"):
+        raise invalid(COMPLIANCE_FILE, "an agent needs the entity id of the agent in the catalog")
+    who = entry["agent"]
+    metadata = entry.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise invalid(COMPLIANCE_FILE, f"the metadata of '{who}' is a mapping of keys to values")
+    if "riskClassification" in metadata:
+        raise invalid(COMPLIANCE_FILE, f"riskClassification of '{who}' is set on the agent: write it in the "
+                                         "metadata of its file in aim/agents")
+    for key, value in metadata.items():
+        if isinstance(value, dict) and user_of(value) is None:
+            raise invalid(COMPLIANCE_FILE, f"the value of {key} for '{who}' is a text or {{user: ...}}")
+    attest = entry.get("attest") or []
+    if not isinstance(attest, list) or not all(isinstance(control, str) and control for control in attest):
+        raise invalid(COMPLIANCE_FILE, f"attest of '{who}' is a list of control ids")
 
 
 # --- What the platform holds ----------------------------------------------------------------
@@ -267,30 +275,37 @@ class Governance:
             if found_controls:
                 body["enabled"] = controls.protected()
                 log(SECTION, f"Controls of {name} are {controls.mode()}: {controls.named(found_controls)}")
-            named = [rule for rule in live if rule["name"] == name]
-            found = next((rule for rule in named if rule["id"] in ours), None)
-            if named and found is None and len(named) == 1 and adopted(SECTION, "approval-rule", name, named[0]["id"]):
-                found = named[0]
-            if named and found is None:
-                raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
-                                "delete it, the seed leaves it alone")
-            if found is None:
-                sent = {"timeToRunSeconds": TIME_TO_RUN_S, **body} if chosen == "rules" else body
-                with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
-                    made = self.aim.post(APPROVAL_RULES_PATH, json=sent).json()
-                    record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
-                log(SECTION, f"✓ Approval rule created: {name}")
-                controls.touched()
-            elif differs(found, body):
-                # What a replace of the rules variant needs: the version it is based on, who manages the rule, and the
-                # time an approved call has to run, which 4.14.0 refuses to be without and the file does not give
-                kept = {key: found[key] for key in ("version", "ruleAccess", "timeToRunSeconds")
-                        if key in found and key not in body} if chosen == "rules" else {}
-                self.aim.put(f"/approval-rules/{found['id']}", json={**body, **kept})
-                log(SECTION, f"✓ Approval rule updated: {name}")
-                controls.touched()
-            else:
-                log(SECTION, f"Approval rule up to date: {name}")
+            found = self._owned_rule(live, ours, name)
+            self._write_rule(body, chosen, name, found)
+
+    def _owned_rule(self, live, ours, name):
+        named = [rule for rule in live if rule["name"] == name]
+        found = next((rule for rule in named if rule["id"] in ours), None)
+        if named and found is None and len(named) == 1 and adopted(SECTION, "approval-rule", name, named[0]["id"]):
+            found = named[0]
+        if named and found is None:
+            raise SeedError(f"The approval rule '{name}' exists and was not created by this playground: rename or "
+                            "delete it, the seed leaves it alone")
+        return found
+
+    def _write_rule(self, body, chosen, name, found):
+        if found is None:
+            sent = {"timeToRunSeconds": TIME_TO_RUN_S, **body} if chosen == "rules" else body
+            with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
+                made = self.aim.post(APPROVAL_RULES_PATH, json=sent).json()
+                record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
+            log(SECTION, f"✓ Approval rule created: {name}")
+            controls.touched()
+        elif differs(found, body):
+            # What a replace of the rules variant needs: the version it is based on, who manages the rule, and the
+            # time an approved call has to run, which 4.14.0 refuses to be without and the file does not give
+            kept = {key: found[key] for key in ("version", "ruleAccess", "timeToRunSeconds")
+                    if key in found and key not in body} if chosen == "rules" else {}
+            self.aim.put(f"/approval-rules/{found['id']}", json={**body, **kept})
+            log(SECTION, f"✓ Approval rule updated: {name}")
+            controls.touched()
+        else:
+            log(SECTION, f"Approval rule up to date: {name}")
 
     # --- Compliance -----------------------------------------------------------------------
 

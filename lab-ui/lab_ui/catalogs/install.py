@@ -306,20 +306,25 @@ def _remove_tree(path) -> int:
             left += _remove_entry(folder, os.rmdir)
             continue
         stack.append((folder, True))
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            left += 1
+        left += _remove_tree_children(folder, stack)
+    return left
+
+
+def _remove_tree_children(folder, stack):
+    left = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 1
+    for name in names:
+        child = os.path.join(folder, name)
+        entry = _lstat(child)
+        if entry is None:
             continue
-        for name in names:
-            child = os.path.join(folder, name)
-            entry = _lstat(child)
-            if entry is None:
-                continue
-            if stat.S_ISDIR(entry.st_mode):
-                stack.append((child, False))
-            else:
-                left += _remove_entry(child, os.unlink)
+        if stat.S_ISDIR(entry.st_mode):
+            stack.append((child, False))
+        else:
+            left += _remove_entry(child, os.unlink)
     return left
 
 
@@ -1049,25 +1054,9 @@ def unknown_at(store_path, commit) -> Optional[list]:
     from ..library import project   # here and not above: the project reads this package
     try:
         with probe(store_path, commit) as ns:
-            try:
-                meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
-            except CatalogError as error:
-                meta = None
-                if error.code == "schema_new":
-                    found = [("catalog.key", "schema")]
-                elif compose.missing(str((error.detail or {}).get("output") or "")):
-                    return None
-                else:
-                    found = []   # not a catalog this Lab reads at all: the strict reading refuses it with the reason
-            if meta is not None:
-                found = manifest.unread(meta)
-                held = understood.lock()
-                if held and isinstance(meta["lab"], int) and manifest.compat(meta["lab"], held.contract, held.contract_min) == "new":
-                    found.append(("catalog.key", "lab"))   # a legacy level the tolerant reading could not be sure of
-            units = project.staged_unknown(ns) if meta is not None else []
-            if units is None:
+            found = _staged_unknown_at(ns, project.staged_unknown)
+            if found is None:
                 return None
-            found += units
     except TROUBLE:
         return None
     with _versions_lock:
@@ -1075,6 +1064,34 @@ def unknown_at(store_path, commit) -> Optional[list]:
             _versions.clear()
         _versions[key] = list(found)
     return found
+
+
+def _staged_unknown_at(ns, staged_unknown):
+    found, meta = _catalog_unknown(ns)
+    if found is None:
+        return None
+    units = staged_unknown(ns) if meta is not None else []
+    if units is None:
+        return None
+    found.extend(units)
+    return found
+
+
+def _catalog_unknown(ns):
+    try:
+        meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
+    except CatalogError as error:
+        if error.code == "schema_new":
+            return [("catalog.key", "schema")], None
+        elif compose.missing(str((error.detail or {}).get("output") or "")):
+            return None, None
+        else:
+            return [], None   # not a catalog this Lab reads at all: the strict reading refuses it with the reason
+    found = manifest.unread(meta)
+    held = understood.lock()
+    if held and isinstance(meta["lab"], int) and manifest.compat(meta["lab"], held.contract, held.contract_min) == "new":
+        found.append(("catalog.key", "lab"))   # a legacy level the tolerant reading could not be sure of
+    return found, meta
 
 
 def readable(store_path):
@@ -1126,17 +1143,7 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
         op = "undo" if target == held.get("previous") else "update"
         _write_stage(registry.stage_dir(ns), store_path, kept)
         try:
-            meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
-            if meta["id"] != ns:
-                raise not_expected(_entry_name(registry.entry(ns)))
-            # `searched` chose from a tolerant reading that may be unsure of the level: the strict one is where it is known
-            contract = context.get("contract")
-            refusal = manifest.compat_error(meta["lab"], contract["contract"], contract["contract_min"],
-                                            defaults.listed(registry.entry(ns))) if contract else None
-            if refusal is not None:
-                raise refusal
-            if manifest.unread(meta):   # a published catalog: what this Lab does not read in it needs a newer Gravitee Lab
-                raise manifest.not_understood(manifest.unread(meta))
+            meta = _validate_staged_upgrade(ns, context)
         except CatalogError:
             _remove_tree(registry.stage_dir(ns))   # what was refused is not left to be installed
             raise
@@ -1163,6 +1170,21 @@ def plan_update(ns: str, target: str, context: Optional[dict] = None) -> dict:
                 "release": manifest.release_of(store_path, target, meta["version"]), "whatsnew": news, "notes": notes, "ignored": ignored,
                 "kept": kept,
                 "meta": meta, "context": context}
+
+
+def _validate_staged_upgrade(ns, context):
+    meta = manifest.read_catalog(os.path.relpath(registry.stage_dir(ns) / manifest.FILE, paths.ROOT), published=True)
+    if meta["id"] != ns:
+        raise not_expected(_entry_name(registry.entry(ns)))
+    # `searched` chose from a tolerant reading that may be unsure of the level: the strict one is where it is known
+    contract = context.get("contract")
+    refusal = manifest.compat_error(meta["lab"], contract["contract"], contract["contract_min"],
+                                    defaults.listed(registry.entry(ns))) if contract else None
+    if refusal is not None:
+        raise refusal
+    if manifest.unread(meta):   # a published catalog: what this Lab does not read in it needs a newer Gravitee Lab
+        raise manifest.not_understood(manifest.unread(meta))
+    return meta
 
 
 def _renamed_units(items, before, after) -> Dict[str, str]:
@@ -1225,11 +1247,15 @@ def _in_the_way(root, path, going, ours, wanted=None) -> Optional[str]:
             continue
         if not last:
             return None if rel in going else rel
-        if rel in ours:
-            return None
-        known = wanted and rel in wanted and _matches(here, wanted[rel]) is not None
-        return None if known else rel
+        return _unowned_target(here, rel, ours, wanted)
     return None
+
+
+def _unowned_target(here, rel, ours, wanted):
+    if rel in ours:
+        return None
+    known = wanted and rel in wanted and _matches(here, wanted[rel]) is not None
+    return None if known else rel
 
 
 def apply_update(ns: str, plan: dict, confirm_history: bool = False) -> None:
@@ -1444,35 +1470,12 @@ def remove(ns: str, keep_settings: bool = True) -> dict:
         raise ValueError(f"{ns!r} is not a catalog")
     with registry.flock():
         entry, held = registry.entry(ns), registry.lock_of(ns)
-        if entry is not None:
-            refuse_linked(entry, held)
-        if entry is None and registry.config_problem():
-            raise Unsafe("the file that lists the catalogs cannot be read", ns)
-        if entry is not None:
-            try:
-                _settle(ns)
-            except CatalogError as error:
-                if not _transient(error):
-                    raise   # a Remove needs no git: what was under way without it goes with the catalog
-            busy = on_units(ns)
-            if busy:
-                raise _turn_off(busy)
+        _check_remove(ns, entry, held)
         units = [(kind, name) for kind, names in registry.units_of(ns).items() for name in names]
         if entry is not None:
             _step("remove:config")
             registry.change_entries(lambda entries: [one for one in entries if one["id"] != ns])
-        root, warning = os.fspath(registry.install_dir(ns)), None
-        with _exclusive():
-            _step("remove:store")
-            _remove_tree(registry.store_dir(ns))
-            _remove_tree(registry.stage_dir(ns))
-            _step("remove:files")
-            if os.path.islink(root):
-                os.unlink(root)   # the link and nothing it points to
-            elif keep_settings and _real_dir(root):
-                _leave(ns, root)
-            elif _real_dir(root) and _remove_tree(root):
-                warning = PARTIAL.format(id=ns)
+        warning = _remove_catalog_storage(ns, keep_settings)
         _step("remove:lock")
         registry.drop_lock(ns)
         _step("remove:stars")
@@ -1480,6 +1483,38 @@ def remove(ns: str, keep_settings: bool = True) -> dict:
             starred.moved(kind, paths.unit_id(ns, name))
         _step("remove:done")
         return {"warning": warning}
+
+
+def _check_remove(ns, entry, held):
+    if entry is not None:
+        refuse_linked(entry, held)
+    if entry is None and registry.config_problem():
+        raise Unsafe("the file that lists the catalogs cannot be read", ns)
+    if entry is not None:
+        try:
+            _settle(ns)
+        except CatalogError as error:
+            if not _transient(error):
+                raise   # a Remove needs no git: what was under way without it goes with the catalog
+        busy = on_units(ns)
+        if busy:
+            raise _turn_off(busy)
+
+
+def _remove_catalog_storage(ns, keep_settings):
+    root, warning = os.fspath(registry.install_dir(ns)), None
+    with _exclusive():
+        _step("remove:store")
+        _remove_tree(registry.store_dir(ns))
+        _remove_tree(registry.stage_dir(ns))
+        _step("remove:files")
+        if os.path.islink(root):
+            os.unlink(root)   # the link and nothing it points to
+        elif keep_settings and _real_dir(root):
+            _leave(ns, root)
+        elif _real_dir(root) and _remove_tree(root):
+            warning = PARTIAL.format(id=ns)
+    return warning
 
 
 # ---------------------------------------------------------------- a working copy in place of a git install
@@ -1579,6 +1614,16 @@ def _shadow_run(ns, record) -> dict:
     again from the top. What a machine entry becomes is in the record before it moves: a stop between the rename and the
     record's write would otherwise leave an entry in the working copy that no unlink takes back."""
     root, target = os.fspath(registry.install_dir(ns)), record["folder"]
+    _move_shadow_files(ns, record, root, target)
+    _link_shadow(ns, record, root, target)
+    record["phase"] = "linked"
+    _write_record(ns, record)
+    _step("shadow:done")
+    return {"moved": [one["path"] for one in record["moves"] if one["result"] in ("moved", "copied")],
+            "kept": [one["path"] for one in record["moves"] if one["result"] == "kept"], "folder": target}
+
+
+def _move_shadow_files(ns, record, root, target):
     for one in record["moves"]:   # planned before a stop: finished by the disk
         if one["result"] in ("moving", "keeping"):
             _carry(ns, root, target, one)
@@ -1597,6 +1642,9 @@ def _shadow_run(ns, record) -> dict:
                 _carry(ns, root, target, one)
                 done.add(one["path"])
             _write_record(ns, record)
+
+
+def _link_shadow(ns, record, root, target):
     with _exclusive():   # the install, the link, the entry and the lock change together for a reader
         if _real_dir(root):
             _step("shadow:install")
@@ -1616,11 +1664,6 @@ def _shadow_run(ns, record) -> dict:
         registry.change_entries(lambda entries: [row if one["id"] == ns else one for one in entries])
         _step("shadow:lock")
         registry.set_lock(ns, shadowed=True)
-    record["phase"] = "linked"
-    _write_record(ns, record)
-    _step("shadow:done")
-    return {"moved": [one["path"] for one in record["moves"] if one["result"] in ("moved", "copied")],
-            "kept": [one["path"] for one in record["moves"] if one["result"] == "kept"], "folder": target}
 
 
 def unshadow(ns: str) -> dict:

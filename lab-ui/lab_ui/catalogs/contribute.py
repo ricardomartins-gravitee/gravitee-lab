@@ -309,9 +309,8 @@ def _walk(base, rel, problems, machine):
     while todo:
         here = todo.pop()
         full = os.path.join(base, here) if here else base
-        try:
-            info = os.lstat(full)
-        except OSError:
+        info = _share_lstat(full)
+        if info is None:
             continue
         name = posixpath.basename(here)
         if stat.S_ISLNK(info.st_mode):
@@ -323,9 +322,20 @@ def _walk(base, rel, problems, machine):
                 problems.append("It holds more files than a catalog item may. Fix: split it.")
                 return found
             todo.extend(f"{here}/{one}" if here else one for one in names)
-        elif stat.S_ISREG(info.st_mode) and here and not _scratch(name):
+        elif _share_file(info, here, name):
             found.append((here, "100755" if info.st_mode & 0o111 else "100644", info.st_size))
     return found
+
+
+def _share_lstat(path):
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
+def _share_file(info, here, name):
+    return stat.S_ISREG(info.st_mode) and here and not _scratch(name)
 
 
 def _parent_link(base, rel):
@@ -606,13 +616,7 @@ def _judged(project, kind, uid, slug, ns, row, copy, stage, folder, aliases=None
     if core_config is None:
         return [f"The platform cannot be read: {inputs.get('core_error') or 'Compose did not answer'}"]
     config, raw = compose.config_json(compose.all_files([stage]), timeout=LOAD_WAIT), compose.raw(stage, timeout=LOAD_WAIT)
-    names, direct = set((core.get("services") or {})), compose.includes(stage)
-    others = [compose.raw(target, timeout=LOAD_WAIT) for target in direct if (paths.ROOT / target).is_file()]
-    theirs = {name for other in others for name in (other.get("services") or {})}
-    own = [name for name in (raw.get("services") or {}) if name not in names and name not in theirs]
-    units = resolve.units(project)
-    closure = list(dict.fromkeys(node for target in direct if paths.unit_of(target)
-                                 for node in resolve.closure(units, *paths.unit_of(target))))
+    names, direct, others, own, units, closure = _share_dependencies(project, core, stage, raw)
     same = [paths.ROOT / paths.unit_folder(*node) for node in closure
             if node[0] != "setup" and paths.origin(node[1]) in (ns, paths.default_ns())]
     meta = raw.get("x-gravitee") or {}
@@ -1102,6 +1106,17 @@ def _origin_of(ns):
     return (_history(ns), _catalog_name(ns)) if _private_git(ns) else None
 
 
+def _share_dependencies(project, core, stage, raw):
+    names, direct = set((core.get("services") or {})), compose.includes(stage)
+    others = [compose.raw(target, timeout=LOAD_WAIT) for target in direct if (paths.ROOT / target).is_file()]
+    theirs = {name for other in others for name in (other.get("services") or {})}
+    own = [name for name in (raw.get("services") or {}) if name not in names and name not in theirs]
+    units = resolve.units(project)
+    closure = list(dict.fromkeys(node for target in direct if paths.unit_of(target)
+                                 for node in resolve.closure(units, *paths.unit_of(target))))
+    return names, direct, others, own, units, closure
+
+
 def _listed(value):
     """A field of a label as a list of strings: a list, one value, or nothing."""
     return [str(one) for one in (value if isinstance(value, list) else [] if value in (None, "") else [value])]
@@ -1125,16 +1140,28 @@ def origins(text, uid, folder=None, name=None):
     found = [(ids[n] if n < len(ids) else "", one[:NAME_LIMIT]) for n, one in enumerate(names)]
     with contextlib.suppress(paths.NotFound, ValueError):
         found += [origin for origin in [_origin_of(paths.origin(uid))] if origin]
+    earlier = _older_copy_origin(said)
+    if earlier:
+        found.append(earlier)
+    return _distinct_origins(found)
+
+
+def _older_copy_origin(said):
     copied = str(said.get("copy_of") or "")
-    if copied and "private_from" not in said:   # an older copy (an empty label reads None: compose.alike)
-        try:
-            ns = paths.origin(copied)
-        except (paths.NotFound, ValueError):
-            ns = None
-        # A bare id names the default catalog, which this Lab found Public or not when it added it; an @catalog id may name
-        # another catalog now than the one copied from, so only a private one is taken for its origin
-        if not (paths.is_default(copied) and _git(ns) and registry.lock_of(ns).get("audience") == "public"):
-            found.append(_origin_of(ns) or ("", UNKNOWN))
+    if not copied or "private_from" in said:
+        return None
+    try:
+        ns = paths.origin(copied)
+    except (paths.NotFound, ValueError):
+        ns = None
+    # A bare id names the default catalog, which this Lab found Public or not when it added it; an @catalog id may name
+    # another catalog now than the one copied from, so only a private one is taken for its origin
+    if not (paths.is_default(copied) and _git(ns) and registry.lock_of(ns).get("audience") == "public"):
+        return _origin_of(ns) or ("", UNKNOWN)
+    return None
+
+
+def _distinct_origins(found):
     kept, ids_seen, names_seen = [], set(), set()
     for one, called in found:   # the name an origin was first written with: never one looked up by its id later
         if one and one not in ids_seen:
@@ -1468,38 +1495,14 @@ def share(project: dict, kind: str, uid: str, to: str, check_only: bool = False)
         raise _refusal("contribute_none", name=row["name"])
     if slug in (registry.units_of(to).get(kind) or ()):
         raise _refusal("share_exists", name=name, catalog=row["name"])
-    address = branch = who = None
-    if row["kind"] == "git":
-        address, branch = _address(entry)
-        if _probe(to, address, branch) == "no":
-            raise _refusal("no_write_access", name=row["name"])
-        who = _identity()
+    address, branch, who = _share_destination(to, row, entry)
     members, reused = _bundle(project, kind, uid, to)
     moved = [(_here(k, one), _target(k, s, to)) for k, one, s, _ in members] + [(_here(k, one), _target(k, s, to)) for k, one, s in reused]
     allowed = {one for _, one, _, _ in members} | {one for _, one, _ in reused}
     units = resolve.units(project)
-    # Private content goes only to a repository asked now, as a stranger, and found private: once, out of the lock, before anything
-    # is taken off a label (a Public fork has the history of the private catalog it was forked from)
-    # A Public catalog is not asked: what it would refuse it refuses below, naming the item and its origin
-    audience, probed = None, None
-    if address is not None and row["audience"] != "public" and _holds_private([(kind, uid), *[(k, one) for k, one, _, _ in members]]):
-        audience, probed = _audience_now(address), (dict(entry), _history(to))
-        if audience != "private":
-            raise _refusal("share_maybe_public", catalog=row["name"], fix=FIXES.get(audience, FIXES["unknown"]))
-    with registry.flock():
-        copy = collect(kind, slug, to, moved=moved)
-        along = [(k, one, s, collect(k, s, to, source, moved=moved)) for k, one, s, source in members]
-        found = _share_origins([(kind, uid, slug, copy), *along], to, row, address, audience, probed, units)
-        confirmed = audience == "private"
-        copy = _unmarked_or_said(copy, kind, slug, without(found[(kind, slug)], to, confirmed), name)
-        along = [(k, one, s, _unmarked_or_said(other, k, s, without(found[(k, s)], to, confirmed), resolve.name_of(units, (k, one))))
-                 for k, one, s, other in along]
-        renames = _renames([(kind, slug, copy), *[(k, s, c) for k, _, s, c in along]], to)
-        copy = _renamed(copy, kind, slug, renames)
-        along = [(k, one, s, _renamed(c, k, s, renames)) for k, one, s, c in along]
-        if kind == "playground":
-            copy = _vouched(project, uid, copy)
-        problems = _preflight(project, kind, uid, file, slug, to, row, rows, copy, along, allowed)
+    audience, probed = _share_audience(to, row, entry, address, kind, uid, members)
+    copy, along, renames, problems = _prepare_share(project, kind, uid, file, slug, name, to, row, rows, address, audience,
+                                                  probed, units, members, moved, allowed)
     answer = {"audience": row["audience"], "problems": problems,
               "changes": [_shown(paths.in_catalog(kind, slug), kind, slug)] if copy.text != copy.kept else [],
               "identity": who["email"] if who and row["audience"] == "public" else None,
@@ -1527,6 +1530,46 @@ def share(project: dict, kind: str, uid: str, to: str, check_only: bool = False)
         warning = _raise_lab(to, files_lab(files, needed))   # the label is in the files copied, not in the person's: older Labs count it
     _remember_renames(to, shared, renames)
     return {"copied": row["name"], **({"warning": warning} if warning else {})}
+
+
+def _share_destination(to, row, entry):
+    address = branch = who = None
+    if row["kind"] == "git":
+        address, branch = _address(entry)
+        if _probe(to, address, branch) == "no":
+            raise _refusal("no_write_access", name=row["name"])
+        who = _identity()
+    return address, branch, who
+
+
+def _share_audience(to, row, entry, address, kind, uid, members):
+    # Private content goes only to a repository asked now, as a stranger, and found private: once, out of the lock, before anything
+    # is taken off a label (a Public fork has the history of the private catalog it was forked from)
+    # A Public catalog is not asked: what it would refuse it refuses below, naming the item and its origin
+    audience, probed = None, None
+    if address is not None and row["audience"] != "public" and _holds_private([(kind, uid), *[(k, one) for k, one, _, _ in members]]):
+        audience, probed = _audience_now(address), (dict(entry), _history(to))
+        if audience != "private":
+            raise _refusal("share_maybe_public", catalog=row["name"], fix=FIXES.get(audience, FIXES["unknown"]))
+    return audience, probed
+
+
+def _prepare_share(project, kind, uid, file, slug, name, to, row, rows, address, audience, probed, units, members, moved, allowed):
+    with registry.flock():
+        copy = collect(kind, slug, to, moved=moved)
+        along = [(k, one, s, collect(k, s, to, source, moved=moved)) for k, one, s, source in members]
+        found = _share_origins([(kind, uid, slug, copy), *along], to, row, address, audience, probed, units)
+        confirmed = audience == "private"
+        copy = _unmarked_or_said(copy, kind, slug, without(found[(kind, slug)], to, confirmed), name)
+        along = [(k, one, s, _unmarked_or_said(other, k, s, without(found[(k, s)], to, confirmed), resolve.name_of(units, (k, one))))
+                 for k, one, s, other in along]
+        renames = _renames([(kind, slug, copy), *[(k, s, c) for k, _, s, c in along]], to)
+        copy = _renamed(copy, kind, slug, renames)
+        along = [(k, one, s, _renamed(c, k, s, renames)) for k, one, s, c in along]
+        if kind == "playground":
+            copy = _vouched(project, uid, copy)
+        problems = _preflight(project, kind, uid, file, slug, to, row, rows, copy, along, allowed)
+    return copy, along, renames, problems
 
 
 def _share_origins(copies, to, row, address, audience, probed, units):
@@ -1642,20 +1685,24 @@ def _unshared(folder, text, skip) -> List[str]:
             return
         for name in names:
             path = f"{rel}/{name}" if rel else name
-            if path in skip or any(path == one or path.startswith(one + "/") for one in covered):
+            if _covered_for_share(path, name, skip, covered):
                 continue
-            if _scratch(name) or (name in SCRATCH_FOLDERS and name not in VERSIONED):
+            info = _share_lstat(os.path.join(folder, path))
+            if info is None:
                 continue
-            try:
-                is_dir = stat.S_ISDIR(os.lstat(os.path.join(folder, path)).st_mode)
-            except OSError:
-                continue
+            is_dir = stat.S_ISDIR(info.st_mode)
             if is_dir and any(one.startswith(path + "/") for one in ways):
                 look(path)   # on the way to a path the compose file names, or to a setting
             else:
                 found.append(path)
     look("")
     return found
+
+
+def _covered_for_share(path, name, skip, covered):
+    if path in skip or any(path == one or path.startswith(one + "/") for one in covered):
+        return True
+    return _scratch(name) or (name in SCRATCH_FOLDERS and name not in VERSIONED)
 
 
 def _set_aside(kind, uid, slug) -> None:

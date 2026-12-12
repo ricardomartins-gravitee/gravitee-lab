@@ -1203,8 +1203,10 @@ class _Audit:
             active = True
             types = {r["type"] for r in map(as_dict, as_list(body.get("rules"))) if isinstance(r.get("type"), str)}
             odd = outsiders(body, TAGGERS)
-            target = hidden if odd is None else loose if odd else bound
-            target.update(types)
+            if odd is None:
+                hidden.update(types)
+            else:
+                (loose if odd else bound).update(types)
         return (bound, loose, hidden, active, narrow), None
 
     @staticmethod

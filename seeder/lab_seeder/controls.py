@@ -74,26 +74,12 @@ class Control:
         self.targets = [self.target]   # what it names: one, but for a list of subscriptions
         self.failover, self.flow, self.steps = False, None, {}
         if self.kind == "subscription":
-            listed = self.target if isinstance(self.target, list) else [self.target]
-            if not listed:
-                raise SeedError(f"{where}: subscription names one subscription or a list of them")
-            self.targets = [self.read_subscription(where, one) for one in listed]
-            if len(set(self.targets)) != len(self.targets):
-                raise SeedError(f"{where}: a subscription is named twice")
-            self.target = self.targets[0]
-            if set(spec) & {"flow", "steps", "failover"}:
-                raise SeedError(f"{where}: a subscription has no flow, no steps and no failover")
+            self._set_subscriptions(where, spec)
             return
         if not isinstance(self.target, str) or not self.target:
             raise SeedError(f"{where}: {self.kind} is the name of the {self.kind}")
         if "failover" in spec:
-            if spec["failover"] is not True:
-                raise SeedError(f"{where}: failover is true or absent")
-            if self.kind != "api":
-                raise SeedError(f"{where}: only an api has a failover")
-            if "flow" in spec or "steps" in spec:
-                raise SeedError(f"{where}: the failover of an API has no flow and no steps")
-            self.failover = True
+            self._set_failover(where, spec)
             return
         if self.kind in ("policy", "approval-rule"):
             if "flow" in spec or "steps" in spec:
@@ -106,6 +92,26 @@ class Control:
             raise SeedError(f"{where}: flow is the name of the flow that holds the steps")
         self.flow = spec.get("flow")
         self.steps = self.read_steps(where, spec.get("steps"))
+
+    def _set_subscriptions(self, where, spec):
+        listed = self.target if isinstance(self.target, list) else [self.target]
+        if not listed:
+            raise SeedError(f"{where}: subscription names one subscription or a list of them")
+        self.targets = [self.read_subscription(where, one) for one in listed]
+        if len(set(self.targets)) != len(self.targets):
+            raise SeedError(f"{where}: a subscription is named twice")
+        self.target = self.targets[0]
+        if set(spec) & {"flow", "steps", "failover"}:
+            raise SeedError(f"{where}: a subscription has no flow, no steps and no failover")
+
+    def _set_failover(self, where, spec):
+        if spec["failover"] is not True:
+            raise SeedError(f"{where}: failover is true or absent")
+        if self.kind != "api":
+            raise SeedError(f"{where}: only an api has a failover")
+        if "flow" in spec or "steps" in spec:
+            raise SeedError(f"{where}: the failover of an API has no flow and no steps")
+        self.failover = True
 
     @staticmethod
     def read_subscription(where, spec):
