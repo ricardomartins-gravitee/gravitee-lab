@@ -81,12 +81,12 @@ class Tools(Catalog):
         self.world.apis["orders"] = {"name": ORDERS, "tools": order_tools()}
         self.world.apis["customers"] = {"name": CUSTOMERS, "tools": customer_tools()}
 
-    def imported(self):
+    def _imported(self):
         """The tools of the last run's imports, in the order they were sent, one list for each API."""
         return [[t["definition"]["name"] for t in call.json["tools"]]
                 for call in self.sent("POST", "/catalog/mcp-tools/_importFromApis")]
 
-    def writes(self):
+    def _writes(self):
         return [(m, p) for m, p in self.platform.changes() if not p.endswith("_generateCapabilities")]
 
 
@@ -142,13 +142,13 @@ class Operations(Tools):
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE})
 
     def test_only_the_listed_operations_are_imported_in_the_order_of_the_file(self):
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/mcp-tools/_importFromApis")])
-        self.assertEqual(self.imported(), [["getCustomer", "searchCustomers"]])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/mcp-tools/_importFromApis")])
+        self.assertEqual(self._imported(), [["getCustomer", "searchCustomers"]])
         self.assertEqual([i["entityId"] for i in self.world.of_kind("mcp-tool")],
                          ["mcp-tool.orchid-customers-api-getcustomer", "mcp-tool.orchid-customers-api-searchcustomers"])
 
     def test_a_listed_operation_is_the_tool_the_page_gave_without_its_output_schema(self):
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("POST", "/catalog/mcp-tools/_importFromApis")
         page = {t["toolDefinition"]["name"]: t for t in customer_tools()}
         for tool in call.json["tools"]:
@@ -158,69 +158,69 @@ class Operations(Tools):
 
     def test_an_operation_written_as_a_mapping_with_only_its_id_is_the_same_as_its_name(self):
         self.seed_files({"aim/api-tools/customers.yaml": "api: Orchid Customers API\noperations:\n  - {id: getCustomer}\n"})
-        self.run_seed()
-        self.assertEqual(self.imported(), [["getCustomer"]])
+        self._run_seed()
+        self.assertEqual(self._imported(), [["getCustomer"]])
         self.seed_files({"aim/api-tools/customers.yaml": customers("getCustomer")})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_an_operation_added_to_the_list_replaces_the_tools_and_one_taken_out_replaces_them_again(self):
-        self.run_seed()
+        self._run_seed()
         old = next(iter(self.world.sources))
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE + "  - deleteCustomer\n"})
-        self.assertEqual(self.run_seed(), [("DELETE", f"/catalog/sources/{old}"),
+        self.assertEqual(self._run_seed(), [("DELETE", f"/catalog/sources/{old}"),
                                            ("POST", "/catalog/mcp-tools/_importFromApis")])
-        self.assertEqual(self.imported(), [["getCustomer", "searchCustomers", "deleteCustomer"]])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._imported(), [["getCustomer", "searchCustomers", "deleteCustomer"]])
+        self.assertEqual(self._run_seed(), [])
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE})
-        self.assertEqual([m for m, _ in self.run_seed()], ["DELETE", "POST"])
+        self.assertEqual([m for m, _ in self._run_seed()], ["DELETE", "POST"])
         names = sorted(i["definition"]["name"] for i in self.world.of_kind("mcp-tool"))
         self.assertEqual(names, ["getCustomer", "searchCustomers"])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_the_order_of_the_file_is_part_of_what_is_asked(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/api-tools/customers.yaml": customers("searchCustomers", "getCustomer")})
-        self.assertEqual([m for m, _ in self.run_seed()], ["DELETE", "POST"])
-        self.assertEqual(self.imported(), [["searchCustomers", "getCustomer"]])
+        self.assertEqual([m for m, _ in self._run_seed()], ["DELETE", "POST"])
+        self.assertEqual(self._imported(), [["searchCustomers", "getCustomer"]])
 
     def test_an_operation_the_page_does_not_give_stops_the_seed_before_any_change_naming_it_and_what_the_page_has(self):
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE + "  - eraseCustomer\n"})
         with self.assertRaises(common.SeedError) as stopped:
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(str(stopped.exception),
                          "The OpenAPI page of 'Orchid Customers API' has no operation 'eraseCustomer': "
                          "it has searchCustomers, getCustomer, updateShippingAddress, deleteCustomer")
-        self.assertEqual(self.writes(), [])
+        self.assertEqual(self._writes(), [])
 
     def test_names_are_matched_whole_and_as_written(self):
         self.seed_files({"aim/api-tools/customers.yaml": customers("getcustomer")})
         with self.assertRaisesRegex(common.SeedError, "has no operation 'getcustomer'"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_page_that_gives_no_operation_at_all_says_so(self):
         self.world.apis["customers"]["tools"] = []
         with self.assertRaisesRegex(common.SeedError, "has no operation 'getCustomer', 'searchCustomers': it has none"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_page_that_gives_errors_stops_the_seed_naming_the_operations_asked(self):
         self.world.apis["customers"]["errors"] = ["Duplicate operationId getCustomer"]
         with self.assertRaises(common.SeedError) as stopped:
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(str(stopped.exception),
                          "The OpenAPI page of 'Orchid Customers API' gives errors that can concern "
                          "getCustomer, searchCustomers: Duplicate operationId getCustomer")
-        self.assertEqual(self.writes(), [])
+        self.assertEqual(self._writes(), [])
 
     def test_tools_of_the_api_that_the_seed_did_not_create_stop_the_seed_and_are_left_alone(self):
         theirs = {"id": "theirs", "sourceKind": "apim.api", "definition": {"apiId": "customers", "apiName": CUSTOMERS}}
         self.world.sources["theirs"] = theirs
         with self.assertRaisesRegex(common.SeedError, "The tools of the API 'Orchid Customers API' exists and was not created"):
-            self.run_seed()
-        self.assertEqual(self.writes(), [])
+            self._run_seed()
+        self.assertEqual(self._writes(), [])
         self.assertEqual(self.world.sources, {"theirs": theirs})
 
 
@@ -230,11 +230,11 @@ class Mistakes(Tools):
     def refused(self, text, message):
         self.seed_files({"aim/api-tools/orders.yaml": "api: Orchid Orders API\n" + text})
         with self.assertRaises(common.SeedError) as stopped:
-            self.run_seed()
+            self._run_seed()
         self.assertRegex(str(stopped.exception), message)
         self.assertNotIn("\n", str(stopped.exception))
         self.assertEqual(self.sent("POST", "/catalog/api-tools/_generateCapabilities"), [])
-        self.assertEqual(self.writes(), [])
+        self.assertEqual(self._writes(), [])
 
     def test_operations_is_a_list_of_something(self):
         for text in ("operations: []\n", "operations: getOrder\n", "operations: {getOrder: 1}\n", "operations:\n"):
@@ -268,8 +268,8 @@ class Mistakes(Tools):
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE,
                          "aim/api-tools/orders.yaml": "api: Orchid Orders API\noperations: [getOrder, getOrder]\n"})
         with self.assertRaisesRegex(common.SeedError, "listed twice"):
-            self.run_seed()
-        self.assertEqual(self.writes(), [])
+            self._run_seed()
+        self.assertEqual(self._writes(), [])
         self.assertEqual(self.sent("POST", "/catalog/api-tools/_generateCapabilities"), [])
 
 
@@ -284,7 +284,7 @@ class Tailoring(Tools):
         return self.world.tool("createRefund")
 
     def test_the_tool_is_imported_with_the_words_of_the_file_in_place_of_those_of_the_page(self):
-        self.run_seed()
+        self._run_seed()
         tool = self.refund()
         self.assertEqual(tool["entityId"], "mcp-tool.orchid-orders-api-createrefund")
         definition = tool["definition"]
@@ -301,42 +301,42 @@ class Tailoring(Tools):
 
     def test_a_description_alone_leaves_the_rest_of_the_generated_definition(self):
         self.seed_files({"aim/api-tools/orders.yaml": orders("{id: getOrder, description: Read one order}")})
-        self.run_seed()
+        self._run_seed()
         page = order_tools()[1]["toolDefinition"]
         self.assertEqual(self.world.tool("getOrder")["definition"],
                          {"name": "getOrder", "description": "Read one order", "inputSchema": page["inputSchema"],
                           "annotations": page["annotations"]})
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_other_words_replace_the_tools_with_their_source_and_the_studios_that_hold_them(self):
-        self.run_seed()
+        self._run_seed()
         common.record(*STUDIO, digest="x")
         old = next(iter(self.world.sources))
         self.seed_files({"aim/api-tools/orders.yaml": REFUND.replace("Refund part or all", "Give back part or all")})
-        changes = self.run_seed()
+        changes = self._run_seed()
         self.assertEqual(changes, [("DELETE", "/mcp-proxies/studio-1"), ("DELETE", f"/catalog/sources/{old}"),
                                    ("POST", "/catalog/mcp-tools/_importFromApis")])
         self.assertTrue(self.refund()["definition"]["description"].startswith("Give back part or all"))
         self.assertIn("Studio 'Customer desk' deleted: it is made again from the new tools", self.output())
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_new_schema_and_a_new_hint_each_replace_the_tools(self):
-        self.run_seed()
+        self._run_seed()
         changes = {"inputSchema": REFUND.replace("minimum: 1", "minimum: 5"),
                    "annotations": REFUND.replace("destructiveHint: true", "destructiveHint: false")}
         for what, text in changes.items():
             with self.subTest(what):
                 self.seed_files({"aim/api-tools/orders.yaml": text})
-                self.assertEqual([m for m, _ in self.run_seed()], ["DELETE", "POST"])
-                self.assertEqual(self.run_seed(), [])
+                self.assertEqual([m for m, _ in self._run_seed()], ["DELETE", "POST"])
+                self.assertEqual(self._run_seed(), [])
 
     def test_the_tools_of_an_api_that_changed_are_replaced_and_keep_the_words_of_the_file(self):
-        self.run_seed()
+        self._run_seed()
         self.world.apis["orders"]["tools"][3]["gatewayMapping"]["http"]["path"] = "/orders/:orderId/refund"
-        self.assertEqual([m for m, _ in self.run_seed()], ["DELETE", "POST"])
+        self.assertEqual([m for m, _ in self._run_seed()], ["DELETE", "POST"])
         self.assertEqual(self.refund()["definition"]["inputSchema"]["required"], ["orderId", "amount", "reason"])
 
 
@@ -348,28 +348,28 @@ class Studios(Tools):
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE, "aim/api-tools/orders.yaml": REFUND})
 
     def test_each_api_is_imported_with_its_own_tools(self):
-        self.run_seed()
-        self.assertEqual(self.imported(), [["getCustomer", "searchCustomers"],
+        self._run_seed()
+        self.assertEqual(self._imported(), [["getCustomer", "searchCustomers"],
                                            ["listOrders", "getOrder", "listRefunds", "createRefund", "cancelOrder"]])
         self.assertEqual([(x["name"], x["label"]) for x in self.records("api-tools")],
                          [(CUSTOMERS, "API tools"), (ORDERS, "API tools")])
 
     def test_a_studio_is_deleted_once_when_the_tools_of_two_apis_change(self):
-        self.run_seed()
+        self._run_seed()
         common.record(*STUDIO, digest="x")
         self.seed_files({"aim/api-tools/customers.yaml": CUSTOMER_FILE + "  - deleteCustomer\n",
                          "aim/api-tools/orders.yaml": REFUND.replace("  - cancelOrder\n", "")})
-        changes = self.run_seed()
+        changes = self._run_seed()
         self.assertEqual([p for _, p in changes if p.startswith("/mcp-proxies")], ["/mcp-proxies/studio-1"])
         self.assertEqual(self.output().count("Studio 'Customer desk' deleted"), 1)
         self.assertEqual([m for m, p in changes if p.startswith("/catalog/sources")], ["DELETE", "DELETE"])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_the_api_whose_file_changed_alone_is_the_one_replaced(self):
-        self.run_seed()
+        self._run_seed()
         untouched = next(s["id"] for s in self.world.sources.values() if s["definition"]["apiName"] == CUSTOMERS)
         self.seed_files({"aim/api-tools/orders.yaml": REFUND.replace("  - cancelOrder\n", "")})
-        self.assertNotIn(("DELETE", f"/catalog/sources/{untouched}"), self.run_seed())
+        self.assertNotIn(("DELETE", f"/catalog/sources/{untouched}"), self._run_seed())
         self.assertEqual(sorted(i["definition"]["name"] for i in self.world.of_kind("mcp-tool")),
                          ["createRefund", "getCustomer", "getOrder", "listOrders", "listRefunds", "searchCustomers"])
 
@@ -402,7 +402,7 @@ class Metadata(Tools):
         return self.world.named("agent", "desk-copilot")
 
     def test_the_agent_is_made_with_its_card_and_its_metadata_under_the_entity_id_the_file_gives(self):
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/sources"), ("POST", "/catalog/agents")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/sources"), ("POST", "/catalog/agents")])
         [call] = self.sent("POST", "/catalog/agents")
         self.assertEqual(sorted(call.json), ["definition", "entityId", "metadata", "sourceId"])
         self.assertEqual((call.json["entityId"], call.json["metadata"]),
@@ -413,10 +413,10 @@ class Metadata(Tools):
         self.assertEqual([x["name"] for x in self.records("agent")], ["Desk copilot"])
 
     def test_a_second_run_writes_nothing_and_a_change_of_what_another_module_reads_does_not_write_either(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
         self.seed_files({"aim/agents/desk-copilot.yaml": COPILOT.replace("clientId: desk-copilot", "clientId: other")})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_risk_classification_the_catalog_does_not_know_stops_the_seed_before_the_card_is_read(self):
         for risk in ("critical", "Limited", "unacceptable", "''", "[high]", "3", ""):
@@ -437,40 +437,40 @@ class Metadata(Tools):
                 file = COPILOT.replace("metadata:\n  riskClassification: limited\n", text)
                 self.seed_files({"aim/agents/desk-copilot.yaml": file})
                 with self.assertRaisesRegex(common.SeedError, "The agent 'desk-copilot': metadata is a mapping of keys to values"):
-                    self.run_seed()
+                    self._run_seed()
 
     def test_an_agent_without_metadata_is_registered_as_before(self):
         self.seed_files({"aim/agents/desk-copilot.yaml": BARE})
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("POST", "/catalog/agents")
         self.assertEqual(sorted(call.json), ["definition", "entityId", "sourceId"])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_the_metadata_of_a_registered_agent_that_changed_is_replaced_with_the_card(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/agents/desk-copilot.yaml": COPILOT.replace("limited", "moderate")})
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/agents/{self.agent()['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/agents/{self.agent()['id']}")])
         self.assertEqual(self.agent()["metadata"], {"riskClassification": "moderate"})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_replace_keeps_what_compliance_wrote_in_the_metadata_of_the_agent(self):
-        self.run_seed()
+        self._run_seed()
         answers = {"compliance.intendedPurpose": "Helps the desk team", "compliance.riskAssessment": "RA-14"}
         self.agent()["metadata"].update(answers)
-        self.assertEqual(self.run_seed(), [])   # what another module wrote is no change of the file
+        self.assertEqual(self._run_seed(), [])   # what another module wrote is no change of the file
         self.world.card = {**self.world.card, "description": "Another description"}
         self.seed_files({"aim/agents/desk-copilot.yaml": COPILOT.replace("limited", "high")})
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("PUT", "/catalog/agents/*")
         self.assertEqual(call.json["metadata"], {"riskClassification": "high", **answers})
         self.assertEqual(self.agent()["metadata"], {"riskClassification": "high", **answers})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_replace_of_an_agent_whose_file_has_no_metadata_keeps_the_metadata_it_has(self):
-        self.run_seed()
+        self._run_seed()
         self.agent()["metadata"]["compliance.riskAssessment"] = "RA-14"
         self.world.card = {**self.world.card, "description": "Another description"}
         self.seed_files({"aim/agents/desk-copilot.yaml": BARE})
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("PUT", "/catalog/agents/*")
         self.assertEqual(call.json["metadata"], {"riskClassification": "limited", "compliance.riskAssessment": "RA-14"})

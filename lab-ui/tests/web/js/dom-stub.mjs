@@ -271,6 +271,7 @@ export class El extends Target {
   scrollIntoView(options) { this.scrolled.push(options || {}); }
   scrollTo() {}
   select() {}
+  show() { this.attrs.set('open', ''); this.modal = false; }
   showModal() { this.attrs.set('open', ''); this.modal = true; }
   close() { this.attrs.delete('open'); this.modal = false; this.dispatchEvent(new Ev('close')); }
 }
@@ -346,7 +347,14 @@ export function installDom({ stored = {}, fetch = async () => { throw new Error(
   doc.getElementById = (id) => root.querySelector(`#${id}`);
   /* The elements the modules look up by id exist from the start (the page's markup is not parsed here): a test fills them. */
   const made = {};
-  for (const id of PAGE_IDS) { const el = doc.createElement('div'); el.id = id; body.append(el); made[id] = el; }
+  for (const id of PAGE_IDS) {
+    const inline = id === 'combo-pop' || id === 'drawer';
+    const el = doc.createElement(inline ? 'dialog' : 'div');
+    if (inline) el.setAttribute('data-inline-dialog', '');
+    el.id = id;
+    body.append(el);
+    made[id] = el;
+  }
   made['combo-pop'].innerHTML ='<div class="combo-search"><input id="combo-input"></div><div id="combo-bar"></div><div id="combo-list"></div><div id="combo-foot"></div>';
 
   const queries = new Map();

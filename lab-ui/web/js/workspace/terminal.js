@@ -30,13 +30,14 @@ function colors() {
 export class Shell {
   constructor(body, id, notice) {
     Object.assign(this, { body, id, notice, term: null, fit: null, source: null, offset: 0, ended: false, wanted: false, timer: null,
-      chain: Promise.resolve(), observer: null, unthemed: null });
+      chain: null, observer: null, unthemed: null });
   }
 
   // The shell on screen, once its libraries are there; false when they are not
   async open() {
     try {
-      await (libs ||= loadLibs().catch((err) => { libs = null; throw err; }));
+      libs ||= loadLibs().catch((err) => { libs = null; throw err; });
+    await libs;
     } catch {
       this.notice("The terminal needs the internet to load");
       return false;
@@ -119,7 +120,7 @@ export class Shell {
   }
 
   post(body) {
-    this.chain = this.chain.then(() => api(`/api/playgrounds/${this.id}/terminal`, body)).catch(() => {});
+    this.chain = (this.chain || Promise.resolve()).then(() => api(`/api/playgrounds/${this.id}/terminal`, body)).catch(() => {});
     return this.chain;
   }
 

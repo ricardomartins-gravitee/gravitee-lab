@@ -4,22 +4,22 @@
 // API (localhost:8083, which the API also names itself) goes through the Lab UI's relay for that persona
 // (lab_ui/server/personas.py), which keeps the persona's sign-in apart. Anywhere else it does nothing.
 (function () {
-  var named = /^gravitee-lab-persona ([a-z0-9][a-z0-9-]{0,62}) (http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5})(?: tab)?$/.exec(window.name || "");
+  const named = /^gravitee-lab-persona ([a-z0-9][a-z0-9-]{0,62}) (http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5})(?: tab)?$/.exec(globalThis.name || "");
   if (!named) return;
-  var from = "http://localhost:8083", to = named[2] + "/persona/" + named[1];
+  const from = "http://localhost:8083", to = named[2] + "/persona/" + named[1];
   function moved(url) {
-    return url.indexOf(from) === 0 ? to + url.slice(from.length) : url;
+    return url.startsWith(from) ? to + url.slice(from.length) : url;
   }
-  var open = XMLHttpRequest.prototype.open;
+  const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
-    var args = Array.prototype.slice.call(arguments);
+    const args = Array.from(arguments);
     args[1] = moved(String(url));
     return open.apply(this, args);
   };
-  var send = window.fetch;
-  window.fetch = function (input, init) {
+  const send = globalThis.fetch;
+  globalThis.fetch = function (input, init) {
     if (input instanceof Request) {
-      if (input.url.indexOf(from) === 0) input = new Request(moved(input.url), input);
+      if (input.url.startsWith(from)) input = new Request(moved(input.url), input);
     } else {
       input = moved(String(input));
     }

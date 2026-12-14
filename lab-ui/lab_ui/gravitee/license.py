@@ -104,6 +104,21 @@ def decode(text):
     return features, _signed(features, blobs)
 
 
+def _model_entry(body, indent, entries, entry, items, anchors):
+    if body.startswith("- "):
+        if items is not None:
+            value = body[2:].strip()
+            items.extend(anchors.get(value[1:], []) if value.startswith("*") else [value])
+    elif indent <= 4 and body.endswith(":"):
+        entry = body[:-1]
+    elif entry and ":" in body:
+        anchor = body.partition(":")[2].strip()
+        items = entries.setdefault(entry, [])
+        if anchor.startswith("&"):
+            anchors[anchor[1:]] = items
+    return entry, items
+
+
 def parse_model(text):
     """license-model.yml: {"packs": {pack: [features]}, "tiers": {tier: [packs]}}, with its &anchors and *aliases."""
     model, anchors, section, entry, items = {"packs": {}, "tiers": {}}, {}, None, None, None
@@ -114,17 +129,8 @@ def parse_model(text):
         indent, body = len(code) - len(code.lstrip()), code.strip()
         if indent == 0:
             section = body.rstrip(":") if body.rstrip(":") in model else None
-        elif section and body.startswith("- "):
-            value = body[2:].strip()
-            if items is not None:
-                items.extend(anchors.get(value[1:], []) if value.startswith("*") else [value])
-        elif section and body.endswith(":") and indent <= 4:
-            entry = body[:-1]
-        elif section and entry and ":" in body:
-            anchor = body.partition(":")[2].strip()
-            items = model[section].setdefault(entry, [])
-            if anchor.startswith("&"):
-                anchors[anchor[1:]] = items
+        elif section:
+            entry, items = _model_entry(body, indent, model[section], entry, items, anchors)
     return model
 
 
@@ -252,7 +258,12 @@ def status_of(variable):
         return {**facts, "status": "expired",
                 "problem": f"The license expired on {facts['date']}: Enterprise features are off"}
     if days <= 30:
-        when = "today" if days < 1 else "in 1 day" if days == 1 else f"in {days} days"
+        if days < 1:
+            when = "today"
+        elif days == 1:
+            when = "in 1 day"
+        else:
+            when = f"in {days} days"
         return {**facts, "status": "expiring", "problem": f"The license expires {when} ({facts['date']})"}
     return {**facts, "status": "valid"}
 
@@ -321,7 +332,7 @@ def named(features):
     pulled). From the model info() last read: never Docker."""
     packs, left, names = _known["packs"] or {}, set(features), []
     while left and packs:
-        name = max(sorted(packs), key=lambda pack: (len(left & packs[pack]), -len(packs[pack])))
+        name = max(sorted(packs), key=lambda pack, remaining=left: (len(remaining & packs[pack]), -len(packs[pack])))
         if not left & packs[name]:
             break
         names.append(name)

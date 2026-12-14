@@ -1292,7 +1292,7 @@ class Linking(Case):
 
     def test_every_module_that_holds_the_project_holds_the_copy_and_gets_the_lab_s_back(self):
         modules = [module for name, module in sys.modules.items() if name.startswith("lab_ui") and getattr(module, "ROOT", None) == self.root]
-        self.assertTrue({check, project, compose, paths} <= set(modules))
+        self.assertLessEqual({check, project, compose, paths}, set(modules))
         with check.temporary_link(self.folder_of, "partner") as linked:
             self.assertEqual({id(module.ROOT) for module in modules}, {id(linked.root)})
         self.assertEqual({module.ROOT for module in modules}, {self.root})
@@ -1375,7 +1375,7 @@ class Linking(Case):
         with check.temporary_link(self.folder_of, "partner") as linked:
             [entry] = registry.entries()
             self.assertEqual((entry["id"], entry["kind"], entry["path"]), ("partner", "folder", str(self.folder_of)))
-            self.assertEqual(registry.lock_of("partner")["pin"], None)
+            self.assertIsNone(registry.lock_of("partner")["pin"])
             self.assertEqual(os.readlink(linked.root / ".lab/catalogs/partner"), str(self.folder_of))
         self.assertEqual(self.taken(), before)
 
@@ -1559,7 +1559,7 @@ class NotReadInAFolder(Shared):
 
     def test_each_item_this_lab_does_not_read_is_named(self):
         self.assertEqual(sorted(self.found("partner")), NOT_READ)
-        self.assertEqual(self.built["addons"]["@partner/ledger"]["blocked"], None)
+        self.assertIsNone(self.built["addons"]["@partner/ledger"]["blocked"])
 
 
 class NotReadInAPublishedCatalog(Shared):

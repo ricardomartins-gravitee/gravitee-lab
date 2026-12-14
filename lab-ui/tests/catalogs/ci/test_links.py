@@ -9,6 +9,7 @@ as an answer, and that LK01 is a warning. The network is a small server of this 
 import io
 import os
 import socket
+import ssl
 import threading
 import time
 import unittest
@@ -315,13 +316,22 @@ class Asking(Case):
         self.assertEqual(slept, [2, 2])
 
     def test_a_certificate_that_is_not_accepted_is_no_answer(self):
-        import ssl
-
         def refuse(sock, host):
             raise ssl.SSLCertVerificationError("certificate verify failed")
         net = Network(self.server)
         self.assertEqual(links.Fetcher(net.resolve, net.connect, refuse, 5, lambda seconds: None)("https://docs.acme.org/ok"),
                          links.Answer(0, "no answer: the certificate is not accepted"))
+
+    def test_the_default_tls_wrapper_requires_tls_1_2_and_verifies_the_host(self):
+        context = ssl.create_default_context()
+        plain = mock.sentinel.socket
+        with mock.patch.object(ssl, "create_default_context", return_value=context):
+            with mock.patch.object(context, "wrap_socket", return_value=mock.sentinel.wrapped) as wrap:
+                self.assertIs(links.default_wrap(plain, "docs.acme.org"), mock.sentinel.wrapped)
+        wrap.assert_called_once_with(plain, server_hostname="docs.acme.org")
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
 
     def test_https_is_asked_over_tls_for_the_name(self):
         wrapped = []

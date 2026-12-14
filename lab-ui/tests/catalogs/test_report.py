@@ -163,7 +163,7 @@ class Renderings(unittest.TestCase):
     def test_a_finding_that_cannot_be_printed_is_printable(self):
         text = report.render([Problem("ST03", "error", "bad\udcffname", 0, "bad\udcffname has a name the Lab cannot install.")], "text")
         text.encode("utf-8")
-        self.assertIn("bad�name", text)
+        self.assertIn("bad\ufffdname", text)
 
 
 class Summaries(unittest.TestCase):

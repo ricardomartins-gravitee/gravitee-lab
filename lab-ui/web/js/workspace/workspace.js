@@ -175,7 +175,14 @@ function panelNotice({ tab, status, reason, url }) {
       <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${icon("external")}Open in a new tab</a>`;
   }
   // What runs and does not answer warns: its dot says it as its word does
-  const word = tab.up ? "Does not answer" : dockerDown() ? "" : tab.state.label;
+  let word;
+  if (tab.up) {
+    word = "Does not answer";
+  } else if (dockerDown()) {
+    word = "";
+  } else {
+    word = tab.state.label;
+  }
   const dot = tab.up ? '<span class="dot-status warn"></span>' : stateDot(tab.state);
   return `<p class="pg-service" data-tip="${esc(reason)}">${dot}<span>${esc(tab.label)}</span><span class="sub">${esc(word)}</span></p>`;
 }
@@ -235,7 +242,7 @@ async function check(panel) {
   if (tab.up) {
     try {
       const found = await api(`/api/playgrounds/${item.id}/frame?url=${encodeURIComponent(tab.url)}`);
-      status = !found.answers ? "down" : found.frameable ? "framed" : "refused";
+      if (found.answers) status = found.frameable ? "framed" : "refused";
       reason = found.reason;
     } catch (err) {
       reason = err.message;
@@ -279,35 +286,37 @@ function barHtml(flag) {
     `<button type="button" role="tab" id="pg-tab-${esc(id)}" data-tab="${esc(id)}" aria-controls="pg-panel-${esc(id)}" aria-selected="false" tabindex="-1"><span>${esc(label)}</span>${id === DETAILS ? alert : ""}</button>`).join("");
 }
 
+function updatePanel(tab) {
+  if (!panels.has(tab.id)) panels.set(tab.id, makePanel(tab));
+  const panel = panels.get(tab.id);
+  panel.tab = tab;
+  // A UI that went down or came back is looked at once more, at once
+  if (panel.opened && panel.up !== tab.up) check(panel);
+  panel.up = tab.up;
+  if (panel.status && panel.status !== "framed") paintNotice(panel);   // what its service is now
+}
+
 // The tabs as the state declares them, from one refresh to the next: a tab still declared keeps its frame
 function sync(flag) {
   // A tab no longer declared, or declared at another address (a file edited while it runs), is another UI: made again
-  for (const [id, panel] of [...panels]) {
+  for (const [id, panel] of panels) {
     if (id !== DETAILS && !tabs.some((tab) => tab.id === id && tab.url === panel.tab.url)) {
       clearTimeout(panel.timer);
       panel.el.remove();
       panels.delete(id);
     }
   }
-  for (const tab of tabs) {
-    if (!panels.has(tab.id)) panels.set(tab.id, makePanel(tab));
-    const panel = panels.get(tab.id);
-    panel.tab = tab;
-    // A UI that went down or came back is looked at once more, at once
-    if (panel.opened && panel.up !== tab.up) check(panel);
-    panel.up = tab.up;
-    if (panel.status && panel.status !== "framed") paintNotice(panel);   // what its service is now
-  }
+  for (const tab of tabs) updatePanel(tab);
   setHTML($(".segmented", card), barHtml(flag));
   // The tab to show: the one on screen, else the person's, kept for this playground, else the first console
   const list = [...tabs, { id: DETAILS }];
   const wanted = list.some((tab) => tab.id === shown) ? shown : chooseTab(list, recall(tabKey()));   // the card is new, or its UI is gone
   const panel = panels.get(wanted);
-  if (wanted !== shown) {
-    select(wanted, false);
-  } else {
+  if (wanted === shown) {
     paint();
     if (!panel.opened) look(panel);   // its UI was made again
+  } else {
+    select(wanted, false);
   }
   if (panel.opened) again(panel);
 }
@@ -466,7 +475,8 @@ export const Workspace = {
 // listens for the actions of the guide (only the first tab's is ever sent any: what waited for it goes now), or asks for an
 // address to load in a tab of this playground.
 addEventListener("message", (e) => {
-  const panel = card?.isConnected && [...panels.values()].find((it) => it.frame && it.frame.contentWindow === e.source);
+  if (!e.source) return;
+  const panel = card?.isConnected && [...panels.values()].find((it) => it.frame?.contentWindow === e.source);
   if (!panel) return;
   if (isReady(panel.tab, e.origin, e.data)) {
     panel.ready = true;

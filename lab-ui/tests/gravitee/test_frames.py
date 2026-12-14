@@ -176,6 +176,8 @@ class Pages(Case):
         for page in project.PAGES:
             self.assertIn(page, anchor)
         self.assertIn("/X-Frame-Options/d", anchor)
+        script = (self.ROOT / "lab-ui/frames/location.js").read_text(encoding="utf-8")
+        self.assertEqual(tuple(re.findall(r'"(http://(?:localhost|127\.0\.0\.1):[0-9]+)"', script)), project.PAGES)
 
     def test_the_consoles_the_playgrounds_show_use_that_command(self):
         core = (self.ROOT / "docker-compose.yml").read_text(encoding="utf-8")

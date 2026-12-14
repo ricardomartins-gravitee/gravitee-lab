@@ -53,7 +53,8 @@ def _load(uid):
     record = next((record for record in platforms.read() if record["id"] == uid), None)
     try:
         found = platforms.fetch(record) if record else None
-    except Exception as error:  # noqa: BLE001 - the read must end with the platform's word, whatever went wrong
+    # the read must end with the platform's word, whatever went wrong
+    except Exception as error:  # noqa: BLE001
         found = {"state": "unreachable", "message": type(error).__name__, "environments": [], "gateways": []}
     with _lock:
         if _newest.get(uid, began) > began:
@@ -140,19 +141,27 @@ def _cannot(project, offers, kind):
         if why:
             found[pid] = why
     for unit_kind in ("addon", "setup"):
-        for uid, unit in sorted(project.get(f"{unit_kind}s", {}).items()):
-            why = projects.judge(unit["asks"], offers) if unit.get("asks") and not unit.get("gateway") else []
-            if why:
-                found[f"{unit_kind}:{uid}"] = why[0]
+        found.update(_unavailable_units(project, unit_kind, offers))
     return found
+
+
+def _unavailable_units(project, kind, offers):
+    for uid, unit in sorted(project.get(f"{kind}s", {}).items()):
+        if not unit.get("asks") or unit.get("gateway"):
+            continue
+        why = projects.judge(unit["asks"], offers)
+        if why:
+            yield f"{kind}:{uid}", why[0]
 
 
 def _place(record, environment, found, project):
     name = label(record["name"], environment["name"])
     gateway = _gateway_of(environment["id"], found["gateways"])
     offers = platforms.capabilities(project, found, environment["id"], record["kind"])
-    missing = NO_TOKEN.get(environment["token"]["state"]) if gateway else \
-        (NO_GATEWAY[0], NO_GATEWAY[2] if offers else NO_GATEWAY[1])
+    if gateway:
+        missing = NO_TOKEN.get(environment["token"]["state"])
+    else:
+        missing = (NO_GATEWAY[0], NO_GATEWAY[2] if offers else NO_GATEWAY[1])
     return {"id": f"{record['id']}/{environment['id']}", "name": name,
             "platform": {key: record[key] for key in ("id", "name", "kind")},
             "environment": {"id": environment["id"], "name": environment["name"]},

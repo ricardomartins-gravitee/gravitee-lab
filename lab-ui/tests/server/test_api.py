@@ -466,7 +466,7 @@ class State(LabUI):
         job = Job("Start Databases", [["docker", "compose", "up"]], key="group:databases", verb="start",
                   waits=[awaited(PROJECT["services"], start=["mongodb"])])
         replay(job, [" Container gio-mongodb Started "])
-        api.JOBS.jobs.append(job)
+        api.JOBS.history.append(job)
         api.JOBS.current = job
         ps = self.patch(api.compose, "ps", side_effect=compose.ComposeError("Cannot connect to the Docker daemon"))
         self.request("GET", "/api/state")
@@ -496,7 +496,7 @@ class State(LabUI):
         pull = Job("Start Databases", [["docker", "compose", "up"]], key="group:databases", verb="start",
                    waits=[awaited(PROJECT["services"], images=["mongo:8"])])
         pull._enter(pull._stages[0])
-        api.JOBS.jobs.append(pull)
+        api.JOBS.history.append(pull)
         api.JOBS.current = pull
         status, headers, _ = self.request("GET", "/api/state")
         tag = headers["ETag"]
@@ -1192,7 +1192,7 @@ class GatewayCase(LabUI):
 
     GATEWAY = "/api/platforms/my-account/gateways/gw-1"
 
-    def elsewhere(self):
+    def _elsewhere(self):
         """The gateway runs, for another place, and so do the apps: the one it serves is Test."""
         self.state = test_layers.on(self.project, ["hyssop"], "hotels")
         self.running = test_layers.up("hyssop", playgrounds=["hotels"], project=self.project)
@@ -1210,7 +1210,7 @@ class GatewayRoutes(GatewayCase):
         self.place.assert_called_once_with(self.project, "my-account", "gw-1")
 
     def test_a_gateway_that_serves_another_place_says_what_changes(self):
-        self.elsewhere()
+        self._elsewhere()
         status, _, body = self.request("GET", f"{self.GATEWAY}/plan")
         plan = layers.plan(self.project, self.state, self.running, "addon", "hyssop", "start", place=self.where)
         self.assertEqual((status, json.loads(body)), (200, layers.dialog(plan)))
@@ -1283,7 +1283,7 @@ class GatewayRoutes(GatewayCase):
             step.assert_not_called()
 
     def test_a_gateway_whose_token_is_gone_by_the_job_fails_in_the_words_of_the_refusal(self):
-        self.elsewhere()
+        self._elsewhere()
         self.swap.side_effect = paths.NotFound("No add-on runs a gateway of My Account")
         accepted = [layers.key("addon", "hyssop")]
         self.assertEqual(self.request("POST", f"{self.GATEWAY}/start", {"accept": accepted})[0], 200)
@@ -1613,7 +1613,7 @@ class JobRoutes(LabUI):
         super().setUp()
         self.job = Job("Start Kazoo", [])
         jobs = Jobs()
-        jobs.jobs.append(self.job)
+        jobs.history.append(self.job)
         self.patch(api, "JOBS", jobs)
 
     def test_output_is_streamed_then_the_summary(self):

@@ -29,6 +29,7 @@ import unicodedata
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from ..processes import ProcessExit
 from .registry import CatalogError
 
 # The protocols git may use. Tests add "file" and set ALLOW_FILE; production never allows a local path as an address
@@ -140,7 +141,7 @@ def fail(code: str, address: Optional[Address] = None, **fields) -> CatalogError
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
-_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,31}")   # never a dash first: ssh would read the address as an option
+_USER = re.compile(r"\w[A-Za-z0-9._-]{0,31}", flags=re.ASCII)   # never a dash first: ssh would read the address as an option
 _SEGMENT = re.compile(r"[A-Za-z0-9._~+-]+")
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://(.*)", re.S)
 _SCP = re.compile(r"([^@:/\s]+)@([^:/@\s]+):(.+)", re.S)
@@ -165,28 +166,40 @@ def _is_ipv4(host):
 def _host_of(text):
     """(host, port) of an authority without userinfo, or None when it is not a host git may be sent to. A host is
     ASCII and never starts with a dash (ssh would read it as an option); a name made of digits is an IPv4 address."""
-    if text.startswith("["):
-        end = text.find("]")
-        if end < 0:
-            return None
-        host, rest = text[1:end], text[end + 1:]
-        try:
-            ipaddress.IPv6Address(host)
-        except ValueError:
-            return None
-        if rest and not rest.startswith(":"):
-            return None
-        host, port = f"[{host}]", (rest[1:] if rest else None)
-    else:
-        name, colon, number = text.partition(":")
-        host, port = name.lower(), (number if colon else None)
-        if not host or len(host) > 253 or not _HOST.fullmatch(host):
-            return None
-        if re.fullmatch(r"[0-9.]+", host) and not _is_ipv4(host):
-            return None
-    if port is not None and not (re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) < 65536):
+    found = _authority_parts(text)
+    if found is None:
+        return None
+    host, port = found
+    if port is not None and not (re.fullmatch(r"\d{1,5}", port, flags=re.ASCII) and 0 < int(port) < 65536):
         return None
     return host, port
+
+
+
+def _authority_parts(text):
+    if text.startswith("["):
+        return _bracketed_ipv6(text)
+    name, colon, number = text.partition(":")
+    host = name.lower()
+    if not host or len(host) > 253 or not _HOST.fullmatch(host):
+        return None
+    if re.fullmatch(r"[0-9.]+", host) and not _is_ipv4(host):
+        return None
+    return host, (number if colon else None)
+
+
+def _bracketed_ipv6(text):
+    end = text.find("]")
+    if end < 0:
+        return None
+    host, rest = text[1:end], text[end + 1:]
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return None
+    if rest and not rest.startswith(":"):
+        return None
+    return f"[{host}]", (rest[1:] if rest else None)
 
 
 def _loopback(host):
@@ -227,16 +240,7 @@ def _git_address(url, host, port, body):
 def _url_address(scheme, rest):
     """The address of `scheme://rest`, or the CatalogError that refuses it."""
     if scheme == "file":
-        if not ALLOW_FILE:
-            raise fail("bad_address")
-        authority, slash, path = rest.partition("/")
-        if authority not in ("", "localhost") or not slash:
-            raise fail("bad_address")
-        body = _repo_path(path)
-        if body is None:
-            raise fail("bad_address")
-        name = _named(body)
-        return Address("git", f"file:///{body}", "", f"/{name}", "localhost", name.rsplit("/", 1)[-1])
+        return _file_url(rest)
     if scheme not in ("https", "http", "ssh"):
         raise fail("bad_address")
     authority, slash, path = rest.partition("/")
@@ -244,10 +248,7 @@ def _url_address(scheme, rest):
         raise fail("bad_address")
     userinfo, at, hostport = authority.rpartition("@")
     if at:
-        if scheme != "ssh" or ":" in userinfo or not userinfo:
-            raise fail("bad_address_secret")
-        if not _USER.fullmatch(userinfo):
-            raise fail("bad_address")
+        _check_url_user(scheme, userinfo)
     found = _host_of(hostport)
     body = _repo_path("/" + path)
     if found is None or body is None:
@@ -258,6 +259,26 @@ def _url_address(scheme, rest):
     shown = f"{host}:{port}" if port else host
     url = f"{scheme}://{userinfo + '@' if at else ''}{shown}/{body}"
     return _git_address(url, host, port, body)
+
+
+def _file_url(rest):
+    if not ALLOW_FILE:
+        raise fail("bad_address")
+    authority, slash, path = rest.partition("/")
+    if authority not in ("", "localhost") or not slash:
+        raise fail("bad_address")
+    body = _repo_path(path)
+    if body is None:
+        raise fail("bad_address")
+    name = _named(body)
+    return Address("git", f"file:///{body}", "", f"/{name}", "localhost", name.rsplit("/", 1)[-1])
+
+
+def _check_url_user(scheme, userinfo):
+    if scheme != "ssh" or ":" in userinfo or not userinfo:
+        raise fail("bad_address_secret")
+    if not _USER.fullmatch(userinfo):
+        raise fail("bad_address")
 
 
 def _scp_address(match):
@@ -457,10 +478,15 @@ def _prepare(exe, args, cwd, env):
         if not isinstance(arg, str) or "\0" in arg:
             raise TypeError(f"git was given an argument that is not text: {arg!r}")
     merged = {**environment(), **(env or {})}
+    options = HARDEN
+    if "http" in merged["GIT_ALLOW_PROTOCOL"].split(":"):
+        # An HTTP address was checked as loopback. Keep this connection on the machine.
+        options = [*options, "-c", "http.followRedirects=false", "-c", "http.proxy="]
+        merged.update({"NO_PROXY": "*", "no_proxy": "*"})
     if cwd is None:
         cwd = _neutral()
         merged["GIT_CEILING_DIRECTORIES"] = os.path.dirname(cwd)
-    return [exe, *HARDEN, *args], str(cwd), merged
+    return [exe, *options, *args], str(cwd), merged
 
 
 # The commands being run, to end with their group if the Lab UI exits before they do. The lock is reentrant: a signal
@@ -473,43 +499,39 @@ ENDING = "git was not run: the Lab UI is ending"
 
 
 def _signal_group(process, number):
-    try:
-        os.killpg(process.pid, number)
-    except (ProcessLookupError, PermissionError):
-        pass
+    # The live set pins the session leader's process ID. All group signals precede Popen.wait().
+    with _LIVE_LOCK:
+        if process in _LIVE:
+            try:
+                os.killpg(process.pid, number)
+            except (ProcessLookupError, PermissionError):
+                pass
 
 
-def _kill(process):
-    """Ends a command and everything it started: SIGTERM to its group so that git removes its lock files, SIGKILL after
-    the grace, and a last SIGKILL for what outlived it (an ssh)."""
+def _kill(process, observed):
+    """Give Git time to remove its locks, then end the group before reaping its leader."""
     _signal_group(process, signal.SIGTERM)
     try:
-        process.wait(KILL_GRACE)
-    except subprocess.TimeoutExpired:
+        if observed is not None:
+            observed.wait(KILL_GRACE)
+    finally:
         _signal_group(process, signal.SIGKILL)
-        process.wait()
-    _signal_group(process, signal.SIGKILL)
 
 
 def stop_running() -> None:
     """Ends every command that runs, with what it started, and starts none from then on: what the Lab UI does as it
     exits. A command leads a session of its own, so the Ctrl+C or the hang-up that ends the Lab UI does not reach it,
-    and a download must not outlive the page that asked for it. Registered with `atexit` and with the exit hook of the
-    threads (which runs before Python waits for the threads of a pool: those run the commands, and the wait would last
-    as long as a download). The handler of the signals that end the Lab UI (`compose.stop_on_signals`) has to call it
-    too: Python runs no exit function for a signal. Safe to call from a signal handler, twice, and from any thread."""
+    and a download must not outlive the page that asked for it. Registered with atexit and with the exit hook of the
+    threads. The handler of the signals that end the Lab UI (compose.stop_on_signals) calls it before it exits."""
     global _ending
     with _LIVE_LOCK:
         _ending = True
         running = list(_LIVE)
+        for process in running:
+            _signal_group(process, signal.SIGTERM)
+    if running:
+        time.sleep(1.0)
     for process in running:
-        _signal_group(process, signal.SIGTERM)
-    end = time.monotonic() + 1.0
-    for process in running:
-        try:
-            process.wait(max(end - time.monotonic(), 0.01))
-        except subprocess.TimeoutExpired:
-            pass
         _signal_group(process, signal.SIGKILL)
 
 
@@ -526,6 +548,95 @@ def _close(*pipes):
                 pass
 
 
+class _GitPipes:
+    """Transfer the command's input and buffer its two outputs independently."""
+
+    def __init__(self, process, selector, data, started, limit, on_stderr):
+        self.process, self.selector = process, selector
+        self.pending = memoryview(data) if data else None
+        self.last = started
+        self.limit, self.on_stderr = limit, on_stderr
+        self.out, self.tail = bytearray(), bytearray()
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def register(self):
+        if self.pending is not None:
+            os.set_blocking(self.process.stdin.fileno(), False)
+            self.selector.register(self.process.stdin, selectors.EVENT_WRITE, "in")
+        for name, pipe in (("out", self.process.stdout), ("err", self.process.stderr)):
+            os.set_blocking(pipe.fileno(), False)
+            self.selector.register(pipe, selectors.EVENT_READ, name)
+
+    def _write(self):
+        pipe = self.process.stdin
+        try:
+            sent = os.write(pipe.fileno(), self.pending[:65536])
+        except BlockingIOError:
+            return
+        except BrokenPipeError:
+            sent = len(self.pending)
+        self.pending = self.pending[sent:]
+        if not self.pending:
+            self.selector.unregister(pipe)
+            pipe.close()
+
+    def transfer(self, key):
+        if key.data == "in":
+            self._write()
+            return
+        try:
+            chunk = os.read(key.fileobj.fileno(), 65536)
+        except BlockingIOError:
+            return
+        if not chunk:
+            self.selector.unregister(key.fileobj)
+            key.fileobj.close()
+            return
+        self.last = time.monotonic()
+        if key.data == "out":
+            self.out += chunk
+            if self.limit and len(self.out) > self.limit:
+                raise OutputLimit(f"git printed more than {self.limit} bytes")
+            return
+        self.tail += chunk
+        del self.tail[:-STDERR_TAIL]
+        if self.on_stderr:
+            self.on_stderr(self.decoder.decode(chunk))
+
+
+def _git_deadline(started, last, timeout, stall):
+    """The seconds to the first active deadline and its failure message."""
+    now = time.monotonic()
+    deadlines = [(started + timeout - now, f"no answer within {timeout:g} s")] if timeout else []
+    if stall:
+        deadlines.append((last + stall - now, f"no byte for {stall:g} s"))
+    return min(deadlines) if deadlines else (None, None)
+
+
+def _git_poll_timeout(wait, ended, last):
+    if ended is None:
+        return POLL if wait is None else min(wait, POLL)
+    quiet = max(ended, last) + EXIT_GRACE - time.monotonic()
+    return quiet if wait is None else min(wait, quiet)
+
+
+def _drain_git(pipes, selector, observed, started, timeout, stall):
+    """Drain the pipes up to the deadline or until an exited group leaves silent descendants."""
+    ended = None
+    while selector.get_map():
+        wait, why = _git_deadline(started, pipes.last, timeout, stall)
+        if wait is not None and wait <= 0:
+            return why, False
+        if ended is None and observed.wait(0):
+            ended = time.monotonic()
+        wait = _git_poll_timeout(wait, ended, pipes.last)
+        if wait <= 0:
+            return None, True
+        for key, _ in selector.select(wait):
+            pipes.transfer(key)
+    return None, False
+
+
 def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
     """Runs `argv` and answers a Result. The command gets `data` on its input (or none), runs in a session of its own
     and is killed with its group when: `timeout` seconds passed, `stall` seconds passed with no byte on either output, its output went over `limit` (OutputLimit), or the caller was interrupted or `on_stderr`
@@ -539,96 +650,43 @@ def _execute(argv, cwd, env, data, timeout, stall, limit, on_stderr):
         process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if data else subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
         _LIVE.add(process)
-    out, tail = bytearray(), bytearray()
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     selector = selectors.DefaultSelector()
-    reason, finished, stray = None, False, False
+    finished, observed = False, None
     try:
-        pending = memoryview(data) if data else None
-        if pending is not None:
-            os.set_blocking(process.stdin.fileno(), False)
-            selector.register(process.stdin, selectors.EVENT_WRITE, "in")
-        for name, pipe in (("out", process.stdout), ("err", process.stderr)):
-            os.set_blocking(pipe.fileno(), False)
-            selector.register(pipe, selectors.EVENT_READ, name)
-        last, ended = started, None
-
-        def remaining():
-            """The seconds before the first deadline, and what that deadline is."""
-            now = time.monotonic()
-            due = [(started + timeout - now, f"no answer within {timeout:g} s")] if timeout else []
-            if stall:
-                due.append((last + stall - now, f"no byte for {stall:g} s"))
-            return min(due) if due else (None, None)
-
-        if _ending:   # the Lab UI began to exit while this started: stop_running did not see it
-            reason = ENDING
-        while reason is None and selector.get_map():
-            wait, why = remaining()
-            if wait is not None and wait <= 0:
-                reason = why
-                break
-            if ended is None and process.poll() is not None:
-                ended = time.monotonic()
-            if ended is not None:
-                left = max(ended, last) + EXIT_GRACE - time.monotonic()
-                if left <= 0:
-                    stray = True   # it ended and something it started holds the pipes, silent
-                    break
-                wait = left if wait is None else min(wait, left)
-            elif wait is None or wait > POLL:
-                wait = POLL
-            for key, _ in selector.select(wait):
-                if key.data == "in":
-                    try:
-                        sent = os.write(process.stdin.fileno(), pending[:65536])
-                    except BlockingIOError:
-                        continue
-                    except BrokenPipeError:
-                        sent = len(pending)
-                    pending = pending[sent:]
-                    if not pending:
-                        selector.unregister(process.stdin)
-                        process.stdin.close()
-                    continue
-                try:
-                    chunk = os.read(key.fileobj.fileno(), 65536)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    key.fileobj.close()
-                    continue
-                last = time.monotonic()
-                if key.data == "out":
-                    out += chunk
-                    if limit and len(out) > limit:
-                        raise OutputLimit(f"git printed more than {limit} bytes")
-                    continue
-                tail += chunk
-                del tail[:-STDERR_TAIL]
-                if on_stderr:
-                    on_stderr(decoder.decode(chunk))
+        pipes = _GitPipes(process, selector, data, started, limit, on_stderr)
+        observed = ProcessExit(process)
+        pipes.register()
+        # The Lab UI may have begun to exit while Git started.
+        reason, stray = (ENDING, False) if _ending else _drain_git(pipes, selector, observed, started, timeout, stall)
         if reason is None and not stray:
-            wait, why = remaining()
-            try:
-                process.wait(None if wait is None else max(wait, 0.05))
-            except subprocess.TimeoutExpired:
+            wait, why = _git_deadline(started, pipes.last, timeout, stall)
+            if not observed.wait(None if wait is None else max(wait, 0.05)):
                 reason = why
         finished = reason is None and not stray
     finally:
         selector.close()
-        if not finished:
-            _kill(process)
-        with _LIVE_LOCK:
-            _LIVE.discard(process)
-        _close(process.stdin, process.stdout, process.stderr)
-    err = bytes(tail).decode("utf-8", "replace")
+        try:
+            if not finished:
+                _kill(process, observed)
+        finally:
+            with _LIVE_LOCK:
+                if finished and _ending:
+                    _signal_group(process, signal.SIGKILL)
+                _LIVE.discard(process)
+            process.wait()
+            if observed is not None:
+                observed.close()
+            _close(process.stdin, process.stdout, process.stderr)
+    return _git_result(process, pipes, reason)
+
+
+def _git_result(process, pipes, reason):
+    err = bytes(pipes.tail).decode("utf-8", "replace")
     if reason == ENDING:
-        return Result(130, bytes(out), ENDING)
+        return Result(130, bytes(pipes.out), ENDING)
     if reason is not None:
-        return Result(124, bytes(out), f"{err.rstrip()}\n{TIMEOUT_MARK} ({reason})".lstrip())
-    return Result(process.returncode, bytes(out), err)
+        return Result(124, bytes(pipes.out), f"{err.rstrip()}\n{TIMEOUT_MARK} ({reason})".lstrip())
+    return Result(process.returncode, bytes(pipes.out), err)
 
 
 def _go(args, cwd, env, data, timeout, stall, limit, on_stderr):
@@ -672,8 +730,15 @@ def version() -> Optional[Tuple[int, int, int]]:
         result = run(["--version"], timeout=10, limit=4096)
     except (CatalogError, OSError, OutputLimit):
         return None
-    found = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", result.out.decode("utf-8", "replace")) if result.code == 0 else None
-    return tuple(int(part or 0) for part in found.groups()) if found else None
+    if result.code != 0:
+        return None
+    text = result.out.decode("utf-8", "replace")
+    version_number = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+    for digits in re.finditer(r"\d+", text):
+        found = version_number.match(text, digits.start())
+        if found:
+            return tuple(int(part or 0) for part in found.groups())
+    return None
 
 
 def require() -> Tuple[int, int, int]:

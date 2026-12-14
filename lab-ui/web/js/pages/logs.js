@@ -18,7 +18,8 @@ const LEVEL_RE = /\b(ERROR|FATAL|SEVERE|WARN(?:ING)?|INFO|DEBUG|TRACE)\b/;
 // JSON logs carry their severity as one letter in "s"
 const SEVERITY_RE = /"s":"([EWIDF])/;
 // Stack trace lines: "at ...", "Caused by", "Suppressed:", "java.lang.FooException: ...", indented lines
-const CONT_RE = /^(\s+at |\s+\.\.\.|\s*Caused by|\s*Suppressed:|\s{2,}\S|\t|([a-z][\w$]*\.)+[A-Z][\w$]*(Exception|Error|Throwable)\b)/;
+const STACK_LINE = /^(?:\s+(?:at |\.{3})|\s*(?:Caused by|Suppressed:)|\s{2,}\S|\t)/;
+const JAVA_ERROR = /^(?:[a-z][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error|Throwable)\b/;
 
 // A level chip shows by its eye whether its lines are shown
 const EYE = icon("eye");
@@ -94,7 +95,7 @@ function pickLevel(input) {
 }
 
 function levelOf(svc, msg) {
-  if (CONT_RE.test(msg)) return { level: lastLevel[svc] || "OTHER", cont: true };
+  if (STACK_LINE.test(msg) || JAVA_ERROR.test(msg)) return { level: lastLevel[svc] || "OTHER", cont: true };
   let level = "OTHER";
   const head = msg.slice(0, 240);
   const m = head.match(LEVEL_RE);
@@ -109,7 +110,7 @@ function levelOf(svc, msg) {
 
 function hue(name) {
   let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) % 360;
   return h;
 }
 
@@ -125,7 +126,7 @@ function matcher() {
   wrong(false);
   if (!q) return null;
   try {
-    return new RegExp($("#log-regex").checked ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $("#log-case").checked ? "g" : "gi");
+    return new RegExp($("#log-regex").checked ? q : q.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`), $("#log-case").checked ? "g" : "gi");
   } catch {
     wrong(true);
     return null;
@@ -157,8 +158,9 @@ function marked(msg, re) {
 // A line, or the mark of a restart (muted)
 function lineHtml(e, re) {
   const t = e.ts ? new Date(e.ts) : null;
-  const ts = t && !isNaN(t) ? t.toLocaleTimeString([], { hour12: false }) + "." + String(t.getMilliseconds()).padStart(3, "0") : "";
-  return `<div class="log-line ${e.mark ? "restarted" : `${e.level}${e.cont ? " cont" : ""}`}"><span class="ts">${ts}</span>` +
+  const ts = t && !Number.isNaN(t.getTime()) ? t.toLocaleTimeString([], { hour12: false }) + "." + String(t.getMilliseconds()).padStart(3, "0") : "";
+  const severity = `${e.level}${e.cont ? " cont" : ""}`;
+  return `<div class="log-line ${e.mark ? "restarted" : severity}"><span class="ts">${ts}</span>` +
     `<span class="svc" style="color:hsl(${hue(e.svc)} 55% 52%)" data-tip="${esc(e.svc)}">${esc(nameOf(e.svc))}</span><span class="msg">${e.mark ? esc(e.msg) : marked(e.msg, re)}</span></div>`;
 }
 
@@ -187,8 +189,18 @@ export const offersStart = () => !buffer.length && nothing() === NOTHING && !!st
 // that they have none.
 function drawn() {
   empty.hidden = lines.children.length > 0;
-  const html = buffer.length ? emptyHtml() : offersStart() ? `${NOTHING} ${START}` : nothing()
-    || (!selected.length ? CHOOSE : source && arriving ? loading("Loading") : NO_LINES);
+  let html;
+  if (buffer.length) {
+    html = emptyHtml();
+  } else if (offersStart()) {
+    html = `${NOTHING} ${START}`;
+  } else {
+    html = nothing();
+    if (!html) {
+      if (selected.length) html = source && arriving ? loading("Loading") : NO_LINES;
+      else html = CHOOSE;
+    }
+  }
   $("#log-levels").classList.toggle("idle", !selected.length);   // no count before there is something to count
   if (setHTML(empty, html)) {
     paintBusy(empty);
@@ -241,7 +253,11 @@ function add(entries) {
   }
   if (arriving) {
     // The first lines of each service arrive interleaved: keep them in time order
-    buffer.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    buffer.sort((a, b) => {
+      if (a.ts < b.ts) return -1;
+      if (a.ts > b.ts) return 1;
+      return 0;
+    });
     clearTimeout(renderTimer);
     renderTimer = setTimeout(renderAll, 120);
   } else {
@@ -289,13 +305,14 @@ const inPicker = (item) => item.on || item.up || item.services.some((name) => se
 // API Management). It stays an add-on all the same, turned on and off on its own.
 function sections(state) {
   const groups = state.platform.groups, joined = (addon) => groups.some((g) => g.id === addon.gateway?.group);
+  const serves = serving ? ` (${serving})` : "";
   const gatewayFirst = (addon) => [...addon.services].sort((a, b) => (b === addon.gateway.service) - (a === addon.gateway.service));
   return [
     // One section for a group; the gateway of an add-on is a part of it, under a title of its own that says whom it serves: the
     // add-on's name, the account and the environment, when it runs for one
     ...groups.map((g) => ({ label: g.name, services: g.services,
       parts: state.addons.filter((addon) => addon.gateway?.group === g.id && inPicker(addon))
-        .map((addon) => ({ heading: `${addon.name}${serving ? ` (${serving})` : ""}`, services: gatewayFirst(addon) })) })),
+        .map((addon) => ({ heading: `${addon.name}${serves}`, services: gatewayFirst(addon) })) })),
     ...[...state.playgrounds, ...state.addons.filter((addon) => !joined(addon))].filter(inPicker)
       .map((item) => ({ label: item.name, services: item.services, parts: [] })),
   ];
@@ -427,7 +444,7 @@ function init(section) {
   $("#log-download").addEventListener("click", () => {
     const { keep } = shownBy();
     const text = buffer.filter((e) => !e.mark && keep(e)).map((e) => `${e.ts} ${e.svc} ${e.msg}`).join("\n");
-    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, "")}.log`, new Blob([text], { type: "text/plain" }));
+    download(`gravitee-logs-${new Date().toISOString().slice(0, 19).replaceAll(":", "")}.log`, new Blob([text], { type: "text/plain" }));
   });
 }
 

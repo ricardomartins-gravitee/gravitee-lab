@@ -14,6 +14,8 @@ from .. import paths
 from ..catalogs import resolve
 from .project import license_features, shown, tag
 
+LICENSE_REQUIRED = "Needs a license"
+
 # A running container, by its health check: (state, label)
 HEALTH = {"healthy": ("healthy", "Healthy"), "starting": ("starting", "Starting"), "unhealthy": ("issue", "Unhealthy")}
 # 0, and 130 / 143 (SIGINT / SIGTERM): what a stop leaves of what runs until stopped. 137: killed, a failure only when out
@@ -46,6 +48,14 @@ def _state(key, label, running=False):
     return {"key": key, "label": label, "running": running}
 
 
+def _running_state(container):
+    health = container.get("health")
+    # A restarted service returns to the normal running state once its check is healthy.
+    if container.get("restarts", 0) > 1 and health != "healthy":
+        return _state("issue", "Keeps restarting", running=True)
+    return _state(*HEALTH.get(health, ("running", "Running")), running=True)
+
+
 def service_state(container, oneshot, job_running):
     """The state of a service from its container: {key, label, running}. `running` says the container runs now:
     a one-shot that ended well is "done", without running; one that was stopped or killed before its end did not do its
@@ -54,10 +64,7 @@ def service_state(container, oneshot, job_running):
         return _state("absent", "Not created")
     status, code = container.get("state") or "unknown", container.get("exit_code")
     if status == "running":
-        # Docker started it again more than once and it is not healthy since: it dies again and again
-        if container.get("restarts", 0) > 1 and container.get("health") != "healthy":
-            return _state("issue", "Keeps restarting", running=True)
-        return _state(*HEALTH.get(container.get("health"), ("running", "Running")), running=True)
+        return _running_state(container)
     if status in ("restarting", "paused"):
         return _state("issue", status.capitalize(), running=True)
     if status == "created":   # on its way while a job runs, made and never started otherwise
@@ -100,9 +107,10 @@ def uptime(status):
     "14 d", "Exited (0) About an hour ago" -> "1 h ago". Its first minute is one text, "< 1 min": Docker counts it in
     seconds, which would change the state at every poll while a job starts containers."""
     text = re.sub(r"^Up |^(Exited|Restarting) \(\d+\) | \((healthy|unhealthy|health: starting)\)$", "", status or "")
-    text = re.sub(r"Less than a second|\d+ seconds?", "< 1 min", text, flags=re.I)
+    text = re.sub(r"Less than a second", "< 1 min", text, flags=re.I)
+    text = re.sub(r"(\d+)( seconds?)?", lambda part: "< 1 min" if part[2] else part[0], text, flags=re.I)
     text = re.sub(r"About an? ", "1 ", text, flags=re.I)
-    text = re.sub(r"(\d+) weeks?", lambda weeks: f"{int(weeks.group(1)) * 7} d", text)
+    text = re.sub(r"(\d+)( weeks?)?", lambda part: f"{int(part[1]) * 7} d" if part[2] else part[0], text)
     for word, unit in DURATIONS:
         text = re.sub(rf" {word}s?", f" {unit}", text)
     return text
@@ -271,7 +279,12 @@ def _folded(c, names, on):
     stopped), one it does not wait for once the job ends."""
     measured, services = (c["job"] or {}).get("containers") or {}, c["project"]["services"]
     changes = {c["changing"].get(name) for name in names if measured.get(services[name]["container"], 0) < 1}
-    change = "start" if "start" in changes else "stop" if "stop" in changes else None
+    if "start" in changes:
+        change = "start"
+    elif "stop" in changes:
+        change = "stop"
+    else:
+        change = None
     return fold(_states(c, _counted(c, names)), on, change)
 
 
@@ -375,7 +388,7 @@ def license_note(found, features, wanted):
         return _said("License expired", "err", f"Expired on {found['date']}", file=paths.ENV_FILE)
     if status in ("none", *UNUSABLE):
         missing = list(wanted)
-        word, why = "Needs a license", UNUSABLE.get(status) or "Uses: " + ", ".join(license.named(missing))
+        word, why = LICENSE_REQUIRED, UNUSABLE.get(status) or "Uses: " + ", ".join(license.named(missing))
     else:
         missing = [feature for feature in wanted if features is not None and feature not in features]
         if not missing:
@@ -383,7 +396,7 @@ def license_note(found, features, wanted):
         word, why = "Not in the license", "Uses: " + ", ".join(license.named(missing))
     part = _parts(wanted, missing)
     if part:   # the rest of the unit works without them: the note names the part, the tooltip what is missing
-        if word != "Needs a license":
+        if word != LICENSE_REQUIRED:
             why = f"{word}: " + ", ".join(license.named(missing))
         word = f"License needed for {part}"
     # What it uses, as data for its popover: the packs by name, and the form that takes a license as its way on
@@ -453,18 +466,29 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
     key = state["key"]
     if key in ("starting", "stopping"):   # on its way, after a failure too: it is said once it is there
         return _said()
-    if failure:   # Show output opens it; its reason is the tooltip of a failure
-        if failure["error"] == "Canceled":
-            return _said("Canceled")
-        if failure.get("login"):   # a registry refused the pull: logging in is what it takes, its note says it
-            return _said(failure["error"], "err")
-        return _said("Failed", "err", failure["error"] or "")
+    if failure:
+        return _failure_note(failure)
     if key == "issue":
         return _said(_culprit(c, services), "err")
     # What the catalogs say comes before what the plan blocks: the policy's refusal, then a catalog that is not here
     said = _blocked_note(c, unit) or _needs_note(unit)
     if said:
         return said
+    return (_start_note(c, unit, plan, offer) or _observed_note(c, unit, key, on, is_up, services)
+            or _provenance_note(c, unit))
+
+
+def _failure_note(failure):
+    """The reason of a failed action, linked to its output."""
+    if failure["error"] == "Canceled":
+        return _said("Canceled")
+    if failure.get("login"):   # a registry refused the pull: logging in is what it takes, its note says it
+        return _said(failure["error"], "err")
+    return _said("Failed", "err", failure["error"] or "")
+
+
+def _start_note(c, unit, plan, offer):
+    """Warnings about the planned start, including version switches and missing settings."""
     # A playground whose start switches its images (older than it needs) or offers to (not those it was tested with): the same note
     # beside its Start, each image as it is and as it was tested
     if plan and plan.get("switch"):
@@ -472,25 +496,33 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
                 "note_causes": _switch_causes(*layers.switch_rows(c["project"], plan["switch"]))}
     if offer:
         return {**_said(UNTESTED, "warn", target={"kind": "image", "id": None}), "note_causes": _switch_causes(offer.get("versions", []), offer.get("goes_back", []))}
-    # A locked on file is said once, in the banner: it is not the note of every row that could start
     if plan and plan["do"] == "start" and plan["blocked"] and plan["blocked"] != c["state"]["locked"]:
-        # A playground on images older than it needs: a short label, the versions it needs in its explanation
-        # leads to the Images page, where they are chosen
-        if unit["kind"] == "playground" and plan["blocked"] == layers.too_old(c["project"], unit):
-            return {**_said(NEWER, "warn", plan["blocked"], target={"kind": "image", "id": None}), "note_causes": _needs(c, unit)}
-        # An add-on it brings lacks settings: a short label that leads to that add-on's row, its name in the explanation
-        lacking = [aid for aid in c["state"]["missing"] if plan["blocked"] == f"{c['project']['addons'][aid]['name']} needs settings"]
-        if lacking:
-            return _said(SETTINGS, "warn", plan["blocked"], target={"kind": "addon", "id": lacking[0]})
-        # The playground's own: its note names them, and opens its settings
-        unset = layers.unset_settings(unit) if unit["kind"] == "playground" else []
-        if unset and plan["blocked"] == f"{unit['name']} needs settings":
-            return {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset)), "note_causes": [{"kind": "unset", "settings": unset}]}
-        return _said(plan["blocked"])
+        return _blocked_start_note(c, unit, plan["blocked"])
     if plan is None:   # an add-on that lacks settings: its note names them, and opens them
         unset = c["state"].get("unset", {}).get(unit["id"], [])
         return _lacks_gateway(c, unit) or {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset) if unset else ""),
                                            "note_causes": [{"kind": "unset", "settings": unset}] if unset else []}
+    return None
+
+
+def _blocked_start_note(c, unit, reason):
+    # A playground on images older than it needs: a short label, the versions it needs in its explanation
+    # leads to the Images page, where they are chosen
+    if unit["kind"] == "playground" and reason == layers.too_old(c["project"], unit):
+        return {**_said(NEWER, "warn", reason, target={"kind": "image", "id": None}), "note_causes": _needs(c, unit)}
+    # An add-on it brings lacks settings: a short label that leads to that add-on's row, its name in the explanation
+    lacking = [aid for aid in c["state"]["missing"] if reason == f"{c['project']['addons'][aid]['name']} needs settings"]
+    if lacking:
+        return _said(SETTINGS, "warn", reason, target={"kind": "addon", "id": lacking[0]})
+    # The playground's own: its note names them, and opens its settings
+    unset = layers.unset_settings(unit) if unit["kind"] == "playground" else []
+    if unset and reason == f"{unit['name']} needs settings":
+        return {**_said(SETTINGS, "warn", "Not set: " + ", ".join(unset)), "note_causes": [{"kind": "unset", "settings": unset}]}
+    return _said(reason)
+
+
+def _observed_note(c, unit, key, on, is_up, services):
+    """The first note about the unit’s current Compose state."""
     # What is on is read from the files: without Docker, it still starts with the platform. Without the core file,
     # what is on is not known either
     if on and key == "stopped" and c["project"]["core_loaded"]:
@@ -512,11 +544,20 @@ def _note(c, unit, state, on, is_up, plan, failure, services, offer=None):
     if outside:   # it runs, but the platform does not start it: its explanation says so, a setup's names the add-ons that run
         note = layers.outside(unit["kind"], outside)
         return _said(note["note"], title=note["note_title"])
+    return None
+
+
+def _provenance_note(c, unit):
+    """Use license and source information when the unit has no more pressing note."""
     wanted = license_features(unit.get("requires") or {})
     twin = unit.get("twin") if unit["personal"] else None   # the catalog holds this item too
-    return (license_note(c["license"], c["features"], wanted) if wanted else None) \
-        or (_said(f"{'Copied from' if twin.get('copy') else 'Also in'} {twin['name']}", target={"kind": unit["kind"], "id": twin["id"]})
-            if twin else _said())
+    note = license_note(c["license"], c["features"], wanted) if wanted else None
+    if note:
+        return note
+    if twin:
+        relation = "Copied from" if twin.get("copy") else "Also in"
+        return _said(f"{relation} {twin['name']}", target={"kind": unit["kind"], "id": twin["id"]})
+    return _said()
 
 
 def _needs(c, unit):
@@ -642,34 +683,15 @@ def _item(c, unit, state, on, is_up, services):
     is on or runs, and does not get Stop, keeps Stop or Turn off in its menu (`secondary`); so does a setup some add-ons
     of which are on. `login`: the registry to log in to, when its last job failed for want of it."""
     kind, uid = unit["kind"], unit["id"]
-    lacking = kind == "addon" and not on and uid in c["state"]["missing"]
-    failure = _failure(c, unit)
-    if failure and failure["verb"] != "stop" and state["key"] == "running":
-        failure = None   # what failed to start runs since
-    retry = bool(failure) and failure["verb"] == "stop" and not on and is_up
-    stuck = on and state["key"] == "issue" and _stuck(c, services)
-    # What a job is stopping is not on, and is not something to start either
-    do = "stop" if state["key"] == "stopping" or retry or stuck or (lacking and is_up) \
-        or (on and state["key"] in ("running", "starting", "partly")) else "start"
+    lacking, failure, do = _item_operation(c, unit, state, on, is_up, services)
     plan = _plan(c, kind, uid, do)
     # Its own note names the settings it lacks (_note, without a plan), and is why its Start waits
     offer = _offer(c, uid, unit, plan)
     note = _note(c, unit, state, on, is_up, None if lacking else plan, failure, services, offer)
-    unset, gateway = c["state"].get("unset", {}).get(uid, []), lacking and _lacks_gateway(c, unit)
-    # Why a start waits, in the order of the note: the policy, a catalog that is not here, the settings, the license
-    blocked = layers.why_not(unit) if do == "start" else None
-    if blocked is None and lacking and do == "start":
-        blocked = gateway["note"] if gateway else f"{SETTINGS}: {', '.join(unset)}" if unset else SETTINGS
-    own = layers.unset_settings(unit) if kind == "playground" and do == "start" and blocked is None else []
-    if own:   # a playground's own, which its seed would stop on
-        blocked = f"{SETTINGS}: {', '.join(own)}"
-    if blocked is None and do == "start":   # what would not work without the license is not started
-        blocked = _license_block(c, unit)
+    blocked = _start_block(c, unit, lacking, do)
     members_on = kind == "setup" and any(aid in c["state"]["effective"] for aid in unit["members"])
     offers = do == "start" and (on or is_up or members_on)
-    # Why what is of this machine cannot be deleted now: its menu says it before the click
-    held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up,
-                                    deployed=c["deployed"].get(uid, []) if kind == "playground" else ())} if unit["personal"] else None
+    held = _held_item(c, unit, is_up)
     return {"kind": kind, "id": uid, "name": unit["name"], "personal": unit["personal"], "held": held,
             "category": unit["category"], "description": unit["description"],
             "file": unit["file"], "env_file": unit.get("env_file"),
@@ -687,6 +709,50 @@ def _item(c, unit, state, on, is_up, services):
             **note, "links": _links(c, services), "action": _action(c, plan, blocked, offer),
             "secondary": _action(c, _plan(c, kind, uid, "stop")) if offers else None,
             "failed_job": failure["id"] if failure else None, "login": (failure or {}).get("login")}
+
+
+def _item_operation(c, unit, state, on, is_up, services):
+    kind, uid = unit["kind"], unit["id"]
+    lacking = kind == "addon" and not on and uid in c["state"]["missing"]
+    failure = _failure(c, unit)
+    if failure and failure["verb"] != "stop" and state["key"] == "running":
+        failure = None   # what failed to start runs since
+    retry = bool(failure) and failure["verb"] == "stop" and not on and is_up
+    stuck = on and state["key"] == "issue" and _stuck(c, services)
+    # What a job is stopping is not on, and is not something to start either
+    do = "stop" if state["key"] == "stopping" or retry or stuck or (lacking and is_up) \
+        or (on and state["key"] in ("running", "starting", "partly")) else "start"
+    return lacking, failure, do
+
+
+def _start_block(c, unit, lacking, do):
+    kind, uid = unit["kind"], unit["id"]
+    unset, gateway = c["state"].get("unset", {}).get(uid, []), lacking and _lacks_gateway(c, unit)
+    # Why a start waits, in the order of the note: the policy, a catalog that is not here, the settings, the license
+    blocked = layers.why_not(unit) if do == "start" else None
+    if blocked is None and lacking and do == "start":
+        if gateway:
+            blocked = gateway["note"]
+        elif unset:
+            blocked = f"{SETTINGS}: {', '.join(unset)}"
+        else:
+            blocked = SETTINGS
+    own = layers.unset_settings(unit) if kind == "playground" and do == "start" and blocked is None else []
+    if own:   # a playground's own, which its seed would stop on
+        blocked = f"{SETTINGS}: {', '.join(own)}"
+    if blocked is None and do == "start":   # what would not work without the license is not started
+        blocked = _license_block(c, unit)
+    return blocked
+
+
+def _held_item(c, unit, is_up):
+    kind, uid = unit["kind"], unit["id"]
+    # Why what is of this machine cannot be deleted now: its menu says it before the click
+    held = None
+    if unit["personal"]:
+        deployed = c["deployed"].get(uid, []) if kind == "playground" else ()
+        held = {"delete": personal.held(c["project"], c["state"], kind, uid, running=is_up, deployed=deployed)}
+    return held
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -794,7 +860,7 @@ def _unlicensed(found):
     license.status() reads it."""
     status = (found or {}).get("status")
     why = UNUSABLE.get(status) or (f"Expired on {found['date']}" if status == "expired" else "Not started without one")
-    return _said("Needs a license", "warn", why, file=paths.ENV_FILE)
+    return _said(LICENSE_REQUIRED, "warn", why, file=paths.ENV_FILE)
 
 
 def _all_held(c, names):
@@ -992,8 +1058,10 @@ def unapplied_line(project, names, saved=True):
     labels = reasons.spelled(project["services"][name]["label"] for name in names)
     if not names:
         return ""
-    return f"The license saved differs from the one that runs in {labels}." if saved \
-        else f"No license is saved, but {labels} still {'runs' if len(names) == 1 else 'run'} one."
+    if saved:
+        return f"The license saved differs from the one that runs in {labels}."
+    verb = "runs" if len(names) == 1 else "run"
+    return f"No license is saved, but {labels} still {verb} one."
 
 
 def _license(c, containers):
@@ -1007,8 +1075,10 @@ def _license(c, containers):
     unapplied = license.unapplied(c["project"], containers, found["digest"])
     applied = not unapplied
     status = found["status"]
-    tone = "err" if status in ("unreadable", "invalid", "expired") else "warn" if status == "expiring" or not applied \
-        else ""
+    if status in ("unreadable", "invalid", "expired"):
+        tone = "err"
+    else:
+        tone = "warn" if status == "expiring" or not applied else ""
     return {"status": status, "expires": found["expires"], "days_left": found["days_left"],
             "problem": found["problem"], "tone": tone, "applied": applied,
             "reason": unapplied_line(c["project"], unapplied, status != "none")}
@@ -1036,6 +1106,29 @@ def git_state(version):
     return {"available": version is not None, "version": ".".join(str(part) for part in version) if version else None}
 
 
+def _progress_job(job, running_job):
+    # The last job, while what it starts or stops is on its way: as it runs, then, once it ended well, until every
+    # container it waits for is ready, or it settled short of that (one is unhealthy, keeps restarting, exited). One
+    # that failed or was canceled measures nothing more
+    settling = job and job["done"] and job["ok"] and not job["settled"] and job["progress"] is not None \
+        and job["progress"] < 1
+    return job if running_job or settling else None
+
+
+def _state_apply(project, state, states, causes, changing, saved):
+    # What an apply makes again and creates (layers.applies), worked out once for the notes, the banner and the Apply;
+    # what runs behind is among what Compose reads, also in an on file with the user's own changes. What it would create
+    # counts as on its way, not created, when it is not known without what is saved, as for the Apply itself
+    # (stack._applies), and when the running job starts it: what depends on it still waits for it
+    on = {*layers.up_services(project, state["playground"], state["effective"]), *causes}
+    applying = layers.applies(project, sorted(on), states, set(causes))
+    skipped = set(applying["creates"]) & (set(changing) if (saved or {}).get("hashes") else on)
+    if skipped:
+        on_way = dict.fromkeys(skipped, {"key": "starting", "running": False})
+        applying = layers.applies(project, sorted(on), {**states, **on_way}, set(causes))
+    return applying
+
+
 def build(project, state, containers, job, failures, license_features, docker, created, saved=None,
           license_status=None, platforms=(), deployed=None, changed=None):
     """The body of /api/state. `state` is layers.current(), `containers` compose.ps() ({} when Docker does not
@@ -1059,27 +1152,13 @@ def build(project, state, containers, job, failures, license_features, docker, c
     readonly = {ns for ns, found in (project.get("catalogs") or {}).items() if found.get("kind") == "git"}
     containers = containers if loaded else {}   # without the core, Compose reads nothing: what runs is not known
     running_job = job if job and not job["done"] else None
-    # The last job, while what it starts or stops is on its way: as it runs, then, once it ended well, until every
-    # container it waits for is ready, or it settled short of that (one is unhealthy, keeps restarting, exited). One
-    # that failed or was canceled measures nothing more
-    settling = job and job["done"] and job["ok"] and not job["settled"] and job["progress"] is not None \
-        and job["progress"] < 1
-    last = job if running_job or settling else None
+    last = _progress_job(job, running_job)
     changing = layers.changing(project, running_job["changes"]) if running_job else {}
     # What runs behind what is saved; what the running job starts or stops is on its way, not behind
     causes = {name: cause for name, cause in lateness(project, containers, saved).items() if name not in changing}
-    # What an apply makes again and creates (layers.applies), worked out once for the notes, the banner and the Apply;
-    # what runs behind is among what Compose reads, also in an on file with the user's own changes. What it would create
-    # counts as on its way, not created, when it is not known without what is saved, as for the Apply itself
-    # (stack._applies), and when the running job starts it: what depends on it still waits for it
     states = {name: service_state(containers.get(name), service["oneshot"], bool(running_job))
               for name, service in project["services"].items()}
-    on = {*layers.up_services(project, state["playground"], state["effective"]), *causes}
-    applying = layers.applies(project, sorted(on), states, set(causes))
-    skipped = set(applying["creates"]) & (set(changing) if (saved or {}).get("hashes") else on)
-    if skipped:
-        on_way = dict.fromkeys(skipped, {"key": "starting", "running": False})
-        applying = layers.applies(project, sorted(on), {**states, **on_way}, set(causes))
+    applying = _state_apply(project, state, states, causes, changing, saved)
     late = {**{name: reasons.why(project["services"][name], containers[name], cause, (changed or {}).get(name, ()))
                for name, cause in causes.items()}, **{name: {"kind": "absent"} for name in applying["creates"]}}
     unlicensed = _unlicensed(license_status)

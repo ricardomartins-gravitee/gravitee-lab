@@ -43,11 +43,17 @@ from .rules import catalog_meta, say, table
 from .rules.codeowners import OwnerError, maintainers as parse_maintainers, parse as parse_owners
 from .tree import REGULAR, FolderTree, TreeError
 
+LINUX_AMD64 = "linux/amd64"
+SEED_MODULE_PREFIX = "module:"
+CATALOG_MANIFEST = "catalog.yml"
+DEPENDABOT_CONFIG = ".github/dependabot.yml"
+ORIGIN_MAIN = "origin/main"
+
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "catalog"
 STANDARD = ".github/standard.json"
 STANDARD_LIMIT = 4096                  # the size SD04 allows `.github/standard.json`
 TEXT_LIMIT = 1024 * 1024               # the most of a file that is read to compare it
-PLATFORMS = ("linux/amd64", "linux/arm64")
+PLATFORMS = (LINUX_AMD64, "linux/arm64")
 MODULES = ("e2e",)
 LICENSES = {"agpl-3.0-only": "AGPL-3.0-only", "apache-2.0": "Apache-2.0", "mit": "MIT"}
 SHOWN = 80                             # characters of a stranger's word that a message shows
@@ -231,7 +237,7 @@ def marker_level(text: str, path: str) -> Optional[int]:
 # ---------------------------------------------------------------------------------------------------------------------
 
 _LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
-_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*){1,10}")
+_IMAGES = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*){1,10}", flags=re.ASCII)
 _REPOSITORY = re.compile(r"[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _ID = re.compile(paths.NS)
@@ -282,26 +288,8 @@ def values(params: dict) -> dict:
     if missing:
         raise TemplateError("Missing: " + ", ".join(missing) + ".")
     out: Dict[str, object] = {"local": local}
-    ident = params["id"]
-    if not isinstance(ident, str) or not _ID.fullmatch(ident) or (ident in paths.RESERVED_NS and ident not in _listed()):
-        raise TemplateError(f"{printable(str(ident))[:SHOWN]} is not a catalog id: 2 to 24 letters, digits and dashes, the first a "
-                            "letter, and not a word the Lab keeps.")
-    out["id"] = ident
-    out["env"] = trust.env_name(ident)   # the prefix of its own settings, as T20 reads it
-    out["name"] = _words(params["name"], 40, "The name")
-    if _name_taken(out["name"], ident):
-        raise TemplateError(f"{printable(out['name'])[:SHOWN]} cannot be the name of a catalog: the Lab keeps it for itself or for "
-                            "a catalog it lists. Fix: choose another name with --name.")
-    out["description"] = _words(params.get("description") or "Demos for Gravitee Lab", 90, "The description")
-    licence = params.get("license") or "UNLICENSED"
-    if not isinstance(licence, str) or len(licence) > 64 or not _LICENSE.fullmatch(licence):
-        raise TemplateError(f"{printable(str(licence))[:SHOWN]} is not a license identifier: use an SPDX id such as Apache-2.0.")
-    out["license"] = LICENSES.get(licence.lower(), licence)
-    images = params.get("images") or ""
-    if images and (not isinstance(images, str) or len(images) > 300 or not _IMAGES.fullmatch(images)):
-        raise TemplateError(f"{printable(str(images))[:SHOWN]} is not a registry prefix: write host/path, in lower case, with no "
-                            "tag, for example ghcr.io/acme/lab-hub.")
-    out["images"] = images
+    out.update(_catalog_identity(params))
+    out.update(_catalog_metadata_values(params))
     extra = params.get("with") or ()
     if isinstance(extra, str):
         extra = [extra]
@@ -314,19 +302,50 @@ def values(params: dict) -> dict:
     if local:
         out.update({"maintainers": [], "lab_repository": "", "lab_ref": "", "security_contact": ""})
         return out
+    out.update(_repository_values(params))
+    return out
+
+
+def _catalog_identity(params: dict) -> dict:
+    """Validate the catalog identity used by the Lab and its settings prefix."""
+    ident = params["id"]
+    if not isinstance(ident, str) or not _ID.fullmatch(ident) or (ident in paths.RESERVED_NS and ident not in _listed()):
+        raise TemplateError(f"{printable(str(ident))[:SHOWN]} is not a catalog id: 2 to 24 letters, digits and dashes, the first a "
+                            "letter, and not a word the Lab keeps.")
+    name = _words(params["name"], 40, "The name")
+    if _name_taken(name, ident):
+        raise TemplateError(f"{printable(name)[:SHOWN]} cannot be the name of a catalog: the Lab keeps it for itself or for "
+                            "a catalog it lists. Fix: choose another name with --name.")
+    return {"id": ident, "env": trust.env_name(ident), "name": name}
+
+
+def _catalog_metadata_values(params: dict) -> dict:
+    """Validate the text, license, and registry written to the catalog metadata."""
+    description = _words(params.get("description") or "Demos for Gravitee Lab", 90, "The description")
+    licence = params.get("license") or "UNLICENSED"
+    if not isinstance(licence, str) or len(licence) > 64 or not _LICENSE.fullmatch(licence):
+        raise TemplateError(f"{printable(str(licence))[:SHOWN]} is not a license identifier: use an SPDX id such as Apache-2.0.")
+    images = params.get("images") or ""
+    if images and (not isinstance(images, str) or len(images) > 300 or not _IMAGES.fullmatch(images)):
+        raise TemplateError(f"{printable(str(images))[:SHOWN]} is not a registry prefix: write host/path, in lower case, with no "
+                            "tag, for example ghcr.io/acme/lab-hub.")
+    return {"description": description, "license": LICENSES.get(licence.lower(), licence), "images": images}
+
+
+def _repository_values(params: dict) -> dict:
+    """Validate settings used only by repository catalogs."""
     owners = params["maintainers"]
     try:
-        out["maintainers"] = parse_maintainers(owners) if isinstance(owners, str) else parse_maintainers(",".join(owners))
+        maintainers = parse_maintainers(owners) if isinstance(owners, str) else parse_maintainers(",".join(owners))
     except OwnerError as error:
         raise TemplateError(str(error)) from None
     if not lab_repository_ok(params["lab_repository"]):
         raise TemplateError("The Lab address is OWNER/NAME, with letters, digits and . _ - only. Give --lab-repo OWNER/REPO.")
-    out["lab_repository"] = params["lab_repository"]
     if not isinstance(params["lab_ref"], str) or not _COMMIT.fullmatch(params["lab_ref"]):
         raise TemplateError("--lab-ref takes the full commit of the Lab: 40 hexadecimal characters.")
-    out["lab_ref"] = params["lab_ref"]
-    out["security_contact"] = out["maintainers"][0]
-    return out
+
+    return {"maintainers": maintainers, "lab_repository": params["lab_repository"], "lab_ref": params["lab_ref"],
+            "security_contact": maintainers[0]}
 
 
 def _escape(text: str, path: str) -> str:
@@ -363,7 +382,7 @@ def dump_standard(data: dict) -> str:
 
 def standard_for(given: dict) -> dict:
     return {"form": "inline", "lab": {"ref": given["lab_ref"], "repository": given["lab_repository"]},
-            "platforms": ["linux/amd64"], "standard": LEVEL}
+            "platforms": [LINUX_AMD64], "standard": LEVEL}
 
 
 class _Refused(ValueError):
@@ -410,30 +429,42 @@ def parse_standard(raw: bytes) -> Tuple[Optional[dict], List[Tuple[str, str]]]:
         found.append((ERROR, "standard is a whole number from 1: the level of the managed files in this repository"))
     if data.get("form") != "inline":
         found.append((ERROR, "form is inline"))
-    lab = data.get("lab")
-    if not isinstance(lab, dict):
-        found.append((ERROR, "lab is an object with repository and ref"))
-    else:
-        if not lab_repository_ok(lab.get("repository")):
-            found.append((ERROR, "lab.repository must be OWNER/NAME of the Lab, letters, digits and . _ - only"))
-        if not isinstance(lab.get("ref"), str) or not _COMMIT.fullmatch(lab["ref"]):
-            found.append((ERROR, "lab.ref must be a full commit of the Lab, 40 hexadecimal characters"))
-        for key in sorted(set(lab) - {"repository", "ref"}, key=str)[:5]:
-            found.append((WARNING, f"lab.{printable(str(key))[:40]} is not a key of the standard"))
+    found.extend(_declaration_lab_problems(data.get("lab")))
     platforms = data.get("platforms")
     if not isinstance(platforms, list) or not platforms or any(each not in PLATFORMS for each in platforms) \
             or len(set(map(str, platforms))) != len(platforms):
         found.append((ERROR, "platforms is a list of linux/amd64, linux/arm64 or both"))
-    if "needs" in data:
-        needs = data["needs"]
-        if not isinstance(needs, dict) or len(needs) > 10 or any(
-                not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,38}", name) or not isinstance(what, dict)
-                or not lab_repository_ok(what.get("repository")) or not isinstance(what.get("ref"), str)
-                or not _COMMIT.fullmatch(what["ref"]) or type(what.get("public", False)) is not bool for name, what in needs.items()):
-            found.append((ERROR, "needs is a map of catalog ids to {repository: OWNER/NAME, ref: a full commit}, with an optional boolean public"))
+    if "needs" in data and not _dependencies_valid(data["needs"]):
+        found.append((ERROR, "needs is a map of catalog ids to {repository: OWNER/NAME, ref: a full commit}, with an optional boolean public"))
     for key in sorted(set(data) - {"standard", "form", "lab", "platforms", "needs"}, key=str)[:5]:
         found.append((WARNING, f"{printable(str(key))[:40]} is not a key of the standard"))
     return data, found
+
+
+def _declaration_lab_problems(lab):
+    if not isinstance(lab, dict):
+        yield ERROR, "lab is an object with repository and ref"
+        return
+    if not lab_repository_ok(lab.get("repository")):
+        yield ERROR, "lab.repository must be OWNER/NAME of the Lab, letters, digits and . _ - only"
+    if not isinstance(lab.get("ref"), str) or not _COMMIT.fullmatch(lab["ref"]):
+        yield ERROR, "lab.ref must be a full commit of the Lab, 40 hexadecimal characters"
+    for key in sorted(set(lab) - {"repository", "ref"}, key=str)[:5]:
+        yield WARNING, f"lab.{printable(str(key))[:40]} is not a key of the standard"
+
+
+def _dependencies_valid(needs) -> bool:
+    if not isinstance(needs, dict) or len(needs) > 10:
+        return False
+    return all(_dependency_valid(name, entry) for name, entry in needs.items())
+
+
+def _dependency_valid(name, entry) -> bool:
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,38}", name) or not isinstance(entry, dict):
+        return False
+    ref = entry.get("ref")
+    return (lab_repository_ok(entry.get("repository")) and isinstance(ref, str) and bool(_COMMIT.fullmatch(ref))
+            and type(entry.get("public", False)) is bool)
 
 
 class Declared(NamedTuple):
@@ -464,8 +495,8 @@ def wanted(entry: dict, given: dict) -> bool:
     """Whether a file of the manifest belongs to a catalog with these parameters."""
     if entry["when"] == "images":
         return bool(given["images"])
-    if entry["when"].startswith("module:"):
-        return entry["when"][len("module:"):] in given["with"]
+    if entry["when"].startswith(SEED_MODULE_PREFIX):
+        return entry["when"][len(SEED_MODULE_PREFIX):] in given["with"]
     return True
 
 
@@ -529,7 +560,7 @@ def _file(tree, path: str) -> Tuple[str, Optional[str]]:
 
 
 def _images_set(tree) -> bool:
-    data = tree.read("catalog.yml", TEXT_LIMIT)
+    data = tree.read(CATALOG_MANIFEST, TEXT_LIMIT)
     return bool(catalog_meta(data.decode("utf-8", "replace")).get("images")) if data is not None else False
 
 
@@ -547,12 +578,17 @@ def _managed(tree, images: bool, modules: Iterable[str]) -> Iterable[Tuple[dict,
             continue
         when, (kind, text) = entry["when"], _file(tree, entry["path"])
         if kind == "missing" and (when == "images" and not images
-                                  or when.startswith("module:") and when[len("module:"):] not in modules):
+                                  or when.startswith(SEED_MODULE_PREFIX) and when[len(SEED_MODULE_PREFIX):] not in modules):
             continue
         if kind == "file":
-            kind = "owned" if marker_level(text, entry["path"]) is None \
-                else "current" if comparable(text) == comparable(_source("managed", entry["path"])) else "differs"
+            kind = _managed_state(entry["path"], text)
         yield entry, kind, text
+
+
+def _managed_state(path, text):
+    if marker_level(text, path) is None:
+        return "owned"
+    return "current" if comparable(text) == comparable(_source("managed", path)) else "differs"
 
 
 def drift(tree) -> List[Problem]:
@@ -591,16 +627,16 @@ _INCLUDE = re.compile(r"^-?include[ \t]+(?:\./)?\.catalog/standard\.mk[ \t]*(?:#
 def _owned_checks(tree) -> List[Problem]:
     """SD09 for a Dependabot file the catalog owns and SD10 for a Makefile that leaves the standard's targets out."""
     found: List[Problem] = []
-    kind, text = _file(tree, ".github/dependabot.yml")
-    if kind == "file" and marker_level(text, ".github/dependabot.yml") is None:
+    kind, text = _file(tree, DEPENDABOT_CONFIG)
+    if kind == "file" and marker_level(text, DEPENDABOT_CONFIG) is None:
         text = text.replace("\r\n", "\n")
         starts = [found_.end() for found_ in _ECOSYSTEM.finditer(text)]
         blocks = [text[start:(starts[i + 1] if i + 1 < len(starts) else len(text))] for i, start in enumerate(starts)]
         mine = [block for block in blocks if _ACTIONS.match(block)]
         if not mine:
-            found.append(_issue("SD09", ".github/dependabot.yml", ecosystem="github-actions"))
+            found.append(_issue("SD09", DEPENDABOT_CONFIG, ecosystem="github-actions"))
         elif any(not _COOLDOWN.search(block) for block in mine):
-            found.append(_issue("SD09", ".github/dependabot.yml", ecosystem="cooldown"))
+            found.append(_issue("SD09", DEPENDABOT_CONFIG, ecosystem="cooldown"))
     kind, text = _file(tree, "Makefile")
     if kind != "file" or not _INCLUDE.search(text.replace("\r\n", "\n")):
         found.append(_issue("SD10", "Makefile"))
@@ -618,7 +654,7 @@ def _entry(path: str, action: str, kind: str, why: str = "", content: Optional[b
     return {"path": path, "action": action, "class": kind, "why": why, "content": content}
 
 
-RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-rev\.([1-9][0-9]*))?")
+RELEASE_TAG = re.compile(r"v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-rev\.([1-9]\d*))?", flags=re.ASCII)
 
 
 def _lab_git(lab):
@@ -642,10 +678,10 @@ def release_state(lab, ref: str, git=None) -> str:
         return "the Lab checkout cannot be asked"
     if have.code != 0:
         return f"the Lab checkout does not hold {ref[:7]}: update it with git pull, then run again"
-    main = run(["rev-parse", "--verify", "--quiet", "origin/main"])
+    main = run(["rev-parse", "--verify", "--quiet", ORIGIN_MAIN])
     if main is None or main.code != 0:
         return "the Lab checkout has no origin/main to compare with"
-    on_main = run(["merge-base", "--is-ancestor", ref, "origin/main"])
+    on_main = run(["merge-base", "--is-ancestor", ref, ORIGIN_MAIN])
     tags = run(["tag", "--points-at", ref])
     named = tags is not None and tags.code == 0 and any(RELEASE_TAG.fullmatch(line.strip())
                                                          for line in tags.out.decode("utf-8", "replace").splitlines())
@@ -692,7 +728,7 @@ def latest_release(lab, git=None) -> str:
     that checkout knows it with no fetch; '' when it has none. What `--lab-ref latest` pins, and what `new` pins by default.
     `git` is the seam of a caller that runs git its own way (the fleet)."""
     run = git or _lab_git(lab)
-    listed = run(["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--merged", "origin/main"])
+    listed = run(["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--merged", ORIGIN_MAIN])
     if listed is None or listed.code != 0:
         return ""
     names = [line.strip() for line in listed.out.decode("utf-8", "replace").splitlines() if RELEASE_TAG.fullmatch(line.strip())]
@@ -745,43 +781,95 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         plan["refused"] = why
         return plan
 
-    meta_raw = tree.read("catalog.yml", TEXT_LIMIT)
+    meta_raw = tree.read(CATALOG_MANIFEST, TEXT_LIMIT)
     if meta_raw is None:
         return refuse("catalog.yml is missing: this folder is not a catalog.")
     meta = catalog_meta(meta_raw.decode("utf-8", "replace"))
     plan["name"] = printable(meta.get("name", ""))[:60]
+    reason = _upgrade_state_problem(state, adopt)
+    if reason:
+        return refuse(reason)
+    old = (state.data or {}).get("lab", {})
+    repo, ref, reason = _upgrade_pin(old, options)
+    if reason:
+        return refuse(reason)
+    extra = tuple(options.get("with") or ())
+    if any(word not in MODULES for word in extra):
+        return refuse(f"--with takes {', '.join(MODULES)}.")
+    data = manifest()
+    extra, files, owned = _upgrade_managed(tree, bool(meta.get("images")), data, state.level, extra)
+    plan["owned"] = owned
+    files.append(_upgrade_declaration(state, repo, ref))
+    legacy = _upgrade_legacy(meta_raw.decode("utf-8", "replace"), options)
+    if legacy is not None:
+        files.append(legacy)
+    problem = _adopt(tree, meta, options, repo, ref, files, extra) if adopt else ""
+    if problem:
+        return refuse(problem)
+    plan["files"] = files
+    plan["pending"] = any(each["action"] in (ADD, UPDATE) for each in files)
+    plan["notes"] = [{"level": number, **data["notes"][str(number)]} for number in range((state.level or 0) + 1, LEVEL + 1)]
+    plan["lab"] = _upgrade_lab(old, repo, ref, bool(options.get("lab_ref")))
+    return plan
+
+
+def _upgrade_lab(old: dict, repo: str, ref: str, requested: bool) -> dict:
+    """Describe a requested change to the Lab pin."""
+    moved = requested and old.get("ref") not in (None, ref)
+    return {"repository": repo, "old": old.get("ref") or "", "new": ref if moved else "",
+                   "compare": f"https://github.com/{repo}/compare/{old['ref']}...{ref}" if moved else ""}
+
+
+def _upgrade_legacy(text: str, options: dict) -> Optional[dict]:
+    """Plan updates to metadata read by earlier Lab releases."""
+    if "legacy_lab" not in options:
+        return None
+    legacy = with_legacy(text, options["legacy_lab"])
+    if legacy == text:
+        return None
+    return _entry(CATALOG_MANIFEST, UPDATE, "seeded", "the lines older Gravitee Labs read", legacy.encode("utf-8"))
+
+
+def _upgrade_state_problem(state: Declared, adopt: bool) -> str:
+    """Why the current declaration cannot be upgraded."""
     if state.present and (state.data is None or any(severity == ERROR for severity, _ in state.problems)):
         problem = state.problems[0][1] if state.problems else "it cannot be read"
-        return refuse(f".github/standard.json is not usable ({problem}). Fix: correct it, or restore it with git checkout.")
+        return f".github/standard.json is not usable ({problem}). Fix: correct it, or restore it with git checkout."
     if not state.present and not adopt:
-        return refuse("There is no .github/standard.json: this repository was not made from the template. "
-                      "Fix: catalog.py upgrade --adopt.")
+        return ("There is no .github/standard.json: this repository was not made from the template. "
+                "Fix: catalog.py upgrade --adopt.")
     if state.level is not None and state.level > LEVEL:
-        return refuse(say(RULES["SD05"].message, n=state.level, m=LEVEL))
+        return say(RULES["SD05"].message, n=state.level, m=LEVEL)
+    return ""
+
+
+def _upgrade_pin(old: dict, options: dict) -> Tuple[str, str, str]:
+    """The requested Lab repository, ref and any problem that prevents adopting the pin."""
     ref_new = options.get("lab_ref") or ""
     if ref_new and not _COMMIT.fullmatch(ref_new):
-        return refuse("--lab-ref takes the full commit of the Lab: 40 hexadecimal characters.")
+        return "", "", "--lab-ref takes the full commit of the Lab: 40 hexadecimal characters."
     lab_checkout = options.get("lab")
     if ref_new and lab_checkout is not None and release_state(lab_checkout, ref_new) != "yes":
-        return refuse(say(RULES["SD11"].message, sha7=ref_new[:7]))
-    old = (state.data or {}).get("lab", {})
+        return "", "", say(RULES["SD11"].message, sha7=ref_new[:7])
     ref = ref_new or old.get("ref") or ""
     if lab_checkout is not None and _COMMIT.fullmatch(ref):
         problem = pin_problem(lab_checkout, ref, LEVEL)
         if problem:
-            return refuse(problem)
+            return "", "", problem
     repo = options.get("lab_repository") or old.get("repository") or ""
     if not lab_repository_ok(repo) or not _COMMIT.fullmatch(ref):
-        return refuse("The Lab address could not be read. Give --lab-repo OWNER/REPO" + (" and --lab-ref COMMIT." if not ref else "."))
-    extra = tuple(options.get("with") or ())
-    if any(word not in MODULES for word in extra):
-        return refuse(f"--with takes {', '.join(MODULES)}.")
-    images = bool(meta.get("images"))
-    data = manifest()
+        return "", "", ("The Lab address could not be read. Give --lab-repo OWNER/REPO"
+                        + (" and --lab-ref COMMIT." if not ref else "."))
+    return repo, ref, ""
+
+
+def _upgrade_managed(tree, images: bool, data: dict, level: Optional[int], extra: tuple) -> Tuple[tuple, List[dict], List[str]]:
+    """Resolve installed modules and plan the files the standard manages."""
     # A module the catalog has, by any of its files: a file the new standard adds to that module comes with the upgrade
-    extra = tuple(dict.fromkeys((*extra, *(entry["when"][len("module:"):] for entry in data["files"]
-                                           if entry["when"].startswith("module:") and _file(tree, entry["path"])[0] != "missing"))))
+    extra = tuple(dict.fromkeys((*extra, *(entry["when"][len(SEED_MODULE_PREFIX):] for entry in data["files"]
+                                           if entry["when"].startswith(SEED_MODULE_PREFIX) and _file(tree, entry["path"])[0] != "missing"))))
     files: List[dict] = []
+    owned: List[str] = []
     for entry, kind, text in _managed(tree, images, extra):
         path = entry["path"]
         want = _source("managed", path)
@@ -790,41 +878,27 @@ def upgrade_plan(tree, options: Optional[dict] = None) -> dict:
         elif kind == "odd":
             files.append(_entry(path, UPDATE, "managed", "it is not a file", want.encode("utf-8")))
         elif kind == "owned":
-            plan["owned"].append(path)
+            owned.append(path)
             files.append(_entry(path, OWNED, "managed", "the catalog removed the marker"))
         elif kind == "current":
             files.append(_entry(path, CURRENT, "managed"))
         else:
-            files.append(_entry(path, UPDATE, "managed", "behind" if (state.level or LEVEL) < LEVEL else "differs",
+            files.append(_entry(path, UPDATE, "managed", "behind" if (level or LEVEL) < LEVEL else "differs",
                                 carry_pins(want, text).encode("utf-8")))
-    # standard.json: the level goes up, the pin moves when asked; every other key stays as the catalog wrote it
-    new = copy.deepcopy(state.data) if state.data else {"platforms": ["linux/amd64"]}
+    return extra, files, owned
+
+
+def _upgrade_declaration(state: Declared, repo: str, ref: str) -> dict:
+    """Raise the standard level and move the pin while preserving the catalog settings."""
+    new = copy.deepcopy(state.data) if state.data else {"platforms": [LINUX_AMD64]}
     new.update({"standard": LEVEL, "form": "inline"})
     new["lab"] = {**(new.get("lab") if isinstance(new.get("lab"), dict) else {}), "repository": repo, "ref": ref}
     if not state.present:
-        files.append(_entry(STANDARD, ADD, "seeded", "missing", dump_standard(new).encode("utf-8")))
-    elif new != state.data:
-        files.append(_entry(STANDARD, UPDATE, "seeded", "level" if new.get("standard") != state.data.get("standard") else "pin",
-                            dump_standard(new).encode("utf-8")))
-    else:
-        files.append(_entry(STANDARD, CURRENT, "seeded"))
-    if "legacy_lab" in options:   # what `catalog.py check` names as the fix of a `lab` that is not true
-        text = meta_raw.decode("utf-8", "replace")
-        legacy = with_legacy(text, options["legacy_lab"])
-        if legacy != text:
-            files.append(_entry("catalog.yml", UPDATE, "seeded", "the lines older Gravitee Labs read",
-                                legacy.encode("utf-8")))
-    if adopt:
-        problem = _adopt(tree, meta, options, repo, ref, files, extra)
-        if problem:
-            return refuse(problem)
-    plan["files"] = files
-    plan["pending"] = any(each["action"] in (ADD, UPDATE) for each in files)
-    plan["notes"] = [{"level": number, **data["notes"][str(number)]} for number in range((state.level or 0) + 1, LEVEL + 1)]
-    moved = bool(ref_new) and old.get("ref") not in (None, ref_new)
-    plan["lab"] = {"repository": repo, "old": old.get("ref") or "", "new": ref if moved else "",
-                   "compare": f"https://github.com/{repo}/compare/{old['ref']}...{ref}" if moved else ""}
-    return plan
+        return _entry(STANDARD, ADD, "seeded", "missing", dump_standard(new).encode("utf-8"))
+    if new != state.data:
+        return _entry(STANDARD, UPDATE, "seeded", "level" if new.get("standard") != state.data.get("standard") else "pin",
+                            dump_standard(new).encode("utf-8"))
+    return _entry(STANDARD, CURRENT, "seeded")
 
 
 def _adopt(tree, meta: dict, options: dict, repo: str, ref: str, files: List[dict], extra: tuple) -> str:
@@ -832,7 +906,7 @@ def _adopt(tree, meta: dict, options: dict, repo: str, ref: str, files: List[dic
     given = _derived(tree, meta, {**options, "lab_repository": repo, "lab_ref": ref})
     given["with"] = list(extra)
     missing = [each["path"] for each in entries() if each["class"] == "seeded" and each["path"] not in (
-        "catalog.yml", STANDARD) and tree.entry(each["path"]) is None]
+        CATALOG_MANIFEST, STANDARD) and tree.entry(each["path"]) is None]
     if not missing:
         return ""
     if not given.get("maintainers") and any(path in (".github/CODEOWNERS", "SECURITY.md") for path in missing):
@@ -1002,22 +1076,7 @@ def main_new(argv: List[str], lab: Optional[Path] = None) -> int:
     try:
         args = _new_arguments(list(argv))
         lab = lab or Path(paths.ROOT)
-        repository, ref, warning = args.lab_repo or "", args.lab_ref or "", ""
-        if not args.local:
-            if not args.maintainers:
-                raise Usage("--maintainers is required: name the people or the team that own this catalog, for example "
-                            "--maintainers @acme/maintainers.")
-            repository = repository or _lab_origin(lab)
-            if not repository:
-                raise Usage("The Lab address could not be read. Give --lab-repo OWNER/REPO.")
-            if not ref:
-                ref = latest_release(lab)
-                if not ref:
-                    ref = _lab_head(lab)
-                    warning = (f"The Lab checkout has no release, so CI refuses its commit {ref[:7]} (SD11). Fetch its tags "
-                               "(git fetch --tags), then run catalog.py upgrade --lab-ref latest --write.")
-                elif problem := pin_problem(lab, ref, LEVEL):
-                    raise Usage(problem)
+        repository, ref, warning = _new_lab_details(args, lab)
         params = {"id": args.id, "name": args.name, "maintainers": args.maintainers, "license": args.license, "images": args.images,
                   "description": args.description, "lab_repository": repository, "lab_ref": ref, "with": args.with_, "local": args.local}
         written = create(args.dir, params)
@@ -1038,6 +1097,28 @@ def main_new(argv: List[str], lab: Optional[Path] = None) -> int:
     for line in steps:
         _say(line)
     return 0
+
+
+def _new_lab_details(args, lab) -> Tuple[str, str, str]:
+    """Choose the repository and commit for a new catalog."""
+    repository, ref, warning = args.lab_repo or "", args.lab_ref or "", ""
+    if args.local:
+        return repository, ref, warning
+    if not args.maintainers:
+        raise Usage("--maintainers is required: name the people or the team that own this catalog, for example "
+                    "--maintainers @acme/maintainers.")
+    repository = repository or _lab_origin(lab)
+    if not repository:
+        raise Usage("The Lab address could not be read. Give --lab-repo OWNER/REPO.")
+    if not ref:
+        ref = latest_release(lab)
+        if not ref:
+            ref = _lab_head(lab)
+            warning = (f"The Lab checkout has no release, so CI refuses its commit {ref[:7]} (SD11). Fetch its tags "
+                       "(git fetch --tags), then run catalog.py upgrade --lab-ref latest --write.")
+        elif problem := pin_problem(lab, ref, LEVEL):
+            raise Usage(problem)
+    return repository, ref, warning
 
 
 def _upgrade_arguments(argv: List[str]):
@@ -1100,18 +1181,8 @@ def main_upgrade(argv: List[str], lab: Optional[Path] = None) -> int:
         root = Path(args.dir)
         if not root.is_dir():
             raise Usage(f"{printable(args.dir)[:200]} is not a folder.")
-        ref = args.lab_ref or ""
-        if ref == "latest":
-            ref = latest_release(lab)
-            if not ref:
-                raise Usage(NO_RELEASE)
         tree = FolderTree(root)
-        if args.adopt and not ref and tree.entry(STANDARD) is None:
-            # a repository made by hand has no pin yet: it gets the latest release of the Lab this command runs from
-            ref = latest_release(lab)
-            if not ref:
-                raise Usage("--adopt: the Lab checkout that runs this has no release to pin. Fix: git fetch --tags, then run "
-                            "again.")
+        ref = _upgrade_ref(args, lab, tree)
         plan = upgrade_plan(tree, {"lab_ref": ref, "adopt": args.adopt, "with": args.with_,
                                    "maintainers": args.maintainers,
                                    "lab_repository": args.lab_repo or (_lab_origin(lab) if args.adopt else ""),
@@ -1149,3 +1220,20 @@ def main_upgrade(argv: List[str], lab: Optional[Path] = None) -> int:
     _say(f"Wrote {len(written)} files.")
     return 0
 
+
+
+
+def _upgrade_ref(args, lab, tree) -> str:
+    """Resolve either an explicit release pin or the first pin for an adopted catalog."""
+    ref = args.lab_ref or ""
+    if ref == "latest":
+        ref = latest_release(lab)
+        if not ref:
+            raise Usage(NO_RELEASE)
+    if args.adopt and not ref and tree.entry(STANDARD) is None:
+        # a repository made by hand has no pin yet: it gets the latest release of the Lab this command runs from
+        ref = latest_release(lab)
+        if not ref:
+            raise Usage("--adopt: the Lab checkout that runs this has no release to pin. Fix: git fetch --tags, then run "
+                        "again.")
+    return ref

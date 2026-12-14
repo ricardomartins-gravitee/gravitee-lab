@@ -801,7 +801,7 @@ class Scratch(Case):
         self.assertFalse([name for name in self.seen[0]["scratch"] if name.startswith("check-")])
         self.watch("docker-compose.yml")
         files.validate(UNIT, "docker-compose.yml", "services: {}\n")
-        self.assertEqual(tree(self.root).get(".docker-compose.yml.check.yml"), None)
+        self.assertIsNone(tree(self.root).get(".docker-compose.yml.check.yml"))
 
     def preview(self, path, content, *listed):
         """What Compose is given for a preview of a file while the on file lists these: (the -f arguments, the files of

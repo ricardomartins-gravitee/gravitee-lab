@@ -190,6 +190,26 @@ def current(project):
     lines = [line for line in text.split("\n") if line.strip() and not line.lstrip().startswith("#")]
     # The Lab UI writes `include:` and one line per entry: any other line is the user's
     own = bool(lines) and (lines[0].split("#")[0].strip() != "include:" or len(lines) != len(entries) + 1)
+    playgrounds, setups, explicit, broken, problems, unread, own = _on_entries(project, entries, own)
+    playground, locked = (playgrounds[0] if playgrounds else None), None
+    if own or len(playgrounds) > 1:
+        locked = LOCKED
+        problems.append({"file": paths.ON_FILE, "message": f"has your own changes: {OFF}"})
+    elif broken:
+        locked = f"{broken[0]} does not load"
+        problems += [{"file": paths.ON_FILE, "message": f"{path} does not load: {OFF}"} for path in broken]
+    problems += _copy_problems(project)
+    unset = _unset(project)
+    # Where an item runs when it is not this machine: {"<kind>:<id>": the kind of platform}
+    where = {f"{unit[0]}:{unit[1]}": kind for path, kind in compose.targets(paths.ON_FILE).items()
+             if (unit := paths.unit_of(path))}
+    return {"playground": playground, "explicit": sorted(explicit), "setups": sorted(setups),
+            "effective": sorted(_effective(project, playground, explicit)), "targets": where,
+            "missing": list(unset), "unset": unset, "problems": problems, "locked": locked, "unread": next(iter(unread), None),
+            "stamp": compose.digest(text)}
+
+
+def _on_entries(project, entries, own):
     playgrounds, setups, explicit, broken, problems, unread = [], [], set(), [], [], []
     for path in entries:
         kind, uid = paths.unit_of(path) or (None, None)
@@ -208,22 +228,7 @@ def current(project):
             unread.append(f"{path} does not load")
         else:
             own = True
-    playground, locked = (playgrounds[0] if playgrounds else None), None
-    if own or len(playgrounds) > 1:
-        locked = LOCKED
-        problems.append({"file": paths.ON_FILE, "message": f"has your own changes: {OFF}"})
-    elif broken:
-        locked = f"{broken[0]} does not load"
-        problems += [{"file": paths.ON_FILE, "message": f"{path} does not load: {OFF}"} for path in broken]
-    problems += _copy_problems(project)
-    unset = _unset(project)
-    # Where an item runs when it is not this machine: {"<kind>:<id>": the kind of platform}
-    where = {f"{unit[0]}:{unit[1]}": kind for path, kind in compose.targets(paths.ON_FILE).items()
-             if (unit := paths.unit_of(path))}
-    return {"playground": playground, "explicit": sorted(explicit), "setups": sorted(setups),
-            "effective": sorted(_effective(project, playground, explicit)), "targets": where,
-            "missing": list(unset), "unset": unset, "problems": problems, "locked": locked, "unread": next(iter(unread), None),
-            "stamp": compose.digest(text)}
+    return playgrounds, setups, explicit, broken, problems, unread, own
 
 
 def _named(project, file):
@@ -445,17 +450,23 @@ def switch_rows(project, to):
         found = saved_setting(project, version) or saved_setting(project, registry)
         if image in rows or not found:
             continue
-        words = found[1]
-        if version in to:
-            have = saved_setting(project, version)[0]
-            words += f" {have} → {to[version]}"
-            if _goes_back(have, to[version]):
-                back.add(image)
-        if registry in to:
-            words += f" from {images.registry_label(to[registry])}"
-        rows[image] = {**_row("version", image, words), "component": found[1], "to": to.get(version) or to.get(registry),
-                       "have": (saved_setting(project, version) if version in to else saved_setting(project, registry) or (None,))[0]}
+        rows[image], backward = _switch_row(project, to, image, version, registry, found)
+        if backward:
+            back.add(image)
     return [row for key, row in rows.items() if key not in back], [row for key, row in rows.items() if key in back]
+
+
+def _switch_row(project, to, image, version, registry, found):
+    words, backward = found[1], False
+    if version in to:
+        have = saved_setting(project, version)[0]
+        words += f" {have} → {to[version]}"
+        backward = _goes_back(have, to[version])
+    if registry in to:
+        words += f" from {images.registry_label(to[registry])}"
+    result = {**_row("version", image, words), "component": found[1], "to": to.get(version) or to.get(registry),
+                   "have": (saved_setting(project, version) if version in to else saved_setting(project, registry) or (None,))[0]}
+    return result, backward
 
 
 def _tested(have, tested):
@@ -545,14 +556,18 @@ def untested(project, unit, recorded=(), image_id=None):
         found = [{"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": version,
                   "goes_back": not variable.endswith("_REGISTRY") and _goes_back(saved[variable][0], version)}
                  for variable, version in latest.items() if saved[variable] and not _tested(saved[variable][0], version)]
-    for variable in asked:
-        if saved[variable] and variable not in (latest or {}) and not conform(saved[variable][0]) \
-                and not _listed(unit, variable, saved[variable][0]):
-            found.append({"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": None,
-                          "goes_back": False})
+    found.extend(_untested_minimums(asked, saved, latest, unit))
     if not found:
         return None
     return {"images": found, "to": {one["variable"]: one["tested"] for one in found if one["tested"]}}
+
+
+def _untested_minimums(asked, saved, latest, unit):
+    for variable in asked:
+        if saved[variable] and variable not in (latest or {}) and not conform(saved[variable][0]) \
+                and not _listed(unit, variable, saved[variable][0]):
+            yield {"variable": variable, "name": saved[variable][1], "have": saved[variable][0], "tested": None,
+                          "goes_back": False}
 
 
 def or_later(wanted):
@@ -590,7 +605,11 @@ def why_not(unit):
     nothing is against it. A unit that does not say (a hand-made one) has nothing against it."""
     reasons = (unit.get("blocked") or {}).get("reasons") or []
     needs = unit.get("needs_catalogs") or []
-    return str(reasons[0]) if reasons else need_line(needs[0]) if needs else None
+    if reasons:
+        return str(reasons[0])
+    if needs:
+        return need_line(needs[0])
+    return None
 
 
 def _unusable(project, kind, uid):
@@ -1080,50 +1099,31 @@ def plan(project, state, up, kind, uid, do, fresh=False, behind=frozenset(), pla
     a stop removes what goes by name and restarts the core services it changed. What was stopped on purpose, or started
     outside the Lab UI, is left as it is."""
     remote, given = do == "start" and bool(place), project
+    place = place if remote else None
+    gateway = place["gateway"] if remote else None
     if remote:
-        project = _remote_view(project, kind, uid, place["gateway"])
+        project = _remote_view(project, kind, uid, gateway)
     else:
         project = _on_their_platforms(project, state)
     unit = lookup(project, kind, uid)
     users = _users(project, state, unit) if (kind, do) == ("setup", "stop") else {}
     playground, explicit = _after(project, state, kind, unit, do, set(users))
-    if remote and (kind, uid) != ("addon", place["gateway"]):
-        explicit = explicit | {place["gateway"]}
+    if remote and (kind, uid) != ("addon", gateway):
+        explicit = explicit | {gateway}
     was, before, effective = state["playground"], set(state["effective"]), _effective(project, playground, explicit)
     changed = {was, playground} - {None} if playground != was else set()   # the playgrounds that come or go
-    leaving = uid if (kind, do) == ("playground", "stop") else was if was in changed else None
+    leaving = _leaving_playground(kind, uid, do, was, changed)
     going = sorted((before - effective) | _strays(project, state, up, kind, unit, do))
     leaves = bool(leaving) and _runs(project, up, project["playgrounds"][leaving])
-    restarts = _restarts(project, up, before ^ effective, changed)
-    gateway = project["addons"][place["gateway"]] if remote else None
-    swap = remote and gateway["id"] in up["addons"] and not place.get("here")
-    if do == "start":
-        named = {row["id"] for row in restarts} | set(gateway["services"] if swap else ())
-        later = set(_late(project, kind, unit, behind))
-        later |= set() if remote else _brought_back(given, project, state, up, kind, uid)
-        restarts = sorted(restarts + [_service_row(project, name) for name in sorted(later) if name not in named],
-                          key=lambda row: row["id"])
-        if swap:   # made again with this place's token, as one row
-            restarts.insert(0, _row("addon", gateway["id"], gateway["name"]))
-    # A playground on images older than it asks: its start goes to the versions it was tested with first (`switch`), and what runs on
-    # those images is made again with it
-    to = switch(project, unit, switching) if (kind, do) == ("playground", "start") and not remote else None
-    if to:
-        named = {row["id"] for row in restarts}
-        restarts = sorted(restarts + [_service_row(project, name) for name in images.changing(project, to)
-                                      if name in up["services"] and name not in named], key=lambda row: row["id"])
+    restarts, swap, to = _planned_restarts(project, given, state, up, kind, uid, unit, do,
+                                            before ^ effective, changed, behind, place, switching)
     fresh = fresh and (kind, do) == ("playground", "start")
-    starts, start = _starts(project, up, kind, unit, playground, effective, restarts, fresh and not remote,
-                            place["gateway"] if remote and kind != "playground" else None, behind) \
-        if do == "start" else ([], sorted(row["id"] for row in restarts))
-    stops = (_apps_row(project, leaving) if leaves else []) + _addon_rows(project, set(going) & up["addons"])
-    turns_off = (_apps_row(project, leaving) if not leaves else []) + _addon_rows(project, set(going) - up["addons"])
+    starts, start = _planned_starts(project, up, kind, unit, do, playground, effective, restarts, fresh, behind, place)
+    stops, turns_off = _stopped_rows(project, up, leaving, leaves, going)
     itself = _itself(project, state, kind, uid, unit, do)
-    targets = _where_it_runs(project, kind, uid, do, place if remote else None)
-    departing = {("addon", aid) for aid in going} | ({("playground", leaving)} if leaving else set())
-    blocked = _blocked(project, state, kind, unit, do, place["gateway"] if remote else None, up, departing)
-    if not blocked and (kind, do) == ("setup", "stop") and not (stops or turns_off):
-        blocked = _kept_by(users) if users else f"{unit['name']} is off"
+    targets = _where_it_runs(project, kind, uid, do, place)
+    blocked = _plan_blocked(project, state, up, kind, unit, do, gateway,
+                            going, leaving, users, stops or turns_off)
     return {"do": do, "kind": kind, "id": uid, "label": _label(project, state, up, kind, unit, do),
             "starts": starts, "stops": stops, "turns_off": turns_off,
             "keeps": _data_row(project, leaving) + _addon_rows(project, users),
@@ -1131,9 +1131,75 @@ def plan(project, state, up, kind, uid, do, fresh=False, behind=frozenset(), pla
             "services": {"remove": _removed(project, up, leaving, going), "start": start},
             "blocked": blocked, "itself": itself, "fresh": fresh,
             "playground": playground, "explicit": sorted(explicit), "targets": targets, "stamp": state.get("stamp"),
-            **(_place_rows(place, (kind, uid) == ("addon", place["gateway"]), swap) if remote else {}),
-            **(_from(unit) if do == "start" else {}),
-            **(_switch_parts(project, to) if to else {})}
+            **_plan_details(project, kind, uid, unit, do, place, swap, to)}
+
+
+def _planned_starts(project, up, kind, unit, do, playground, effective, restarts, fresh, behind, place):
+    if do != "start":
+        return [], sorted(row["id"] for row in restarts)
+    gateway = place["gateway"] if place and kind != "playground" else None
+    return _starts(project, up, kind, unit, playground, effective, restarts, fresh and not place, gateway, behind)
+
+
+def _plan_details(project, kind, uid, unit, do, place, swap, to):
+    details = _place_rows(place, (kind, uid) == ("addon", place["gateway"]), swap) if place else {}
+    if do == "start":
+        details.update(_from(unit))
+    if to:
+        details.update(_switch_parts(project, to))
+    return details
+
+
+def _leaving_playground(kind, uid, do, was, changed):
+    if (kind, do) == ("playground", "stop"):
+        return uid
+    return was if was in changed else None
+
+
+def _planned_restarts(project, given, state, up, kind, uid, unit, do, changed_addons, changed, behind, place, switching):
+    """Collect restarts due to a changed unit, a gateway swap, unsaved runtime state or an image switch."""
+    restarts = _restarts(project, up, changed_addons, changed)
+    gateway = project["addons"][place["gateway"]] if place else None
+    swap = bool(place) and gateway["id"] in up["addons"] and not place.get("here")
+    if do == "start":
+        restarts = _restart_started(project, given, state, up, kind, uid, unit, behind, place, gateway, swap, restarts)
+    to = switch(project, unit, switching) if (kind, do) == ("playground", "start") and not place else None
+    if to:
+        changed_images = set(images.changing(project, to)) & set(up["services"])
+        restarts = _append_restarts(project, restarts, changed_images)
+    return restarts, swap, to
+
+
+def _restart_started(project, given, state, up, kind, uid, unit, behind, place, gateway, swap, restarts):
+    later = set(_late(project, kind, unit, behind))
+    if not place:
+        later.update(_brought_back(given, project, state, up, kind, uid))
+    if swap:
+        later.difference_update(gateway["services"])
+    restarts = _append_restarts(project, restarts, later)
+    if swap:
+        restarts.insert(0, _row("addon", gateway["id"], gateway["name"]))
+    return restarts
+
+
+def _append_restarts(project, restarts, names):
+    already = {row["id"] for row in restarts}
+    return sorted(restarts + [_service_row(project, name) for name in sorted(names) if name not in already],
+                  key=lambda row: row["id"])
+
+
+def _stopped_rows(project, up, leaving, leaves, going):
+    stops = (_apps_row(project, leaving) if leaves else []) + _addon_rows(project, set(going) & up["addons"])
+    turns_off = (_apps_row(project, leaving) if not leaves else []) + _addon_rows(project, set(going) - up["addons"])
+    return stops, turns_off
+
+
+def _plan_blocked(project, state, up, kind, unit, do, gateway, going, leaving, users, has_changes):
+    departing = {("addon", aid) for aid in going} | ({("playground", leaving)} if leaving else set())
+    blocked = _blocked(project, state, kind, unit, do, gateway, up, departing)
+    if not blocked and (kind, do) == ("setup", "stop") and not has_changes:
+        blocked = _kept_by(users) if users else f"{unit['name']} is off"
+    return blocked
 
 
 def asks(plan):
@@ -1285,12 +1351,7 @@ def write(playground, explicit, targets=None, names=None, blocked=None, since=No
         raise RuntimeError(CHANGED)
     files = [paths.unit_file("playground", playground)] if playground else []
     files += [paths.unit_file("addon", aid) for aid in sorted(set(explicit))]
-    if blocked:
-        there = set(compose.includes(paths.ON_FILE))
-        for file in files:
-            if file in blocked and file not in there:
-                # No project here: the unit is named by its id
-                raise RuntimeError(f"{_named({}, file)} is blocked: {blocked[file]}")
+    _refuse_blocked_additions(files, blocked)
     target = paths.ROOT / paths.ON_FILE
     target.parent.mkdir(exist_ok=True)
     kept = compose.targets(paths.ON_FILE)
@@ -1305,6 +1366,15 @@ def write(playground, explicit, targets=None, names=None, blocked=None, since=No
         copy = compose.write_target(file, kind, (names or {}).get(kind) or old)
         lines.append(f'  - {{path: "{copy}", project_directory: "{os.path.dirname(file)}"}}\n')
     paths.write_atomic(target, "include:\n" + "".join(lines) if lines else "")
+
+
+def _refuse_blocked_additions(files, blocked):
+    if blocked:
+        there = set(compose.includes(paths.ON_FILE))
+        for file in files:
+            if file in blocked and file not in there:
+                # No project here: the unit is named by its id
+                raise RuntimeError(f"{_named({}, file)} is blocked: {blocked[file]}")
 
 
 def prepare():
@@ -1352,8 +1422,8 @@ def _folders(roots):
 
 
 def _make(root, parts):
-    """Makes the folders `parts` below `root`, one at a time, as the user with mode 0755. A part that is a link, or a file,
-    ends it, and nothing is replaced: what is made is below `root` and nowhere else. Answers the folders made."""
+    """Makes the folders `parts` below `root`, one at a time, with mode 0755 limited by the user's umask. A link or a file ends it,
+    and nothing is replaced. Answers the folders made."""
     here, made = root, []
     for part in parts:
         here = os.path.join(here, part)
@@ -1362,7 +1432,6 @@ def _make(root, parts):
         except FileNotFoundError:
             try:
                 os.mkdir(here, 0o755)
-                os.chmod(here, 0o755)   # whatever the umask took
             except (OSError, ValueError):
                 return made
             made.append(here)
@@ -1392,22 +1461,35 @@ def make_binds(project, plan):
     except (compose.ComposeError, ValueError):
         return []
     roots = _folders([os.path.normpath(paths.ROOT / paths.unit_folder(*node)) for node in nodes])
-    made = []
+    volumes = _planned_bind_volumes(config)
+    ranked = sorted(roots, key=len, reverse=True)
+    return [path for volume in volumes for path in _make_bind_source(volume, ranked)]
+
+
+def _planned_bind_volumes(config):
     for service in (config.get("services") or {}).values():
         for volume in (service or {}).get("volumes") or ():
-            if not isinstance(volume, dict) or volume.get("type") != "bind" or not isinstance(volume.get("source"), str):
-                continue
-            if ((volume.get("bind") or {}).get("create_host_path")) is False:
-                continue
-            source = os.path.normpath(volume["source"])
-            for root in sorted(roots, key=len, reverse=True):
-                parts = os.path.relpath(source, root).split(os.sep) if source.startswith(root + os.sep) else None
-                if parts and not os.path.splitext(parts[-1])[1]:
-                    made += _make(root, parts)
-                    break
-                if parts:
-                    break
-    return made
+            if _can_make_bind(volume):
+                yield volume
+
+
+def _can_make_bind(volume):
+    if not isinstance(volume, dict) or volume.get("type") != "bind" or not isinstance(volume.get("source"), str):
+        return False
+    if ((volume.get("bind") or {}).get("create_host_path")) is False:
+        return False
+    return True
+
+
+def _make_bind_source(volume, roots):
+    source = os.path.normpath(volume["source"])
+    for root in roots:
+        parts = os.path.relpath(source, root).split(os.sep) if source.startswith(root + os.sep) else None
+        if parts and not os.path.splitext(parts[-1])[1]:
+            return _make(root, parts)
+        if parts:
+            return []
+    return []
 
 
 def _removal(names):

@@ -99,7 +99,7 @@ class Base(Case):
     def state(self, ns):
         return self.row(ns)["state"]["key"]
 
-    def digest(self):
+    def _digest(self):
         """The files of the installed partner catalog, to see that nothing moved."""
         base = self.root / ".lab" / "catalogs" / "partner"
         return {str(path.relative_to(base)): path.read_bytes() for path in sorted(base.rglob("*")) if path.is_file()}
@@ -193,9 +193,9 @@ class Seam(Base):
         self.remotes[ns] = done.remote
         return done
 
-    def job_running(self):
+    def _job_running(self):
         job = jobs.Job("Start Ledger", [["true"]], key="addon:x", verb="start")
-        jobs.JOBS.jobs.append(job)
+        jobs.JOBS.history.append(job)
         jobs.JOBS.current = job
         return job
 
@@ -494,7 +494,7 @@ class Holds(Seam):
         self.installed("partner")
         registry.set_lock("partner", previous="c" * 40)
         self.assertEqual(self.row("partner")["held"], {"update": "", "remove": "", "undo": ""})
-        job = self.job_running()
+        job = self._job_running()
         self.assertEqual(self.row("partner")["held"], {"update": "Wait for Start Ledger", "remove": "Wait for Start Ledger",
                                                        "undo": "Wait for Start Ledger"})
         job.done = True
@@ -1724,9 +1724,9 @@ class Updating(Partner):
 
     def test_a_plan_changes_nothing_on_disk_but_the_staged_candidate(self):
         self.news()
-        before = (self.digest(), registry.lock_of("partner"))
+        before = (self._digest(), registry.lock_of("partner"))
         self.plan()
-        self.assertEqual((self.digest(), registry.lock_of("partner")), before)
+        self.assertEqual((self._digest(), registry.lock_of("partner")), before)
         self.assertTrue((self.root / ".lab" / "catalogs" / ".stage-partner").is_dir())
 
     def test_nothing_to_apply_is_up_to_date_and_so_is_a_version_that_changes_nothing_installable(self):
@@ -1795,7 +1795,7 @@ class Updating(Partner):
     def test_a_job_that_runs_holds_the_plan_and_the_apply_is_job_running_and_the_ticket_is_kept(self):
         self.news()
         self.plan()
-        job = self.job_running()
+        job = self._job_running()
         self.assertEqual(self.plan()["held"], "Wait for Start Ledger")
         ticket = next(iter(service.TICKETS))
         self.assertEqual(lines_of(self.refusal(lambda: service.update("partner", ticket=ticket))),
@@ -2068,7 +2068,7 @@ class GoingBack(Partner):
 
     def test_going_back_to_a_version_written_for_a_level_this_lab_no_longer_reads_is_refused_as_an_update_is(self):
         # The Lab moved on since: the version the person left is "Written for an older Gravitee Lab", and going back to it is not offered
-        before = (registry.lock_of("partner"), self.digest())
+        before = (registry.lock_of("partner"), self._digest())
         self.patch(understood, "levels", lambda: {"contract": 2, "contract_min": 2})
         for listed, line in ((False, "Written for an older Gravitee Lab. Ask its owners to update it."),
                              (True, "The catalog is not ready for this version of the Lab. Try again later.")):
@@ -2079,7 +2079,7 @@ class GoingBack(Partner):
             self.assertEqual(lines_of(raised.exception), ("lab_old", 400, line))
             self.assertFalse((self.root / ".lab" / "catalogs" / ".stage-partner").exists(), "what was refused is not left to install")
             self.assertEqual(service.TICKETS, {})
-        self.assertEqual((registry.lock_of("partner"), self.digest()), before, "nothing moved")
+        self.assertEqual((registry.lock_of("partner"), self._digest()), before, "nothing moved")
         self.patch(understood, "levels", lambda: {"contract": 2, "contract_min": 1})
         self.assertEqual(service.undo("partner", check=True)["to"], self.first[:7], "a Lab that still reads it goes back")
 
@@ -2238,7 +2238,7 @@ class Removing(Seam):
         self.assertEqual(service.remove("partner", check=True)["held"], "Turn off Ledger first")
 
     def test_a_job_that_runs_holds_it_and_the_request_is_job_running(self):
-        self.job_running()
+        self._job_running()
         self.assertEqual(service.remove("partner", check=True)["held"], "Wait for Start Ledger")
         self.assertEqual(lines_of(self.refusal(lambda: service.remove("partner", keep_settings=True))),
                          ("job_running", 409, "Wait for Start Ledger."))
@@ -2364,7 +2364,7 @@ class Repairing(Seam):
         self.assertEqual(seen, {"lock": False})
 
     def test_a_job_that_runs_a_working_copy_a_folder_and_a_catalog_with_nothing_installed_refuse_it(self):
-        job = self.job_running()
+        job = self._job_running()
         self.assertEqual(lines_of(self.refusal(lambda: service.repair("partner"))), ("job_running", 409, "Wait for Start Ledger."))
         job.done = True
         fixtures.install(self, "lab-old", kind="folder", store=True)
@@ -2463,7 +2463,7 @@ class Patience(Seam):
         thread = threading.Thread(target=hold)
         thread.start()
         taken.wait(5)
-        self.assertEqual(service.set_auto("partner", False)["catalog"]["auto"], False)
+        self.assertIs(service.set_auto("partner", False)["catalog"]["auto"], False)
         thread.join(5)
 
 
@@ -2650,7 +2650,7 @@ class Planning(Real):
 
     def test_a_version_written_for_a_lab_this_one_cannot_read_is_refused_by_the_update_as_the_add_refuses_it(self):
         remote = self.added()
-        before = (registry.lock_of("partner"), self.digest())
+        before = (registry.lock_of("partner"), self._digest())
         text = (self.root / ".lab" / "catalogs" / "partner" / "catalog.yml").read_text(encoding="utf-8")
         # The level spelled with an anchor: the reading that picks a version is unsure of it and takes it for readable
         remote.commit({"catalog.yml": text.replace("  lab: 1\n", "  lab: &level 99\n").replace("version: 2.0.0", "version: 3.0.0")},
@@ -2660,7 +2660,7 @@ class Planning(Real):
                                                                                                  "This catalog needs a newer Gravitee Lab. Run make update, then add it again."))
         self.assertFalse((self.root / ".lab" / "catalogs" / ".stage-partner").exists(), "what was refused is not left to install")
         self.assertEqual(service.TICKETS, {})
-        self.assertEqual(self.digest(), before[1])
+        self.assertEqual(self._digest(), before[1])
         held = registry.lock_of("partner")
         self.assertEqual((held["pin"], held["version"], held["lab"]), (before[0]["pin"], "2.0.0", 1))
 

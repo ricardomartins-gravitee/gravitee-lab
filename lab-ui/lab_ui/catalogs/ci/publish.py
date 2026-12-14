@@ -59,6 +59,8 @@ from . import (Unavailable, Usage, build, conclude, docker_ready, entry, json_li
                refusals, run_docker, tail, write_outputs, write_summary)
 from .smoke import needs_settings
 
+CATALOG_MANIFEST = "catalog.yml"
+
 CHECK = settings.REQUIRED_CHECK      # Catalog CI result
 CHECK_APP = settings.ACTIONS_APP_ID  # the integration id of GitHub Actions: a check run of another app does not count
 WORKFLOW = "publish.yml"
@@ -72,7 +74,7 @@ TAG = re.compile(r"refs/tags/(v[^\s]{1,100})")
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}")
 # What a record holds, which release-notes reads back
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-IMAGE = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+")
+IMAGE = re.compile(r"[a-z0-9.-]+(?::\d+)?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)
 LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,63}")
 HOST = "ghcr.io"
 SOURCE = "org.opencontainers.image.source"
@@ -80,7 +82,7 @@ REVISION = "org.opencontainers.image.revision"
 VERSION_LABEL = "org.opencontainers.image.version"
 LICENSE_LABEL = "org.opencontainers.image.licenses"
 MAX_IMAGES = 500
-CONTROL = ("catalog.yml", ".github/standard.json")   # what changes the labels and the platforms of every image
+CONTROL = (CATALOG_MANIFEST, ".github/standard.json")   # what changes the labels and the platforms of every image
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -135,7 +137,11 @@ def is_ancestor(root: str, ancestor: str, descendant: str) -> Optional[bool]:
         done = git(root, "merge-base", "--is-ancestor", ancestor, descendant)
     except (gitx.CatalogError, gitx.OutputLimit):
         return None
-    return True if done.code == 0 else False if done.code == 1 else None
+    if done.code == 0:
+        return True
+    if done.code == 1:
+        return False
+    return None
 
 
 def head_commit(root: str, sha: str) -> Optional[trees.Commit]:
@@ -202,10 +208,17 @@ def wait_for_check(repository: str, sha: str, call: Callable, sleep: Callable, c
             if reply.code != 200:
                 raise Unavailable("GitHub did not answer when it was asked for the checks of " + sha[:7])
             return False   # still not done, or never started, after the whole time: not passed
-        print(f"Waiting for {CHECK} on {sha[:7]}: "
-              + ("it has not started" if found is None and reply.code == 200 else
-                 "GitHub did not answer" if reply.code != 200 else str(found.get("status") or "queued")), file=out, flush=True)
+        status = _check_status(reply, found)
+        print(f"Waiting for {CHECK} on {sha[:7]}: {status}", file=out, flush=True)
         sleep(interval)
+
+
+def _check_status(reply, found):
+    if reply.code != 200:
+        return "GitHub did not answer"
+    if found is None:
+        return "it has not started"
+    return str(found.get("status") or "queued")
 
 
 def last_successful_run(repository: str, call: Callable) -> Tuple[Optional[str], str]:
@@ -342,7 +355,7 @@ def tag_gates(root: str, meta: dict, ref: Ref, sha: str) -> List[Problem]:
     problems: List[Problem] = []
     have = meta.get("version", "")
     if have != ref.version or not releases.VERSION.fullmatch(ref.version):
-        problems.append(problem("PB01", "catalog.yml", a=report.printable(have or "none"), b=report.printable(ref.version)))
+        problems.append(problem("PB01", CATALOG_MANIFEST, a=report.printable(have or "none"), b=report.printable(ref.version)))
     on_main = is_ancestor(root, sha, "origin/main")
     if on_main is not True:
         problems.append(problem("PB02", tag=report.printable(ref.ref.rsplit("/", 1)[-1])))
@@ -353,41 +366,21 @@ def prefix_gate(meta: dict, repository: str) -> List[Problem]:
     """PB05: `images` is `ghcr.io/<repository>` in lower case."""
     wanted = f"{HOST}/{repository.lower()}"
     have = meta.get("images", "")
-    return [] if have == wanted else [problem("PB05", "catalog.yml", x=report.printable(have or "none"), y=wanted)]
+    return [] if have == wanted else [problem("PB05", CATALOG_MANIFEST, x=report.printable(have or "none"), y=wanted)]
 
 
 def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams: dict, out) -> PlanResult:
     """The gates and the images of one run."""
     tree = trees.FolderTree(root)
-    meta = catalog_meta(tree.text("catalog.yml") or "")
+    meta = catalog_meta(tree.text(CATALOG_MANIFEST) or "")
     prefix = meta.get("images", "")
     notes: List[str] = []
     problems: List[Problem] = []
     sleep, clock = seams.get("sleep") or time.sleep, seams.get("clock") or time.monotonic
     call = seams.get("gh") or settings.Gh()
-    previous: Optional[str] = None
-    why = ""
-    if ref.kind == "tag":
-        problems += tag_gates(root, meta, ref, sha)
-        if prefix:
-            problems += prefix_gate(meta, repository)
-        if problems:
-            return PlanResult([], problems, notes)
-    else:
-        if not prefix:
-            return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"])
-        problems += prefix_gate(meta, repository)
-        commit = head_commit(root, sha)
-        if commit is not None and carries_tool_credit(commit):
-            problems.append(problem("PB08", sha7=sha[:7]))
-        if problems:
-            return PlanResult([], problems, notes)
-        previous, why = last_successful_run(repository, call)
-        if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
-            # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
-            # commit, and publishing it again would move `latest` back to an old build
-            return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
-                                       "again"])
+    stopped, previous, why = _publishing_gates(root, meta, prefix, ref, sha, repository, call)
+    if stopped is not None:
+        return stopped
     if not wait_for_check(repository, sha, call, sleep, clock, out, seams.get("interval", POLL), seams.get("limit", LIMIT)):
         return PlanResult([], [problem("PB03", sha7=sha[:7])], notes)
     if not prefix:   # (a tag of a catalog that publishes no image still has its release)
@@ -402,6 +395,42 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
         return PlanResult(names, [], notes + ["a tag publishes every image"])
     if event == "workflow_dispatch":
         return PlanResult(names, [], notes + ["a manual run publishes every image"])
+    return _changed_images(root, sha, collected.images, names, notes, previous, why)
+
+
+def _publishing_gates(root, meta, prefix, ref, sha, repository, call):
+    if ref.kind == "tag":
+        problems = _tag_problems(root, meta, prefix, ref, sha, repository)
+        return (PlanResult([], problems, []) if problems else None), None, ""
+    return _main_publishing_gates(root, meta, prefix, sha, repository, call)
+
+
+def _tag_problems(root, meta, prefix, ref, sha, repository):
+    problems = tag_gates(root, meta, ref, sha)
+    if prefix:
+        problems += prefix_gate(meta, repository)
+    return problems
+
+
+def _main_publishing_gates(root, meta, prefix, sha, repository, call):
+    if not prefix:
+        return PlanResult([], [], ["catalog.yml names no registry in images, so nothing is published"]), None, ""
+    problems = prefix_gate(meta, repository)
+    commit = head_commit(root, sha)
+    if commit is not None and carries_tool_credit(commit):
+        problems.append(problem("PB08", sha7=sha[:7]))
+    if problems:
+        return PlanResult([], problems, []), None, ""
+    previous, why = last_successful_run(repository, call)
+    if previous is not None and previous != sha and is_ancestor(root, sha, previous) is True:
+        # A re-run of an old run, or a run that waited behind newer ones: what a run that came after it published includes this
+        # commit, and publishing it again would move `latest` back to an old build
+        return PlanResult([], [], [f"a run that succeeded after {sha[:7]} ({previous[:7]}) has published it: nothing is published "
+                                   "again"]), None, ""
+    return None, previous, why
+
+
+def _changed_images(root, sha, images, names, notes, previous, why):
     base = None
     if previous is not None:
         if is_ancestor(root, previous, sha) is True:
@@ -417,7 +446,7 @@ def make_plan(root: str, ref: Ref, sha: str, repository: str, event: str, seams:
         return PlanResult(names, [], notes + [f"{', '.join(path for path in changed if path in CONTROL)} changed since "
                                               f"{base[:7]}: every image is built"])
     places = touched_places(changed)
-    chosen = [each.name for each in collected.images if affected(each, changed, places)]
+    chosen = [each.name for each in images if affected(each, changed, places)]
     return PlanResult(chosen, [], notes + [f"{len(chosen)} of {len(names)} images have build files that changed since the last "
                                            f"successful run ({base[:7]})"])
 
@@ -426,6 +455,18 @@ def booleans(text: str) -> bool:
     if text not in ("true", "false"):
         raise Usage("--private is true or false")
     return text == "true"
+
+
+def _show_plan(result, ref, sha, ci, out):
+    out.write(f"Publish plan for {report.printable(ref.ref)} at {sha[:7]}\n")
+    out.write("".join(f"{report.printable(note)}\n" for note in result.notes))
+    out.write(f"Images: {len(result.images)}\n" + "".join(f"  {report.printable(name)}\n" for name in result.images))
+    if result.problems:
+        out.write(report.render(result.problems, "github" if ci else "text"))
+    if ci:
+        write_summary("### What to publish\n\n" + "\n".join(f"- {note}" for note in result.notes) + "\n\n"
+                      + ("".join(f"- `{name.replace('`', '')}`\n" for name in result.images) or "No image to publish.\n")
+                      + ("\n" + report.summary(result.problems, "catalog.py check") if result.problems else ""))
 
 
 @entry
@@ -448,15 +489,7 @@ def plan_main(argv, out, err, **seams) -> int:
     except (gitx.CatalogError, gitx.OutputLimit) as error:
         raise Unavailable("git could not be run: " + report.printable(getattr(error, "message", None) or str(error))) from None
     failed = [each for each in result.problems if each.severity == ERROR]
-    out.write(f"Publish plan for {report.printable(ref.ref)} at {sha[:7]}\n")
-    out.write("".join(f"{report.printable(note)}\n" for note in result.notes))
-    out.write(f"Images: {len(result.images)}\n" + "".join(f"  {report.printable(name)}\n" for name in result.images))
-    if result.problems:
-        out.write(report.render(result.problems, "github" if args.ci else "text"))
-    if args.ci:
-        write_summary("### What to publish\n\n" + "\n".join(f"- {note}" for note in result.notes) + "\n\n"
-                      + ("".join(f"- `{name.replace('`', '')}`\n" for name in result.images) or "No image to publish.\n")
-                      + ("\n" + report.summary(result.problems, "catalog.py check") if result.problems else ""))
+    _show_plan(result, ref, sha, args.ci, out)
     if failed:
         return 1
     if args.github_output:
@@ -595,31 +628,21 @@ def main(argv, out, err, **seams) -> int:
     root = os.path.abspath(args.path)
     wanted = named(args.images)
     tree = trees.FolderTree(root)
-    meta = catalog_meta(tree.text("catalog.yml") or "")
+    meta = catalog_meta(tree.text(CATALOG_MANIFEST) or "")
     prefix = meta.get("images", "")
     if not prefix and wanted:
         raise Usage("catalog.yml names no registry in images, so there is nothing to publish to")
     owner = repository_of(prefix) or ""
     problems: List[Problem] = []
     if prefix and not owner:
-        problems.append(problem("PB05", "catalog.yml", x=report.printable(prefix), y=f"{HOST}/<owner>/<repository>"))
-    if ref.kind == "tag":
-        if not releases.VERSION.fullmatch(ref.version):
-            raise Usage(f"{report.printable(ref.ref)} is not a version tag: vX.Y.Z")
+        problems.append(problem("PB05", CATALOG_MANIFEST, x=report.printable(prefix), y=f"{HOST}/<owner>/<repository>"))
+    if ref.kind == "tag" and not releases.VERSION.fullmatch(ref.version):
+        raise Usage(f"{report.printable(ref.ref)} is not a version tag: vX.Y.Z")
     platforms, standard = platforms_of(tree)
     problems += standard
     if problems:
         return finish(problems, [], args, out)
-    collected = collect(root, prefix, seams.get("lab")) if wanted else Collected([], [], [])
-    problems += collected.problems
-    by_name = {each.name: each for each in collected.images}
-    missing = [name for name in wanted if name not in by_name]
-    if missing:
-        raise Usage(f"the plan named {report.printable(missing[0])}, which this tree does not build as an image")
-    chosen = [by_name[name] for name in wanted]
-    for image in chosen:
-        if image.remote and any(each.partition("=")[0] == LICENSE_LABEL for each in image.labels):
-            problems.append(problem("PB06", image.path, image=image.name))
+    chosen, problems = _chosen_images(root, prefix, wanted, seams.get("lab"))
     if problems:
         return finish(problems, [], args, out)
     url = f"https://github.com/{owner}"
@@ -632,11 +655,29 @@ def main(argv, out, err, **seams) -> int:
         docker_ready(runner)
         outcome = publish_all(chosen, ref, sha, url, license_, platforms, runner, seams.get("sleep") or time.sleep, out)
         records = outcome.records
+    _write_publish_records(args, records)
+    return finish(outcome.problems, records, args, out, logs=outcome.logs)
+
+
+def _write_publish_records(args, records):
     paths.write_atomic(Path(os.path.abspath(args.records)), records_text(records))
     if args.github_output:
         write_outputs({"records": json_line([{"digest": each.digest, "name": each.name} for each in
                                              sorted(records, key=lambda one: one.name)])})
-    return finish(outcome.problems, records, args, out, logs=outcome.logs)
+
+
+def _chosen_images(root, prefix, wanted, lab):
+    collected = collect(root, prefix, lab) if wanted else Collected([], [], [])
+    problems = list(collected.problems)
+    by_name = {each.name: each for each in collected.images}
+    missing = [name for name in wanted if name not in by_name]
+    if missing:
+        raise Usage(f"the plan named {report.printable(missing[0])}, which this tree does not build as an image")
+    chosen = [by_name[name] for name in wanted]
+    for image in chosen:
+        if image.remote and any(each.partition("=")[0] == LICENSE_LABEL for each in image.labels):
+            problems.append(problem("PB06", image.path, image=image.name))
+    return chosen, problems
 
 
 class Done(NamedTuple):
@@ -669,15 +710,8 @@ def publish_all(images: Sequence[Image], ref: Ref, sha: str, url: str, license_:
     logs: List[str] = []
     for image in images:
         tags = tags_for(ref, sha)
-        if ref.kind == "tag":
-            existing = inspect(f"{image.name}:{ref.version}", runner)
-            if existing is not None:
-                if existing.revision == sha or (existing.revision is None and from_this_commit(image.name, sha, existing, runner)):
-                    records.append(Record(image.name, existing.digest, tuple(tags), tuple(platforms)))
-                    print(f"{image.name}:{ref.version} is there already, from this commit: not built again", file=out)
-                else:
-                    problems.append(problem("PB04", image.path, image=image.name, version=ref.version))
-                continue
+        if _held_tag(image, ref, sha, runner, tags, platforms, records, problems, out):
+            continue
         cmd = publish_command(image, tags, labels_for(image, ref, sha, url, license_), platforms)
         spec = build.Spec(image.unit, image.service, image.name, cmd, image.path, image.context)
         _, failed, lines = build.build_all([spec], runner, sleep)
@@ -692,6 +726,21 @@ def publish_all(images: Sequence[Image], ref: Ref, sha: str, url: str, license_:
         records.append(Record(image.name, pushed.digest, tuple(tags), tuple(platforms)))
         print(f"{image.name} {pushed.digest}", file=out)
     return Done(problems, logs, records)
+
+
+def _held_tag(image, ref, sha, runner, tags, platforms, records, problems, out):
+    """Keep a published version immutable and use its digest when it already matches."""
+    if ref.kind != "tag":
+        return False
+    existing = inspect(f"{image.name}:{ref.version}", runner)
+    if existing is not None:
+        if existing.revision == sha or (existing.revision is None and from_this_commit(image.name, sha, existing, runner)):
+            records.append(Record(image.name, existing.digest, tuple(tags), tuple(platforms)))
+            print(f"{image.name}:{ref.version} is there already, from this commit: not built again", file=out)
+        else:
+            problems.append(problem("PB04", image.path, image=image.name, version=ref.version))
+        return True
+    return False
 
 
 def finish(problems: List[Problem], records: Sequence[Record], args, out, logs: Sequence[str] = ()) -> int:

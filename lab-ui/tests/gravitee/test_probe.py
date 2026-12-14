@@ -174,8 +174,8 @@ class Probe(Case):
     def test_an_error_page_is_a_page_but_a_proxy_that_has_nothing_behind_it_is_not_a_ui_that_answers(self):
         self.assertTrue(self.look("/missing")["answers"])
         for path in ("/proxy", "/down"):
-            self.assertEqual(self.look(path)["answers"], False, path)
-            self.assertEqual(self.look(path)["frameable"], False, path)
+            self.assertIs(self.look(path)["answers"], False, path)
+            self.assertIs(self.look(path)["frameable"], False, path)
 
     def test_a_ui_that_is_not_there_does_not_answer(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Ui)
@@ -219,7 +219,7 @@ class Probe(Case):
         self.patch(Ui, "ANSWERS", {**Ui.ANSWERS, "/ftp": (302, {"Location": f"ftp://127.0.0.1:{port}/hit"}),
                                    "/gopher": (302, {"Location": f"gopher://127.0.0.1:{port}/hit"})})
         for path in ("/ftp", "/gopher"):
-            self.assertEqual(self.look(path)["answers"], False, path)
+            self.assertIs(self.look(path)["answers"], False, path)
         self.assertEqual(Ui.hits, ["/ftp", "/gopher"])
 
     def test_a_redirect_to_an_address_that_is_not_one_does_not_answer(self):
@@ -237,8 +237,8 @@ class Probe(Case):
         self.assertEqual(Ui.hits, ["/elsewhere", "/local", "/deny"])
 
     def test_what_is_not_a_web_address_is_not_asked(self):
-        self.assertEqual(probe.look("file:///etc/passwd", PAGE)["answers"], False)
-        self.assertEqual(probe.look("ftp://localhost/", PAGE)["answers"], False)
+        self.assertIs(probe.look("file:///etc/passwd", PAGE)["answers"], False)
+        self.assertIs(probe.look("ftp://localhost/", PAGE)["answers"], False)
         self.assertEqual(probe.look("http://a..b:8080/", PAGE), {"answers": False, "frameable": False,
                                                                 "reason": "Sends the page to what is no web address"})
 

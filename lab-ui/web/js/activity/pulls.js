@@ -18,14 +18,22 @@ export function totals({ images, speed }) {
   const going = images.filter((image) => image.state === "downloading" && image.total > 0);
   if (!going.length) return "";
   const done = going.reduce((sum, image) => sum + image.current, 0), all = going.reduce((sum, image) => sum + image.total, 0);
-  return `${bytes(done)} of ${bytes(all)}${speed ? ` at ${bytes(speed)}/s` : ""}`;
+  const rate = speed ? ` at ${bytes(speed)}/s` : "";
+  return `${bytes(done)} of ${bytes(all)}${rate}`;
 }
 
 // The status of an image that is being pulled: its bar, its percentage, and its bytes. Once it is unpacking there is
 // nothing to count, and it says so.
 export function pullStatus(name, { state, current, total }) {
-  const known = total > 0, share = state === "extracting" ? 100 : known ? percent({ current, total }) : 0;
-  const words = state === "extracting" ? "Extracting" : known ? `${bytes(current)} / ${bytes(total)}` : "Pulling";
+  const known = total > 0;
+  const share = state === "extracting" ? 100 : percent({ current, total }) ?? 0;
+  let words = "Pulling";
+  if (state === "extracting") {
+    words = "Extracting";
+  } else if (known) {
+    words = `${bytes(current)} / ${bytes(total)}`;
+  }
+  const percentage = state === "downloading" && known ? `${share}%` : "";
   return `<span class="job-step-status pull"><span class="progress" role="progressbar" aria-label="${esc(name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${share}"><span style="width: ${share}%"></span></span>`
-    + `<span class="pull-percent">${state === "downloading" && known ? `${share}%` : ""}</span><span class="pull-size">${esc(words)}</span></span>`;
+    + `<span class="pull-percent">${percentage}</span><span class="pull-size">${esc(words)}</span></span>`;
 }

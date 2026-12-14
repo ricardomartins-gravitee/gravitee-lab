@@ -390,11 +390,94 @@ class CiResultTest(ShellTest):
         self.assertEqual(sorted(needs), sorted(name for name in found if name != "result"))
         self.assertIn("if: ${{ always() }}", found["result"])
 
+    def test_security_scans_the_commit_range_and_the_built_seeder_without_credentials(self):
+        job = jobs(CI.read_text(encoding="utf-8"))["security"]
+        self.assertIn("fetch-depth: 0", job)
+        self.assertIn("persist-credentials: false", job)
+        self.assertIn("github.event.pull_request.base.sha || github.event.before", job)
+        self.assertIn('catalog.py ci gitleaks . --base "$BASE" --ci', job)
+        self.assertIn('docker build --tag "$SEEDER_IMAGE" seeder', job)
+        step = step_with(job, "catalog.py ci scan-image")
+        self.assertIn('catalog.py ci scan-image "$SEEDER_IMAGE" --ci', step)
+        self.assertIn("steps.seeder-image.outcome == 'success'", step)
+        self.assertNotIn("secrets.", job)
+        self.assertNotIn("environment:", job)
+
     def test_it_fails_on_anything_but_success(self):
         text = script(step_with(jobs(CI.read_text(encoding="utf-8"))["result"], "RESULTS"))
         for results, wanted in (("success success", 0), ("success failure", 1), ("cancelled", 1), ("success skipped", 1)):
             with self.subTest(results=results):
                 self.assertEqual(self.execute(text, {"RESULTS": results}).returncode, wanted)
+
+
+class SonarQubeTest(ShellTest):
+    def test_the_lab_and_catalog_scan_only_main_and_limit_the_token_to_the_scanner(self):
+        path = Path(".github/workflows/sonarqube.yml")
+        roots = (ROOT, ROOT / "lab-ui/templates/catalog/managed")
+        for root in roots:
+            with self.subTest(root=root):
+                workflow = (root / path).read_text(encoding="utf-8")
+                self.assertIn("on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n", workflow)
+                scan = jobs(workflow)["scan"]
+                self.assertIn("github.ref == 'refs/heads/main'", scan)
+                self.assertIn("runs-on: ubuntu-24.04", scan)
+                self.assertIn("fetch-depth: 0", scan)
+                self.assertIn("persist-credentials: false", scan)
+                scanner = step_with(scan, "sonarsource/sonar-scanner-cli:")
+                self.assertEqual(workflow.count("secrets.SONAR_TOKEN"), 1)
+                self.assertIn("secrets.SONAR_HOST_URL || vars.SONAR_HOST_URL", scanner)
+                self.assertIn("secrets.SONAR_PROJECT_KEY || vars.SONAR_PROJECT_KEY", scanner)
+                self.assertIn("secrets.SONAR_TOKEN", scanner)
+                self.assertRegex(scanner, r"sonarsource/sonar-scanner-cli:[^@]+@sha256:[0-9a-f]{64}")
+                self.assertIn('"-Dsonar.projectKey=$SONAR_PROJECT_KEY"', scanner)
+
+    def test_the_lab_scanner_imports_reports_generated_by_the_test_suites(self):
+        workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")
+        scan = jobs(workflow)["scan"]
+        measure = step_with(scan, "Measure test coverage")
+        self.assertIn("coverage run lab-ui/tests/run.py", measure)
+        self.assertIn("coverage run -m unittest discover -s seeder/tests", measure)
+        self.assertIn("coverage xml -o", measure)
+        self.assertIn('<source>/usr/src</source>', measure)
+        self.assertIn('> "$reports/python.xml"', measure)
+        self.assertIn('--test-reporter-destination="$reports/ui.lcov"', measure)
+        scanner = step_with(scan, "sonarsource/sonar-scanner-cli:")
+        self.assertIn('-Dsonar.python.coverage.reportPaths=/coverage/python.xml', scanner)
+        self.assertIn('-Dsonar.javascript.lcov.reportPaths=/coverage/ui.lcov', scanner)
+
+    def test_the_catalog_scanner_gets_each_python_report_by_its_concrete_path(self):
+        workflow = (ROOT / "lab-ui/templates/catalog/managed/.github/workflows/sonarqube.yml").read_text(encoding="utf-8")
+        scanner = script(step_with(jobs(workflow)["scan"], "sonarsource/sonar-scanner-cli:"))
+        docker = self.bin / "docker"
+        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\n', encoding="utf-8")
+        docker.chmod(0o755)
+        reports = self.folder / "catalog-sonar-coverage"
+        reports.mkdir()
+        for name in ("python-abc.xml", "python-def.xml", "catalog.lcov"):
+            (reports / name).write_text("report", encoding="utf-8")
+        (reports / "python-directory.xml").mkdir()
+        done = self.execute(scanner, {"SONAR_HOST_URL": "https://sonar.example", "SONAR_PROJECT_KEY": "catalog",
+                                      "SONAR_TOKEN": "stub", "RUNNER_TEMP": str(self.folder)})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        args = self.called()
+        self.assertIn("-Dsonar.python.coverage.reportPaths=/coverage/python-abc.xml,/coverage/python-def.xml", args)
+        self.assertIn("-Dsonar.javascript.lcov.reportPaths=/coverage/catalog.lcov", args)
+        self.assertIn(f"{reports}:/coverage:ro", args)
+
+    def test_scanner_work_directory_is_writable_by_the_runner(self):
+        workflow = (ROOT / ".github/workflows/sonarqube.yml").read_text(encoding="utf-8")
+        scanner = script(step_with(jobs(workflow)["scan"], "sonarsource/sonar-scanner-cli:"))
+        docker = self.bin / "docker"
+        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_LOG"\n', encoding="utf-8")
+        docker.chmod(0o755)
+        identity = self.bin / "id"
+        identity.write_text('#!/bin/sh\ncase "$1" in -u) echo 1001;; -g) echo 1002;; esac\n', encoding="utf-8")
+        identity.chmod(0o755)
+        done = self.execute(scanner, {"SONAR_HOST_URL": "https://sonar.example", "SONAR_PROJECT_KEY": "lab", "SONAR_TOKEN": "stub"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        args = self.called()
+        self.assertEqual(args[args.index("--user") + 1], "1001:1002")
+        self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp/.scannerwork:uid=1001,gid=1002,mode=0700")
 
 
 class LabImagesTest(ShellTest):

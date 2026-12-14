@@ -2427,7 +2427,7 @@ class Binds(Case):
         self.assertEqual(made, [str(self.unit / ".state"), str(self.unit / "data"), str(self.unit / "data/deep"),
                                 str(self.unit / "data/deep/er")])
         for folder in made:
-            self.assertEqual(oct(os.stat(folder).st_mode & 0o777), "0o755", folder)
+            self.assertEqual(oct(os.stat(folder).st_mode & 0o777), "0o700", folder)
         self.assertEqual(layers.make_binds(self.project, self.plan), [], "once")
 
     def test_the_folder_of_what_it_brings_is_one_of_its_own(self):

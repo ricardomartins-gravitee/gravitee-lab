@@ -59,9 +59,9 @@ class Agreements(Case):
         playground = (WEB / "js" / "pages" / "playground.js").read_text()
         self.assertIn("Workspace.send(action.dataset.action)", playground)
         # only the buttons made of the guide's links send an action, whatever else in a guide carries an attribute
-        self.assertIn('on("#pg-guide .guide-action[data-action]")', playground)
+        self.assertIn('target.closest("#pg-guide .guide-action[data-action]")', playground)
         self.assertIn('const ACTIONS = "button.guide-action[data-action]";', (WEB / "js" / "workspace" / "workspace.js").read_text())
-        self.assertLess(playground.index("Workspace.send(action.dataset.action)"), playground.index("Workspace.follow(e, link)"))
+        self.assertLess(playground.index("Workspace.send(action.dataset.action)"), playground.index("Workspace.follow(event, link)"))
         markdown = (WEB / "js" / "components" / "markdown.js").read_text()
         self.assertIn('document.createElement("button")', markdown)
         self.assertIn("forceKeepAttr", markdown)

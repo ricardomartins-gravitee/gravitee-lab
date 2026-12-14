@@ -429,27 +429,6 @@ class Stage(Case):
         self.assertFalse((folder / ".state").exists())
         self.assertFalse((folder / "seed").exists(), "only the state is made: the rest is the unit's own")
 
-    def test_a_unit_that_names_a_great_many_state_folders_has_a_hundred_made_and_costs_one_pass(self):
-        mounts = [{"type": "bind", "source": f"/tmp/gone-0/.lab/catalogs/acme-hub/playgrounds/bank/.state/d{number}", "target": "/x"}
-                  for number in range(50_000)]
-        found, spent = support.timed(smoke.state_folders, unit(services={"a": service(volumes=mounts)}), ["a"])
-        self.assertEqual(len(found), smoke.STATE_FOLDERS)
-        self.assertLess(spent, 1.0)
-
-    def test_a_link_in_the_way_of_a_state_folder_is_not_followed(self):
-        folder = self.catalog / "playgrounds" / "bank"
-        folder.mkdir(parents=True)
-        elsewhere = self.work / "elsewhere"
-        elsewhere.mkdir()
-        os.symlink(elsewhere, folder / ".state")
-        made = smoke.make_state(unit(folder=str(folder)), [".state/inside", ".state"])
-        self.assertEqual(made, [])
-        self.assertEqual(list(elsewhere.iterdir()), [])
-        (folder / ".state").unlink()
-        (folder / ".state").write_text("x\n", encoding="utf-8")   # (a file is left as it is too)
-        self.assertEqual(smoke.make_state(unit(folder=str(folder)), [".state/inside"]), [])
-        self.assertTrue((folder / ".state").is_file())
-
     def test_no_secret_and_no_variable_of_the_runner_reaches_docker(self):
         self.fake.when(*PS, stdout=ps_lines("bakery-mcp"))
         names = {"ACTIONS_RUNTIME_TOKEN": "a", "GITHUB_TOKEN": "b", "GH_TOKEN": "c", "SSH_AUTH_SOCK": "/s", "LAB_DEPLOY_KEY": "d",
@@ -572,20 +551,22 @@ class Real(Case):
         self.assertEqual((registry.entries(), registry.read_lock(), sorted(os.listdir(Path(paths.ROOT) / paths.CATALOGS_DIR))),
                          before, "nothing is linked into the Lab")
 
-    def test_existing_catalog_state_is_replaced_by_disposable_storage(self):
+    def test_writable_binds_use_disposable_storage_without_exposing_catalog_state(self):
         original = Path(self.folder) / "addons/echo/.state"
         original.mkdir()
         (original / "sentinel").write_text("user data")
         selected = unit(kind="addon", name="echo", folder=str(original.parent), services={"web": service()})
+        read_only = {"type": "bind", "source": str(original / "sentinel"), "target": "/sample", "read_only": True}
         config = {"name": "catalog-smoke-addon-echo", "services": {"web": service(volumes=[
-            {"type": "bind", "source": str(original), "target": "/data"}])}}
+            {"type": "bind", "source": str(original), "target": "/data", "bind": {"create_host_path": True}},
+            read_only,
+        ])}}
         with mock.patch.object(compose, "config_json", return_value=config):
             with smoke.project_session(self.folder) as opened:
                 file = opened.files(selected)[1]
-                actual = json.loads(Path(file).read_text())["services"]["web"]["volumes"][0]["source"]
-                self.assertIn(Path(opened.root), Path(actual).parents)
-                self.assertNotEqual(Path(actual), original)
-                (Path(actual) / "sentinel").write_text("test data")
+                mounts = json.loads(Path(file).read_text())["services"]["web"]["volumes"]
+                self.assertEqual(mounts, [{"type": "tmpfs", "target": "/data"}, read_only])
+                self.assertFalse((Path(opened.root) / ".state").exists())
                 self.assertEqual((original / "sentinel").read_text(), "user data")
                 read = mock.Mock(return_value="")
                 opened.guard(selected, config["name"], read, True)

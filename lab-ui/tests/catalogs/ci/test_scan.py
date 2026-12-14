@@ -343,6 +343,16 @@ class Built(Fixture):
         self.run_built()
         self.assertFalse([call for call in self.docker.calls if any("seeder" in word for word in call)])
 
+    def test_an_explicit_local_image_uses_the_catalog_policy_and_must_exist(self):
+        image = "gravitee-lab-seeder:ci"
+        self.docker.reports[image] = trivy_report(vulnerability())
+        self.assertEqual(ci_main(["scan-image", image], self.out, self.err, runner=self.docker, dockerfile=self.tools), 1)
+        self.assertIn("SC01", self.out.getvalue())
+        self.assertFalse([args for args in self.docker.calls if args[:2] == ["docker", "pull"]])
+        self.docker.absent.add(image)
+        self.assertEqual(ci_main(["scan-image", image], self.out, self.err, runner=self.docker, dockerfile=self.tools), 2)
+        self.assertIn("missing from the local Docker daemon", self.err.getvalue())
+
     def test_one_app_alone_is_scanned_when_asked(self):
         self.assertEqual(self.run_built("--app", "web"), 0)
         self.assertEqual([call[-1] for call in self.docker.calls if call[:2] == ["docker", "save"]], [f"{PREFIX}/bakery-web:latest"])

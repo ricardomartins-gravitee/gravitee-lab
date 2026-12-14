@@ -25,6 +25,9 @@ Keep port 9000. The platform's consoles and the playground apps let only that ad
 
 For opt-in deployments to a separate Docker or Kubernetes target, see [Runtime providers](runtimes.md).
 
+If the browser blocks a copy button, the Lab opens **Copy manually** with the text selected. Copy the selection with
+your browser's Copy command, then close the dialog.
+
 <a id="independent-playgrounds"></a>
 
 ## Playground sandboxes

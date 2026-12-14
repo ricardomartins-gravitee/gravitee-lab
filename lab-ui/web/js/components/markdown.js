@@ -10,7 +10,7 @@ import { actionOf, inTab, isLook } from "../workspace/split.js";
 // The user name of an account link, `account:<username>`, as a playground's `accounts` write it; null for any other address
 const USERNAME = /^[A-Za-z0-9][\w.@+-]{0,127}$/;
 function accountOf(href) {
-  const found = typeof href === "string" ? href.match(/^account:(.*)$/s) : null;
+  const found = typeof href === "string" ? /^account:(.*)$/s.exec(href) : null;
   return found && USERNAME.test(found[1]) ? found[1] : null;
 }
 
@@ -87,7 +87,9 @@ function withActions(page) {
 function accountNamed(accounts, name, title) {
   const same = name ? accounts.filter((a) => a.username === name) : [];
   const named = same.filter((a) => a.for === title);
-  return same.length > 1 ? (named.length === 1 ? named[0] : null) : same[0] || null;
+  if (same.length <= 1) return same[0] || null;
+  if (named.length === 1) return named[0];
+  return null;
 }
 
 // An account link, the sign-in a step asks for, as a card: the text of the link, then the user and its password (or its key),
@@ -100,9 +102,11 @@ function withAccounts(page, accounts) {
     const name = accountOf(href);
     const account = accountNamed(accounts, name, link.getAttribute("title") || "");
     const card = Object.assign(document.createElement("span"), { className: "guide-account" });
-    card.innerHTML = `${icon("login")}<span class="guide-account-name"></span>` + (account
+    const fallback = name ? `<span class="pg-cred"><code>${esc(name)}</code></span>` : "";
+    const credentials = account
       ? credHtml(account.username, "User") + credHtml(account.password, "Password") + credHtml(account.key, "Key")
-      : name ? `<span class="pg-cred"><code>${esc(name)}</code></span>` : "");
+      : fallback;
+    card.innerHTML = `${icon("login")}<span class="guide-account-name"></span>${credentials}`;
     card.querySelector(".guide-account-name").append(...link.childNodes);
     link.replaceWith(card);
   }
@@ -117,10 +121,13 @@ function withCopies(page) {
   for (const link of page.content.querySelectorAll("a[href]")) {
     if (!isCopy(link.getAttribute("href"))) continue;
     for (const el of [...link.querySelectorAll("*")].reverse()) {   // the deepest first
-      if (!el.matches(SHOWN)) el.replaceWith(...el.childNodes);
-      else for (const { name } of [...el.attributes]) el.removeAttribute(name);
+      if (el.matches(SHOWN)) {
+        while (el.attributes.length) el.removeAttribute(el.attributes[0].name);
+      } else {
+        el.replaceWith(...el.childNodes);
+      }
     }
-    const text = link.textContent.replace(/\s+/g, " ").trim();
+    const text = link.textContent.replaceAll(/\s+/g, " ").trim();
     if (!text) {
       link.replaceWith(...link.childNodes);
       continue;
@@ -135,14 +142,19 @@ function withCopies(page) {
 
 // A word with a hyphen in a copy field, an id such as ORD-5007, is one word to read, in bold or in code too: it moves to the next
 // line whole, and breaks only when it is longer than the field (pages.css). What the button copies is the text, unchanged.
-const HYPHENATED = /\S*\w-\w\S*/g;
+const HYPHENATED = /\w-\w/;
 function withWholeWords(text) {
-  for (const node of [...text.childNodes]) {
+  // The replacements can add new child nodes. Visit only the children that were present on entry.
+  const originals = Array.from(text.childNodes);
+  for (const node of originals) {
     if (node.nodeType === 1) withWholeWords(node);
-    if (node.nodeType !== 3 || !node.data.match(HYPHENATED)) continue;
+    if (node.nodeType !== 3 || !HYPHENATED.test(node.data)) continue;
     const words = document.createElement("span");
-    words.innerHTML = esc(node.data).replace(HYPHENATED, (word) => `<span class="guide-word">${word}</span>`);
-    for (const part of [...words.childNodes]) text.insertBefore(part, node);
+    words.innerHTML = node.data.split(/(\s+)/).map((word) => {
+      const text = esc(word);
+      return HYPHENATED.test(word) ? `<span class="guide-word">${text}</span>` : text;
+    }).join("");
+    while (words.firstChild) text.insertBefore(words.firstChild, node);
     node.remove();
   }
 }
@@ -172,31 +184,37 @@ function alone(action) {
 // icon is glued to its first word, so that the two move to the next line together, and a name of up to three words (SHORT) moves
 // to the next line whole, as a name is read, unless it is longer than a line (pages.css).
 const SHORT = 3;
+function decorateInline(action, svg) {
+  if (action.textContent.trim().split(/\s+/).length <= SHORT) action.classList.add("short");
+  const glue = Object.assign(document.createElement("span"), { className: "guide-glue", innerHTML: svg });
+  const first = action.firstChild;
+  if (first?.nodeType === 3) {
+    const start = first.data.search(/\S/);
+    const wordLength = start < 0 ? -1 : first.data.slice(start).search(/\s/);
+    const end = wordLength < 0 ? first.data.length : start + wordLength;
+    glue.append(first.data.slice(0, end));
+    first.data = first.data.slice(end);
+    action.prepend(glue);
+  } else {
+    action.prepend(glue);
+    if (first && !/\s/.test(first.textContent.trim())) glue.append(first);   // a word in code or in bold, glued as a word is
+  }
+}
+
 function withLines(page) {
   const actions = [...page.content.querySelectorAll(".guide-action")];
-  const buttons = actions.filter(alone);   // all decided first: an action turned into a button stays an action of its row
+  const buttons = new Set(actions.filter(alone));   // all decided first: an action turned into a button stays an action of its row
   for (const action of actions) {
     const svg = icon(action.classList.contains("look") ? "eye" : "play");
-    if (buttons.includes(action) || action.matches("button")) {   // one box: its icon, then its text
-      if (buttons.includes(action)) action.className = `btn ${action.className}`;
+    if (buttons.has(action) || action.matches("button")) {   // one box: its icon, then its text
+      if (buttons.has(action)) action.className = `btn ${action.className}`;
       const text = document.createElement("span");
       text.append(...action.childNodes);
       action.innerHTML = svg;
       action.append(text);
       continue;
     }
-    if (action.textContent.trim().split(/\s+/).length <= SHORT) action.classList.add("short");
-    const glue = Object.assign(document.createElement("span"), { className: "guide-glue", innerHTML: svg });
-    const first = action.firstChild;
-    if (first?.nodeType === 3) {
-      const [, word, rest] = first.data.match(/^(\s*\S*)([\s\S]*)$/);
-      glue.append(word);
-      first.data = rest;
-      action.prepend(glue);
-    } else {
-      action.prepend(glue);
-      if (first && !/\s/.test(first.textContent.trim())) glue.append(first);   // a word in code or in bold, glued as a word is
-    }
+    decorateInline(action, svg);
   }
 }
 
@@ -222,7 +240,8 @@ async function withDiagrams(page) {
   const blocks = page.content.querySelectorAll("pre > code.language-mermaid");
   if (!blocks.length) return page.innerHTML;
   try {
-    await (diagrams ||= loadMermaid().catch((err) => { diagrams = null; throw err; }));
+    diagrams ||= loadMermaid().catch((err) => { diagrams = null; throw err; });
+    await diagrams;
   } catch {
     return page.innerHTML;
   }
@@ -275,7 +294,8 @@ function runBlock({ text, lang }) {
 export async function markdownHtml(markdown, { accounts = [], tabs = [] } = {}) {
   let html;
   try {
-    await (libs ||= loadLibs().catch((err) => { libs = null; throw err; }));
+    libs ||= loadLibs().catch((err) => { libs = null; throw err; });
+    await libs;
     html = DOMPurify.sanitize(marked.parse(markdown), SANITIZE);
   } catch {
     return `<pre>${esc(markdown)}</pre>`;

@@ -181,7 +181,7 @@ def note(product, said):
         return
     seeded = release(text)
     if seeded is None:
-        known = ", ".join(version for (owner, version) in BUILDS if owner == product) or "none"
+        known = ", ".join(version for owner, version in BUILDS.keys() if owner == product) or "none"
         raise SeedError(f"{product} {text}: neither a release nor a build the seeder knows (known builds: {known})")
     if seeded < numbers(MINIMUM):
         raise SeedError(f"{product} {text}: the seeder fills {MINIMUM} and later releases")

@@ -8,7 +8,7 @@
 // it. Cancel and Escape drop what was typed. A form stays open until the server answered, so that a refusal shows in it, and its secrets
 // are cleared as it closes. A form opened for one environment says so in its title and does not ask which one.
 
-import { $, $$, esc, icon, api, store, setHTML } from "../core.js";
+import { $, $$, esc, icon, api, store, setHTML, trimSlashes } from "../core.js";
 import { toast, tipHtml } from "../components/ui.js";
 import { TERMS, preferred } from "../platform/environments.js";
 import { dialogOf, formDialog, field, note } from "./form.js";
@@ -40,7 +40,7 @@ async function environmentsOf(platform, given) {
 // What a gateway made for an environment is called: its own, so that two of them are told apart in Gravitee Cloud. The Cloud takes
 // letters, digits, spaces, dashes, dots and underscores.
 function gatewayName(environment) {
-  const part = (environment?.name || "").replace(/[^A-Za-z0-9\s\-_.]/g, "").trim();
+  const part = (environment?.name || "").replaceAll(/[^A-Za-z0-9\s\-_.]/g, "").trim();
   return part ? `Gravitee Lab - ${part}`.slice(0, 128) : "Gravitee Lab";
 }
 
@@ -121,7 +121,8 @@ export async function openCreateGateway({ platform, environments, environmentId,
 let tokening = null;   // the platform whose environment is given a Cloud Token, and what runs once it has
 // Adding a token and replacing one are two forms, each with its own button and its own words at work
 function tokenDialog(id, action, said) {
-  const fields = `<div class="field" id="${id}-choice"><label for="${id}-environment">Environment</label>${select(`${id}-environment`)}</div>`
+  const environment = `${id}-environment`;
+  const fields = `<div class="field" id="${id}-choice"><label for="${environment}">Environment</label>${select(environment)}</div>`
     + field(`${id}-secret`, "Cloud Token", input(`${id}-secret`, secret), TERMS.token);
   const open = formDialog(id, fields, action,
     () => {
@@ -150,7 +151,9 @@ export async function openCloudToken({ platform, environments, environmentId, re
   if (!list) return;
   tokening = { platform, done };
   const chosen = list.find((env) => env.id === environmentId);
-  (replacing ? openReplaceCloudToken : openAddToken)(`${replacing ? "Replace" : "Add"} Cloud Token${chosen ? ` for ${chosen.name}` : ""}`, list, environmentId, !!chosen);
+  const destination = chosen ? ` for ${chosen.name}` : "";
+  const title = `${replacing ? "Replace" : "Add"} Cloud Token${destination}`;
+  (replacing ? openReplaceCloudToken : openAddToken)(title, list, environmentId, !!chosen);
 }
 
 // --- Connect Gravitee Cloud, and set up an environment ----------------------------------
@@ -168,22 +171,32 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const REGISTER = "https://eu.cloud.gravitee.io/?createUser=true";   // a new Gravitee Cloud account
 // Where the Cloud Tokens of a connected account are made: its own page of the Cloud, else the Cloud's address
 const cloudTokensUrl = (platform) => {
-  const base = (platform.url || FIRST.url).replace(/\/+$/, ""), hrid = platform.account?.hrid;
+  const base = trimSlashes((platform.url || FIRST.url)), hrid = platform.account?.hrid;
   return hrid ? `${base}/cloud/accounts/${encodeURIComponent(hrid)}/settings/cloud-tokens` : base;
 };
 const consoleLink = (id) => `<a class="btn" id="${id}" href="${esc(FIRST.url)}" target="_blank" rel="noopener">${icon("external")}Open Gravitee Cloud</a>`;
 // What to do in the console, numbered as its pictures number it; a line that has a picture of its own shows it once clicked (`shot`)
-const todo = (id, lines) => `<ol class="steps connect-steps" id="${id}">${lines.map(([line, shot]) =>
-  `<li class="step"${shot === undefined ? "" : ` data-shot="${shot}"`}><span class="step-num" aria-hidden="true"></span><span class="step-body">${line}</span></li>`).join("")}</ol>`;
+function todo(id, lines) {
+  const steps = lines.map(([line, shot]) => {
+    const picture = shot === undefined ? "" : ` data-shot="${shot}"`;
+    return `<li class="step"${picture}><span class="step-num" aria-hidden="true"></span><span class="step-body">${line}</span></li>`;
+  }).join("");
+  return `<ol class="steps connect-steps" id="${id}">${steps}</ol>`;
+}
 // The pictures of the console, one at a time: a segmented control above them chooses among several. Under the fields on a narrow
 // screen, folded on a phone.
-const guide = (id, shots) => `<figure class="connect-guide">
+function guide(id, shots) {
+  const buttons = shots.length < 2 ? "" : shots.map((shot, i) =>
+    `<button type="button" role="radio" aria-checked="${i === 0}" data-shot="${i}">${i + 1} ${shot.name}</button>`).join("");
+  const choices = buttons ? `<div class="segmented" role="radiogroup" aria-label="Picture">${buttons}</div>` : "";
+  const pictures = shots.map((shot, i) =>
+    `<img src="/img/${shot.file}" width="${shot.width}" height="${shot.height}" alt="${esc(shot.alt)}" data-shot="${i}"${i ? " hidden" : ""}>`).join("");
+  return `<figure class="connect-guide">
     <button type="button" class="connect-toggle" aria-expanded="false" aria-controls="${id}-shots">${icon("chevron")}Show where to find it</button>
-    <div class="connect-shots" id="${id}-shots">${shots.length < 2 ? "" : `<div class="segmented" role="radiogroup" aria-label="Picture">${shots.map((shot, i) =>
-      `<button type="button" role="radio" aria-checked="${i === 0}" data-shot="${i}">${i + 1} ${shot.name}</button>`).join("")}</div>`}
-      <div class="connect-shot">${shots.map((shot, i) =>
-        `<img src="/img/${shot.file}" width="${shot.width}" height="${shot.height}" alt="${esc(shot.alt)}" data-shot="${i}"${i ? " hidden" : ""}>`).join("")}</div></div>
+    <div class="connect-shots" id="${id}-shots">${choices}
+      <div class="connect-shot">${pictures}</div></div>
   </figure>`;
+}
 
 const connectFields = `<div class="connect-body"><div class="connect-fields">
     <section class="connect-section">

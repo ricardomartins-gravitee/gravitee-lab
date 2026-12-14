@@ -1,6 +1,6 @@
 """Every import of the Lab UI resolves, the ones a function makes late included: a module a test stands in for is a module that
 may not exist, and nothing else would say so until a person pressed the button that needs it. And the engine imports one way:
-paths and products, then docker, then the library and gravitee, then the server, never in a cycle."""
+paths, processes and products, then docker, then the library and gravitee, then the server, never in a cycle."""
 
 import ast
 import importlib
@@ -12,7 +12,8 @@ import lab_ui
 
 # The packages of the engine, in the order they import each other. The catalogs (catalogs/) and the commands at the root (e2e.py,
 # compat.py) are not in it
-ENGINE = ("lab_ui.paths", "lab_ui.products", "lab_ui.docker", "lab_ui.library", "lab_ui.gravitee", "lab_ui.server")
+ENGINE = ("lab_ui.paths", "lab_ui.processes", "lab_ui.products", "lab_ui.docker", "lab_ui.library",
+          "lab_ui.gravitee", "lab_ui.server")
 # What a module of the engine imports in a function, each for its reason: any other is a cycle being hidden, or a module that
 # belongs lower. An import by name (importlib.import_module, sys.modules) is one too
 LATE = {
@@ -106,8 +107,8 @@ class OneWay(unittest.TestCase):
     function runs, and docker/ is read and tested without the library."""
 
     def test_the_lowest_import_nothing_above_them(self):
-        # paths and products import nothing of the Lab; docker/ is what the Lab asks of Docker, and imports only those
-        rank = {"lab_ui.paths": 0, "lab_ui.products": 0, "lab_ui.docker": 1}
+        # The shared leaf modules sit below the Docker commands.
+        rank = {"lab_ui.paths": 0, "lab_ui.processes": 0, "lab_ui.products": 0, "lab_ui.docker": 1}
         found = [f"{module} imports {target}" for module, target, _ in edges()
                  if (module, target) not in LATE
                  for top in [next((one for one in rank if module.startswith(one)), None)] if top is not None

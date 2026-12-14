@@ -65,10 +65,10 @@ test("the bars and the line of the running job are painted from the measures", a
   answer = { status: 200, live: live(0.6, 0.8, "Image redis:8 Pulling") };
   await store.refresh();
   const root = page.doc.createElement("div");
-  root.innerHTML = `<span class="progress" data-progress="phase" hidden><span></span></span><div data-job-line></div>`;
+  root.innerHTML = `<span class="progress" data-progress="phase" hidden><progress max="100"></progress><span aria-hidden="true"></span></span><div data-job-line></div>`;
   paintProgress(root);
   const [bar, line] = [root.querySelector("[data-progress]"), root.querySelector("[data-job-line]")];
-  assert.deepEqual([bar.hidden, bar.getAttribute("aria-valuenow"), bar.firstElementChild.style.width, line.textContent],
+  assert.deepEqual([bar.hidden, bar.querySelector("progress").getAttribute("value"), bar.querySelector("span").style.width, line.textContent],
     [false, "80", "80%", "Image redis:8 Pulling"]);
   await flush();
 });

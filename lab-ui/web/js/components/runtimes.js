@@ -10,6 +10,40 @@ const CLEANUP = {
   delete: { label: "Delete sandbox and data", hint: "Permanently deletes this sandbox and all its data" },
 };
 
+async function cleanup(row, operation) {
+  try {
+    const path = `/api/runtimes/${row.id}/cleanup`;
+    const plan = await api(path, { operation, check: true });
+    const { label: title, hint } = CLEANUP[operation];
+    const rows = Object.entries(plan.removes).filter(([, values]) => values.length).map(([kind, values]) => ({ label: `Deletes ${kind === "runtime" ? "sandbox" : kind}`, items: values }));
+    rows.push({ label: "Keeps", items: plan.keeps, note: true });
+    if (!(await effectsDialog({ title: `${title}: ${row.name}`, options: [{ value: true, rows, sub: hint }], action: () => title, danger: () => operation !== "containers" }))) return;
+    if (operation !== "containers" && !(await confirmDialog({ title: `${title}: ${row.name}`,
+      text: `${hint}. The source playground, shared platform and other sandboxes stay.`,
+      action: title, word: "delete", danger: true }))) return;
+    runJob(async () => {
+      const job = await api(path, { operation, fingerprint: plan.fingerprint });
+      toast(`Cleanup started for ${row.name}`);
+      return job;
+    }, { key: `playground:${row.id}`, verb: "delete", quiet: true });
+    store.notify();
+  } catch (error) { toast(error.message, true); }
+}
+
+function details(row) {
+  const rows = [{ label: "Containers", items: row.containers.map((c) => `${c.name}: ${c.state}`) },
+    { label: "CPU", items: row.cpu_percent == null ? [] : [`${row.cpu_percent}%`] },
+    { label: "Memory", items: row.memory_bytes == null ? [] : [size(row.memory_bytes)] },
+    { label: "Ports", items: row.ports || [] },
+    { label: "Volumes", items: row.volumes.map((v) => `${v.name}: ${size(v.bytes)}`) },
+    { label: "Sandbox files", items: row.folder ? [`${row.folder}: ${size(row.local_bytes)}`] : [] },
+    { label: "Captured versions", items: Object.entries(row.versions || {}).map(([key, value]) => `${key}: ${value}`) },
+    { label: "Captured images", items: (row.images || []).map((image) => `${image.service}: ${image.reference} (${image.id})`) },
+    { label: "Prepared", items: row.prepared_at ? [new Date(row.prepared_at).toLocaleString()] : [] },
+    { label: "Problem", items: row.problem ? [row.problem] : [] }];
+  effectsDialog({ title: row.name, options: [{ value: true, rows: rows.map((row) => ({ ...row, note: true })) }], action: () => "Close" });
+}
+
 export function runtimePanel(root, playground = null, { heading = true, current = null } = {}) {
   let model = null, visible = false, reading = false, pending = false, serial = 0, signature = "", failure = "";
   let measured = null, measuring = false, storageFailure = "";
@@ -22,8 +56,13 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     ${empty(loading("Reading sandboxes"))}</table></div></div>`;
   const table = $(".table", root);
   const source = (row) => store.item("playground", row.playground || row.id);
-  const wait = () => store.wait(true) || (reading ? "Reading sandboxes" : failure ? "Refresh sandbox information first" : "");
-  const cannot = (row) => row.problem || (!row.source ? "Catalog source unavailable" : "");
+  function wait() {
+    const busy = store.wait(true);
+    if (busy) return busy;
+    if (reading) return "Reading sandboxes";
+    return failure ? "Refresh sandbox information first" : "";
+  }
+  const cannot = (row) => row.problem || (row.source ? "" : "Catalog source unavailable");
   const deleting = (row) => {
     const key = `playground:${row.id}`, job = store.state?.job;
     return store.pending.get(key) === "delete" || (job?.for === key && job.verb === "delete" && !job.done);
@@ -41,30 +80,31 @@ export function runtimePanel(root, playground = null, { heading = true, current 
   function playgroundGroup({ row, index, rows }) {
     const parent = row.playground || row.id, name = esc(row.playground_name || row.playground || row.name);
     const id = `sandbox-playground-${index}`, available = row.source && source(row);
+    const title = available ? `<a class="text-link" href="#/playgrounds/${esc(parent)}">${name}</a>` : `<span>${name}</span>`;
+    const create = available ? `<button class="btn" data-runtime-create-for="${esc(parent)}" aria-label="Create sandbox for ${name}">Create sandbox</button>` : "";
     return `<tbody class="runtime-children" aria-labelledby="${id}"><tr class="runtime-playground">
       <th colspan="4" scope="rowgroup" aria-labelledby="${id}"><div class="card-head">
-        <h2 id="${id}">${available ? `<a class="text-link" href="#/playgrounds/${esc(parent)}">${name}</a>` : `<span>${name}</span>`}
+        <h2 id="${id}">${title}
           <span class="pill">Playground</span></h2>
-        ${available ? `<button class="btn" data-runtime-create-for="${esc(parent)}" aria-label="Create sandbox for ${name}">Create sandbox</button>` : ""}
+        ${create}
       </div></th></tr>${rows.join("")}</tbody>`;
   }
 
-  function render() {
-    const summary = [...(measured?.shared_storage || []).map((part) => `${part.kind}: ${size(part.bytes)} (machine-wide)`),
-      ...new Set([...(model?.problems || []), ...(measured?.problems || [])].map((p) => p.message)),
-      ...(failure ? [`Sandbox information could not be refreshed. ${failure}`] : []),
-      ...(storageFailure ? [`Storage could not be refreshed. ${storageFailure}`] : [])];
-    const progress = !model ? "" : reading ? loading("Refreshing sandboxes") : measuring ? loading("Reading storage") : "";
-    setHTML($(".runtime-refresh-status", root), progress);
-    setHTML($(".runtime-summary", root), summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : "");
-    const refresh = $("[data-runtime-refresh]", root);
-    const refreshWait = store.wait(true) || (reading ? "Reading sandboxes" : measuring ? "Reading storage"
-      : model?.available === false && !failure ? "Docker is not reachable" : "");
-    holdOff(refresh, !!refreshWait, refreshWait);
-    if (!model) {
-      setHTML(table, columns + empty(failure ? "Sandbox information unavailable" : loading("Reading sandboxes")));
-      return;
-    }
+  function refreshReason() {
+    const busy = store.wait(true);
+    if (busy) return busy;
+    if (reading) return "Reading sandboxes";
+    if (measuring) return "Reading storage";
+    return model?.available === false && !failure ? "Docker is not reachable" : "";
+  }
+
+  function rowStatus(row) {
+    if (deleting(row)) return statusHtml("stopping", "Deleting");
+    if (row.problem) return statusHtml("issue", "Needs attention");
+    return statusHtml(row.running ? "running" : "stopped", row.state);
+  }
+
+  function renderRows() {
     const groups = new Map();
     (model.runtimes || []).forEach((saved, index) => {
       const parent = saved.playground || saved.id;
@@ -72,12 +112,13 @@ export function runtimePanel(root, playground = null, { heading = true, current 
       const row = withStorage(saved);
       if (!groups.has(parent)) groups.set(parent, { row, index, rows: [] });
       const total = row.volume_bytes === null ? null : row.volume_bytes + (row.local_bytes || 0);
-      const status = deleting(row) ? statusHtml("stopping", "Deleting")
-        : statusHtml(row.problem ? "issue" : row.running ? "running" : "stopped", row.problem ? "Needs attention" : row.state);
-      const button = actionButton({ key: `playground:${row.id}`, verb: row.running || row.active ? "stop" : "start",
-        label: row.running || row.active ? "Stop" : "Start", cls: "btn", attrs: `data-runtime-act="${row.running || row.active ? "stop" : "start"}" data-busy` });
+      const status = rowStatus(row);
+      const active = row.running || row.active;
+      const verb = active ? "stop" : "start";
+      const button = actionButton({ key: `playground:${row.id}`, verb,
+        label: active ? "Stop" : "Start", cls: "btn", attrs: `data-runtime-act="${verb}" data-busy` });
       const open = row.source ? `<a class="btn" href="#/playgrounds/${esc(row.id)}" aria-label="Open sandbox ${esc(row.name)}" data-tip="Guide and consoles">Open sandbox</a>` : "";
-      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${!row.source ? '<span class="sub">Source unavailable</span>' : ""}</div></td>
+      groups.get(parent).rows.push(`<tr data-runtime-row="${index}"><td><div class="runtime-name">${esc(row.name)}${row.source ? "" : '<span class="sub">Source unavailable</span>'}</div></td>
         <td>${status}</td>
         <td><button class="btn" data-runtime-details aria-label="Storage of ${esc(row.name)}" data-tip="Storage details">${size(total)}</button></td>
         <td><div class="page-actions"><a class="btn" href="#/containers/${encodeURIComponent(row.id)}" aria-label="Containers of ${esc(row.name)}">Containers</a>${open}${button}<span class="row-icons"><button class="icon-btn" data-runtime-menu aria-haspopup="true" aria-label="Manage ${esc(row.name)}" data-tip="More">${icon("more")}</button></span></div></td></tr>`);
@@ -85,12 +126,43 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     const rows = [...groups.values()].map((group) => playground ? `<tbody>${group.rows.join("")}</tbody>` : playgroundGroup(group)).join("");
     const browse = playground ? "" : '<a class="btn" href="#/playgrounds">Choose a playground</a>';
     setHTML(table, columns + (rows || empty(`<span>No sandboxes yet</span>${browse}`)));
+  }
+
+  function updateRowControls() {
     for (const el of root.querySelectorAll("[data-runtime-act], [data-runtime-menu]")) {
       const row = withStorage(model.runtimes[Number(el.closest("[data-runtime-row]").dataset.runtimeRow)]);
-      const reason = deleting(row) ? "Cleanup in progress" : el.hasAttribute("data-runtime-act")
-        ? wait() || (el.dataset.runtimeAct === "start" ? cannot(row) : row.problem) : "";
+      const action = el.dataset.runtimeAct;
+      let reason = "";
+      if (deleting(row)) reason = "Cleanup in progress";
+      else if (action !== undefined) reason = wait() || (action === "start" ? cannot(row) : row.problem);
       holdOff(el, !!reason, reason || "");
     }
+  }
+
+  function render() {
+    const summary = [...(measured?.shared_storage || []).map((part) => `${part.kind}: ${size(part.bytes)} (machine-wide)`),
+      ...new Set([...(model?.problems || []), ...(measured?.problems || [])].map((p) => p.message)),
+      ...(failure ? [`Sandbox information could not be refreshed. ${failure}`] : []),
+      ...(storageFailure ? [`Storage could not be refreshed. ${storageFailure}`] : [])];
+    let progress = "";
+    if (model) {
+      if (reading) {
+        progress = loading("Refreshing sandboxes");
+      } else if (measuring) {
+        progress = loading("Reading storage");
+      }
+    }
+    setHTML($(".runtime-refresh-status", root), progress);
+    setHTML($(".runtime-summary", root), summary.length ? `<p class="sub">${summary.map(esc).join("; ")}</p>` : "");
+    const refresh = $("[data-runtime-refresh]", root);
+    const refreshWait = refreshReason();
+    holdOff(refresh, !!refreshWait, refreshWait);
+    if (!model) {
+      setHTML(table, columns + empty(failure ? "Sandbox information unavailable" : loading("Reading sandboxes")));
+      return;
+    }
+    renderRows();
+    updateRowControls();
     for (const button of root.querySelectorAll("[data-runtime-create], [data-runtime-create-for]")) holdOff(button, !!wait(), wait());
     paintActions(root);
   }
@@ -154,57 +226,23 @@ export function runtimePanel(root, playground = null, { heading = true, current 
     runJob(() => api(`/api/runtimes/${row.id}/${operation}`, {}), { key: `playground:${row.id}`, verb: operation });
   }
 
-  async function cleanup(row, operation) {
-    try {
-      const path = `/api/runtimes/${row.id}/cleanup`;
-      const plan = await api(path, { operation, check: true });
-      const { label: title, hint } = CLEANUP[operation];
-      const rows = Object.entries(plan.removes).filter(([, values]) => values.length).map(([kind, values]) => ({ label: `Deletes ${kind === "runtime" ? "sandbox" : kind}`, items: values }));
-      rows.push({ label: "Keeps", items: plan.keeps, note: true });
-      if (!(await effectsDialog({ title: `${title}: ${row.name}`, options: [{ value: true, rows, sub: hint }], action: () => title, danger: () => operation !== "containers" }))) return;
-      if (operation !== "containers" && !(await confirmDialog({ title: `${title}: ${row.name}`,
-        text: `${hint}. The source playground, shared platform and other sandboxes stay.`,
-        action: title, word: "delete", danger: true }))) return;
-      runJob(async () => {
-        const job = await api(path, { operation, fingerprint: plan.fingerprint });
-        toast(`Cleanup started for ${row.name}`);
-        return job;
-      }, { key: `playground:${row.id}`, verb: "delete", quiet: true });
-      store.notify();
-    } catch (error) { toast(error.message, true); }
-  }
-
   function navigate(id) {
-    root.closest("dialog[open]")?.close();
+    root.closest("dialog[open]:not([data-inline-dialog])")?.close();
     router.go(`#/playgrounds/${id}`);
-  }
-
-  function details(row) {
-    const rows = [{ label: "Containers", items: row.containers.map((c) => `${c.name}: ${c.state}`) },
-      { label: "CPU", items: row.cpu_percent == null ? [] : [`${row.cpu_percent}%`] },
-      { label: "Memory", items: row.memory_bytes == null ? [] : [size(row.memory_bytes)] },
-      { label: "Ports", items: row.ports || [] },
-      { label: "Volumes", items: row.volumes.map((v) => `${v.name}: ${size(v.bytes)}`) },
-      { label: "Sandbox files", items: row.folder ? [`${row.folder}: ${size(row.local_bytes)}`] : [] },
-      { label: "Captured versions", items: Object.entries(row.versions || {}).map(([key, value]) => `${key}: ${value}`) },
-      { label: "Captured images", items: (row.images || []).map((image) => `${image.service}: ${image.reference} (${image.id})`) },
-      { label: "Prepared", items: row.prepared_at ? [new Date(row.prepared_at).toLocaleString()] : [] },
-      { label: "Problem", items: row.problem ? [row.problem] : [] }];
-    effectsDialog({ title: row.name, options: [{ value: true, rows: rows.map((row) => ({ ...row, note: true })) }], action: () => "Close" });
   }
 
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || button.getAttribute("aria-disabled") === "true") return;
-    if (button.hasAttribute("data-runtime-refresh")) return failure ? read() : readStorage(true);
-    if (button.hasAttribute("data-runtime-create")) return createRuntime(store.item("playground", playground), current);
-    if (button.hasAttribute("data-runtime-create-for")) return createRuntime(store.item("playground", button.dataset.runtimeCreateFor));
+    if (button.dataset.runtimeRefresh !== undefined) return failure ? read() : readStorage(true);
+    if (button.dataset.runtimeCreate !== undefined) return createRuntime(store.item("playground", playground), current);
+    if (button.dataset.runtimeCreateFor !== undefined) return createRuntime(store.item("playground", button.dataset.runtimeCreateFor));
     const saved = model?.runtimes[Number(button.closest("[data-runtime-row]")?.dataset.runtimeRow)];
     if (!saved) return;
     const row = withStorage(saved);
-    if (button.hasAttribute("data-runtime-details")) return details(row);
-    if (button.hasAttribute("data-runtime-act")) return act(row, button.dataset.runtimeAct);
-    if (button.hasAttribute("data-runtime-menu")) {
+    if (button.dataset.runtimeDetails !== undefined) return details(row);
+    if (button.dataset.runtimeAct !== undefined) return act(row, button.dataset.runtimeAct);
+    if (button.dataset.runtimeMenu !== undefined) {
       const item = source(row), blocked = wait();
       const choices = [
         { label: "Open sandbox", hint: "Guide and consoles", onSelect: () => navigate(row.id), disabled: !item, reason: item ? "" : "Catalog source unavailable" },

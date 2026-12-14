@@ -42,8 +42,8 @@ const monaco = {
     },
   },
 };
-window.require = Object.assign((wanted, done) => done(), { config() {} });
-window.monaco = monaco;
+globalThis.require = Object.assign((wanted, done) => done(), { config() {} });
+globalThis.monaco = monaco;
 page.doc.head.append = (script) => { queueMicrotask(() => script.onload()); };
 const { store } = await import("../../../web/js/core.js");
 const { openFile } = await import("../../../web/js/dialogs/editor.js");

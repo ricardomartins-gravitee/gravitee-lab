@@ -289,7 +289,7 @@ def _includes(old, new, step):
     written_files = []
     for file in _compose_files():
         folder = os.path.relpath(file.parent, paths.ROOT).replace(os.sep, "/")
-        if _rewrite(file, lambda text: moves.repoint(text, folder, folder, [(old, new)]), "rename:include", step):
+        if _rewrite(file, lambda text, folder=folder: moves.repoint(text, folder, folder, [(old, new)]), "rename:include", step):
             written_files.append(os.path.relpath(file, paths.ROOT).replace(os.sep, "/"))
     return written_files
 

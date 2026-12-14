@@ -25,6 +25,9 @@ from ..tree import REGULAR
 from . import TEXT_LIMIT, Context, basename, flow_items, flow_key, garbled, is_binary, is_seed, line_of, newlines, outline, \
     problem, read_limit, scalar, table, text_of, unit_of
 
+CATALOG_MANIFEST = "catalog.yml"
+README_FILE = "README.md"
+
 RULES = table([
     ("ST01", ERROR, "Symbolic link (git mode 120000)",
      "{path} is a symbolic link. Fix: commit the file itself; the Lab does not install links."),
@@ -91,12 +94,12 @@ MORE = {"ST23": ("The file of {name} is {folder}; its name says {slug}. Fix: ren
 # The codes store.rejections answers per file (ST10 and ST13 are decided here: one finding for the whole, not one per file)
 FROM_STORE = ("ST01", "ST02", "ST03", "ST04", "ST05", "ST06", "ST07", "ST09", "ST14", "ST15")
 # What a catalog has (ST17). A folder catalog (no .github/) has the first two only
-REQUIRED = ("catalog.yml", "README.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md", "REVIEWING.md", ".github/standard.json",
+REQUIRED = (CATALOG_MANIFEST, README_FILE, "LICENSE", "SECURITY.md", "CONTRIBUTING.md", "REVIEWING.md", ".github/standard.json",
             ".github/CODEOWNERS")
-REQUIRED_FOLDER = ("catalog.yml", "README.md")
+REQUIRED_FOLDER = (CATALOG_MANIFEST, README_FILE)
 ADVISED = (".github/PULL_REQUEST_TEMPLATE.md",)
 # What a catalog may hold outside the three folders of units (ST08): files and folders at the top
-TOP_FILES = ("catalog.yml", "README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md",
+TOP_FILES = (CATALOG_MANIFEST, README_FILE, "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md",
              "REVIEWING.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "Makefile")
 TOP_FOLDERS = ("docs", "tests", ".github", ".catalog", ".agents", ".claude", ".gemini", "addons", "setups", "playgrounds")
 # The configuration of a secret scanner (ST21), by file name
@@ -223,7 +226,7 @@ def _outside(entries, skip: Set[str]) -> List[Problem]:
     found: List[Problem] = []
     for entry in entries:
         parts = entry.path.split("/")
-        if entry.path in skip or entry.path == "catalog.yml" or parts[0] in store.AREAS:
+        if entry.path in skip or entry.path == CATALOG_MANIFEST or parts[0] in store.AREAS:
             continue
         code = store.refusal(store.Entry(entry.mode, "0" * 40, entry.size, entry.path))
         if code is None or code == "ST07":
@@ -274,34 +277,39 @@ def _license(text: str, spdx: str) -> bool:
     return all(phrase in folded for phrase in FINGERPRINTS[spdx.lower()])
 
 
+def _text_problems(path: str, data: bytes) -> List[Problem]:
+    found: List[Problem] = []
+    text = text_of(data)
+    binary = is_binary(data)
+    name = basename(path)
+    if not text.isascii() and not (binary and garbled(text)):
+        hit = INVISIBLE.search(text, 1 if text.startswith("\U0000feff") else 0)
+        if hit:
+            found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
+    if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
+        found.append(problem(RULES, "ST12", path))
+    if name == ".gitattributes":
+        lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
+        if lfs:
+            found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
+    return found
+
+
 def _contents(tree, entries, ctx: Context) -> List[Problem]:
     """The rules that read a file's content: ST11, ST12, ST16, ST18 and ST19."""
     found: List[Problem] = []
     for entry in entries:
         if entry.mode not in REGULAR:
             continue
-        path, name = entry.path, basename(entry.path)
+        path = entry.path
         small = entry.size <= read_limit(path)
         data = tree.read(path, read_limit(path) if small else HEAD)
         if data is None:
             continue
         if program(data[:HEAD]):
             found.append(problem(RULES, "ST16", path))
-            continue
-        if not small:
-            continue
-        text = text_of(data)
-        binary = is_binary(data)
-        if not text.isascii() and not (binary and garbled(text)):
-            hit = INVISIBLE.search(text, 1 if text.startswith("\U0000feff") else 0)
-            if hit:
-                found.append(problem(RULES, "ST11", path, line_of(newlines(text), hit.start()), char=f"U+{ord(hit.group()):04X}"))
-        if not binary and b"\r\n" in data and not name.lower().endswith(CRLF_OK):
-            found.append(problem(RULES, "ST12", path))
-        if name == ".gitattributes":
-            lfs = re.search(r"(?i)\bfilter\s{0,8}=\s{0,8}lfs\b", text)
-            if lfs:
-                found.append(problem(RULES, "ST19", path, line_of(newlines(text), lfs.start())))
+        elif small:
+            found.extend(_text_problems(path, data))
     spdx = ctx.meta("license")
     if spdx and spdx.lower() in FINGERPRINTS and tree.exists("LICENSE"):
         data = tree.read("LICENSE", 256 * 1024)
@@ -314,9 +322,9 @@ def _files(entries, ctx: Context) -> List[Problem]:
     """ST17, ST20, ST21 and ST22: by name and by mode."""
     found: List[Problem] = []
     have = {each.path for each in entries}
-    for path in (() if ctx.partial else REQUIRED if ctx.git else REQUIRED_FOLDER):
-        if path not in have:
-            found.append(problem(RULES, "ST17", path, file=path))
+    if not ctx.partial:
+        required = REQUIRED if ctx.git else REQUIRED_FOLDER
+        found.extend(problem(RULES, "ST17", path, file=path) for path in required if path not in have)
     if ctx.git and not ctx.partial:
         found += [problem(RULES, "ST17", path, 0, WARNING, file=path) for path in ADVISED if path not in have]
     for entry in entries:
@@ -335,21 +343,34 @@ def _x_gravitee_name(text: str) -> Optional[Tuple[str, int]]:
     """(name, line) of `x-gravitee.name` of a Compose file, in a block or a flow mapping (`x-gravitee: {kind: addon, name: Echo}`),
     or None when the file has none that is a plain scalar: an alias, a block scalar or a variable is not read, for a name is never
     guessed."""
-    for node in outline(text).root.children:
-        if node.key != "x-gravitee":
-            continue
-        value, line = None, node.line
-        if node.value.startswith("{") and node.value.endswith("}"):
-            for item in flow_items(node.value[1:-1]):
-                key, found = flow_key(item.strip())
-                if key == "name":
-                    value = found
-        elif node.get("name") is not None:
-            value, line = node.get("name").value, node.get("name").line
-        if not value or value[:1] in ("[", "{", "*", "&", "|", ">", "!") or "$" in value:
-            return None
-        return scalar(value), line
-    return None
+    node = next((item for item in outline(text).root.children if item.key == "x-gravitee"), None)
+    if node is None:
+        return None
+    value, line = None, node.line
+    if node.value.startswith("{") and node.value.endswith("}"):
+        for item in flow_items(node.value[1:-1]):
+            key, found = flow_key(item.strip())
+            if key == "name":
+                value = found
+    elif (name := node.get("name")) is not None:
+        value, line = name.value, name.line
+    if not value or value[:1] in ("[", "{", "*", "&", "|", ">", "!") or "$" in value:
+        return None
+    return scalar(value), line
+
+
+def _name_problem(path, kind, folder, data):
+    named = _x_gravitee_name(text_of(data)) if data is not None else None
+    if named is None:
+        return None
+    name, line = named
+    wanted = paths.slug(name)
+    if not wanted or wanted == folder:
+        return None
+    shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
+    place = path if kind == "setup" else f"{kind}s/{folder}"
+    return problem(RULES, "ST23", path, line, template=MORE["ST23"][0] if kind == "setup" else None,
+                   name=shown, folder=place, slug=wanted)
 
 
 def _named(tree, entries) -> List[Problem]:
@@ -366,17 +387,8 @@ def _named(tree, entries) -> List[Problem]:
             continue
         if not _UNIT_NAME.fullmatch(folder):
             continue
-        data = tree.read(entry.path, TEXT_LIMIT)
-        named = _x_gravitee_name(text_of(data)) if data is not None else None
-        if named is None:
-            continue
-        name, line = named
-        wanted = paths.slug(name)   # the one rule the Lab UI also names a new item by
-        if wanted and wanted != folder:
-            shown = name if len(name) <= SHOWN else name[:SHOWN - 3] + "..."
-            place = entry.path if kind == "setup" else f"{kind}s/{folder}"
-            found.append(problem(RULES, "ST23", entry.path, line, template=MORE["ST23"][0] if kind == "setup" else None,
-                                 name=shown, folder=place, slug=wanted))
+        if finding := _name_problem(entry.path, kind, folder, tree.read(entry.path, TEXT_LIMIT)):
+            found.append(finding)
     return found
 
 

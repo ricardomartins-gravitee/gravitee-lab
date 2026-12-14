@@ -640,7 +640,7 @@ class Builds(Golden):
         for name, service in config["services"].items():
             with self.subTest(service=name):
                 self.assertEqual(trust.build_extras(service["build"]), [], service["build"])
-                self.assertTrue(set(service["build"]) <= set(trust.BUILD_KEYS), service["build"])
+                self.assertLessEqual(set(service["build"]), set(trust.BUILD_KEYS), service["build"])
 
     def test_t18_the_folder_of_the_unit_and_the_seeder_are_the_only_local_contexts(self):
         def edit(arguments):
@@ -2317,7 +2317,7 @@ class Differential(Case):
             with self.subTest(text=text):
                 found = trust.include_targets(text, f"{self.FOLDER}/compose.yml")
                 self.assertIsNotNone(found)
-                self.assertTrue({f"{self.FOLDER}/{name}" for name in self.opened(text)} <= set(found), found)
+                self.assertLessEqual({f"{self.FOLDER}/{name}" for name in self.opened(text)}, set(found), found)
 
 
 if __name__ == "__main__":

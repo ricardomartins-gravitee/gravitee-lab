@@ -240,22 +240,22 @@ class Scopes(Case):
 
     def test_a_scope_the_seed_made_and_someone_edited_is_put_back_and_only_that_one(self):
         self.seed()
-        self.settle()
+        self._settle()
         scope = self.am.one("scopes", key="createRefund")
         scope["description"] = "Edited in the console"
-        self.again()
-        self.assertEqual(self.writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}/scopes/{scope['id']}")])
+        self._again()
+        self.assertEqual(self._writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}/scopes/{scope['id']}")])
         self.assertEqual(self.platform.sent("PATCH", re.compile(DOMAINS + "/[^/]+/scopes/[^/]+"))[0].json,
                          {"name": "Refund an order", "description": "Refund an order within the limits of your team"})
         self.assertEqual(scope["description"], "Refund an order within the limits of your team")
 
     def test_a_scope_someone_deleted_is_made_again(self):
         self.seed()
-        self.settle()
+        self._settle()
         gone = self.am.one("scopes", key="getCustomer")
         del self.am.held[(self.domain_id(), "scopes")][gone["id"]]
-        self.again()
-        self.assertEqual(self.writes(), [("POST", f"{DOMAINS}/{self.domain_id()}/scopes")])
+        self._again()
+        self.assertEqual(self._writes(), [("POST", f"{DOMAINS}/{self.domain_id()}/scopes")])
         self.assertEqual(self.am.one("scopes", key="getCustomer")["name"], "Read a customer profile")
 
     def test_a_scope_can_be_written_as_its_key_alone(self):
@@ -349,57 +349,57 @@ class Agent(Case):
 
     def test_a_second_seed_saves_nothing(self):
         self.seed()
-        self.settle()
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._settle()
+        self._again()
+        self.assertEqual(self._writes(), [])
         self.assertIn("OAuth settings and identity provider as the file says", self.output())
         self.assertIn("3 scopes as the file says", self.output())
         self.assertEqual(self.am.one("users", username="dana@orchid.test")["additionalInformation"]["given_name"], "Dana")
 
     def test_the_order_am_keeps_the_scopes_in_is_no_difference_and_nor_are_the_fields_it_adds(self):
         self.seed()
-        self.settle()
+        self._settle()
         entries = self.oauth()["scopeSettings"]
         entries.reverse()
         for entry in entries:
             entry.update(requiredScope=False)
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._again()
+        self.assertEqual(self._writes(), [])
 
     def test_a_scope_it_lost_is_given_back_and_only_the_scopes_are_saved(self):
         self.seed()
-        self.settle()
+        self._settle()
         self.oauth()["scopeSettings"].pop()
-        self.again()
-        self.assertEqual(len(self.writes()), 1)
+        self._again()
+        self.assertEqual(len(self._writes()), 1)
         self.assertEqual([set(patch["settings"]["oauth"]) for patch in self.patches()], [{"scopeSettings"}])
         self.assertEqual(len(self.oauth()["scopeSettings"]), 6)
 
     def test_a_scope_someone_added_to_the_agent_in_the_console_is_taken_away(self):
         self.seed()
-        self.settle()
+        self._settle()
         self.am.add_scope(self.domain_id(), "offline_access", "Offline access", "Offline access")
         self.oauth()["scopeSettings"].append({"scope": "offline_access", "defaultScope": False, "scopeApproval": 0})
-        self.again()
-        self.assertEqual(len(self.writes()), 1)
+        self._again()
+        self.assertEqual(len(self._writes()), 1)
         self.assertEqual(len(self.oauth()["scopeSettings"]), 6)
         self.assertNotIn("offline_access", {entry["scope"] for entry in self.oauth()["scopeSettings"]})
 
     def test_a_scope_made_a_default_in_the_console_is_set_back(self):
         self.seed()
-        self.settle()
+        self._settle()
         entry = next(entry for entry in self.oauth()["scopeSettings"] if entry["scope"] == "createRefund")
         entry.update(defaultScope=True, scopeApproval=0)
-        self.again()
-        self.assertEqual(len(self.writes()), 1)
+        self._again()
+        self.assertEqual(len(self._writes()), 1)
         entry = next(entry for entry in self.oauth()["scopeSettings"] if entry["scope"] == "createRefund")
         self.assertEqual((entry["defaultScope"], entry["scopeApproval"]), (False, 300))
 
     def test_a_redirect_uri_that_moved_is_sent_again_and_nothing_else(self):
         self.seed()
-        self.settle()
+        self._settle()
         self.files(agent=AGENT_FILE.replace("localhost:8130", "localhost:8140"))
-        self.again()
+        self._again()
         self.assertEqual([set(patch["settings"]["oauth"]) for patch in self.patches()], [{"redirectUris"}])
         self.assertEqual(self.oauth()["redirectUris"], ["http://localhost:8140/auth/callback"])
 
@@ -429,18 +429,18 @@ class Agent(Case):
         self.seed()
         self.assertEqual((self.oauth()["tokenEndpointAuthMethod"], self.oauth()["jwksUri"]), ("private_key_jwt", JWKS_URI))
         self.assertNotIn("clientSecret", self.platform.sent("POST", APPLICATIONS)[0].json)
-        self.settle()
-        self.again()
-        self.assertEqual(self.writes(), [], "a second seed saves nothing")
+        self._settle()
+        self._again()
+        self.assertEqual(self._writes(), [], "a second seed saves nothing")
 
     def test_a_jwks_uri_that_moved_is_sent_again_and_nothing_else(self):
         keyed = {"kind: HOSTED_DELEGATED": "kind: AUTONOMOUS", f"clientSecret: {SECRET}\n": None,
                  "oauth:\n": f"oauth:\n  tokenEndpointAuthMethod: private_key_jwt\n  jwksUri: {JWKS_URI}\n"}
         self.files(agent=agent_file(**keyed))
         self.seed()
-        self.settle()
+        self._settle()
         self.files(agent=agent_file(**keyed).replace(JWKS_URI, "http://desk-copilot:9000/jwks.json"))
-        self.again()
+        self._again()
         self.assertEqual([patch["settings"]["oauth"] for patch in self.patches()], [{"jwksUri": "http://desk-copilot:9000/jwks.json"}])
 
     def test_the_keys_themselves_may_be_given_and_are_compared_as_a_document(self):
@@ -450,16 +450,16 @@ class Agent(Case):
                                                    "  jwks: {keys: [{kty: EC, crv: P-256, x: eA, y: eQ, kid: k1, use: sig}]}\n"}))
         self.seed()
         self.assertEqual(self.oauth()["jwks"], jwks)
-        self.settle()
+        self._settle()
         self.oauth()["jwks"]["keys"][0]["alg"] = "ES256"   # a field AM adds is no difference
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._again()
+        self.assertEqual(self._writes(), [])
 
     def test_an_agent_whose_file_says_no_scopes_loses_the_ones_it_holds(self):
         self.seed()
-        self.settle()
+        self._settle()
         self.files(agent=agent_file(**{"scopes: [openid, profile, email, searchCustomers, getCustomer, createRefund]\n": "scopes: []\n"}))
-        self.again()
+        self._again()
         self.assertEqual([set(patch["settings"]["oauth"]) for patch in self.patches()], [{"scopeSettings"}])
         self.assertEqual(self.oauth()["scopeSettings"], [])
 

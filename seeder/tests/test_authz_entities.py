@@ -141,14 +141,14 @@ class Case(Seed):
         self.world = Platform()
         self.platform.add(self.world.routes())
 
-    def seeded(self):
+    def _seeded(self):
         authz.seed()
         self.platform.calls.clear()
 
-    def bulk_calls(self):
+    def _bulk_calls(self):
         return self.platform.sent("POST", BULK)
 
-    def records(self):
+    def _records(self):
         return [x for x in common.created() if x["kind"] == "entities"]
 
 
@@ -249,7 +249,7 @@ class Bulk(Case):
     def test_all_of_them_go_in_one_request_with_a_customer_before_its_orders(self):
         authz.seed()
         self.assertEqual(self.world.bulks, [["C-1001", "O-5001", "C-2001", "O-6001"]])
-        sent = self.bulk_calls()[0].json["entities"]
+        sent = self._bulk_calls()[0].json["entities"]
         self.assertEqual([e["entityType"] for e in sent], ["Customer", "Order", "Customer", "Order"])
         self.assertEqual(sent[1]["attributes"]["customer"], {"__entity": {"type": "Customer", "id": "C-1001"}})
         self.assertEqual(self.world.entities["C-1001"]["source"], "orchid")
@@ -261,7 +261,7 @@ class Bulk(Case):
         self.assertEqual([call.params.get("source") for call in listing[:1]], ["orchid"])
 
     def test_a_second_seed_saves_nothing(self):
-        self.seeded()
+        self._seeded()
         before = common.created()
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
@@ -272,15 +272,15 @@ class Bulk(Case):
         self.seed_files({"authz/entities.yaml": "source: orchid\nentities: []\n"})
         authz.seed()
         self.assertEqual(self.platform.sent("GET", LISTING), [])
-        self.assertEqual(self.bulk_calls(), [])
+        self.assertEqual(self._bulk_calls(), [])
 
     def test_only_the_entity_that_changed_and_the_one_that_is_gone_are_sent(self):
-        self.seeded()
+        self._seeded()
         self.world.entities["C-1001"]["attributes"]["tier"] = "standard"
         del self.world.entities["O-6001"]
         authz.seed()
         self.assertEqual(self.world.bulks[-1], ["C-1001", "O-6001"])
-        self.assertEqual(len(self.bulk_calls()), 1)
+        self.assertEqual(len(self._bulk_calls()), 1)
         self.assertEqual(self.world.entities["C-1001"]["attributes"]["tier"], "gold")
         self.assertIn("O-6001", self.world.entities)
         self.assertIn("✓ 2 entities of 'orchid' saved", self.output())
@@ -292,7 +292,7 @@ entities:
   - {type: Group, id: care, attributes: {}}
   - {type: User, id: dana, attributes: {region: EU}, parents: [[Group, care]]}
 """})
-        self.seeded()
+        self._seeded()
         self.world.entities["dana"]["parents"] = []
         self.world.entities["care"]["source"] = "someone"
         authz.seed()
@@ -301,7 +301,7 @@ entities:
         self.assertEqual(self.world.entities["dana"]["kind"], "PRINCIPAL")
 
     def test_attributes_the_platform_adds_are_left_alone(self):
-        self.seeded()
+        self._seeded()
         self.world.entities["C-1001"]["attributes"]["_importedAt"] = "2026-10-13"
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
@@ -316,7 +316,7 @@ entities:
         authz.seed()
         self.seed_files({"authz/entities.yaml": ENTITIES + "  - {type: Customer, id: C-1002, attributes: {region: EU}}\n"})
         authz.seed()
-        [record] = self.records()
+        [record] = self._records()
         self.assertEqual((record["ids"], record["count"]), (["C-1001", "O-5001", "C-2001", "O-6001", "C-1002"], 5))
         self.assertEqual(self.world.bulks[-1], ["C-1002"])
 
@@ -329,7 +329,7 @@ entities:
   - {type: Customer, id: C-3001, attributes: {region: US}}
 """})
         authz.seed()
-        [record] = self.records()
+        [record] = self._records()
         self.assertEqual(record["ids"], ["C-1001", "O-5001", "C-2001", "O-6001", "C-3001"], "the stale ids where the record has them")
 
     def test_no_secret_or_attribute_is_recorded(self):
@@ -361,7 +361,7 @@ class Strangers(Case):
         self.state.write_text("[]", encoding="utf-8")
         with self.assertRaisesRegex(common.SeedError, "exists in Authorization Management and the seed did not create it"):
             authz.seed()
-        self.assertEqual(len(self.bulk_calls()), 1, "nothing more was saved")
+        self.assertEqual(len(self._bulk_calls()), 1, "nothing more was saved")
 
     def test_an_entity_the_seed_made_and_someone_gave_another_source_is_put_back(self):
         authz.seed()
@@ -398,7 +398,7 @@ class Refusals(Case):
             authz.seed()
         self.assertEqual(self.world.by_type("Customer"), ["C-1001", "C-2001"])
         self.assertEqual(self.world.by_type("Order"), ["O-5001"])
-        [record] = self.records()
+        [record] = self._records()
         self.assertEqual(record["ids"], ["C-1001", "O-5001", "C-2001"], "recorded: what the platform took, and nothing it refused")
         self.assertEqual(common.notes(authz.SECTION, "entities"), [], "the answer said what was saved, and that is recorded")
 
@@ -409,14 +409,14 @@ class Refusals(Case):
         self.world.refused.clear()
         authz.seed()
         self.assertEqual(self.world.bulks[-1], ["O-6001"])
-        self.assertEqual(self.records()[0]["ids"], ["C-1001", "O-5001", "C-2001", "O-6001"])
+        self.assertEqual(self._records()[0]["ids"], ["C-1001", "O-5001", "C-2001", "O-6001"])
 
     def test_a_request_the_platform_answers_with_an_error_says_what_it_said_in_one_line(self):
         self.platform.add({("POST", BULK): (400, {"message": "entity C-1001: the type 'Customer' is not\nallowed"})})
         with self.assertRaisesRegex(common.SeedError, r"^The entities refused by Authorization Management \(HTTP 400\): "
                                                      r"entity C-1001: the type 'Customer' is not allowed$"):
             authz.seed()
-        self.assertEqual(self.records(), [])
+        self.assertEqual(self._records(), [])
         self.assertEqual(common.notes(authz.SECTION, "entities"), [], "a 4xx takes the note back: nothing was saved")
 
     def test_an_entity_someone_made_after_a_refused_request_is_never_taken_over(self):
@@ -448,7 +448,7 @@ class Refusals(Case):
         authz.seed()
         self.assertEqual(authz.made_entities(), {"C-1001", "O-5001", "C-2001", "O-6001"})
         self.assertEqual(common.notes(authz.SECTION, "entities"), [])
-        self.assertEqual(len(self.bulk_calls()), 1)
+        self.assertEqual(len(self._bulk_calls()), 1)
         self.assertIn("! 4 entities of 'orchid': saved by an earlier seed that lost the platform's answer", self.output())
         authz.remove(common.created())
         self.assertEqual(self.world.entities, {})
@@ -472,7 +472,7 @@ class Refusals(Case):
         self.platform.add({("POST", BULK): (200, {"status": "PARTIAL", "created": 3, "failed": 1, "results": [], "errors": []})})
         with self.assertRaisesRegex(common.SeedError, "^Authorization Management refused 1 of 4 entities: no reason given$"):
             authz.seed()
-        self.assertEqual(sum(x["count"] for x in self.records()), 4, "recorded: deleting what is not there is no error")
+        self.assertEqual(sum(x["count"] for x in self._records()), 4, "recorded: deleting what is not there is no error")
 
     def test_a_file_that_is_wrong_changes_nothing(self):
         self.seed_files({"authz/entities.yaml": "source: orchid\nentities: [{type: Customer, id: C-1}, {type: Customer, id: C-1}]\n"})
@@ -658,17 +658,17 @@ class Catalog(Case):
         authz.seed()
         self.assertEqual(self.world.bulks, [["quick"]])
         self.assertEqual(self.world.entities["quick"]["parents"], [{"entityType": "Model", "entityId": "haiku-9"}])
-        records = {x["name"]: x["ids"] for x in self.records()}
+        records = {x["name"]: x["ids"] for x in self._records()}
         self.assertEqual(records, {"gravitee-catalog": ["desk", "desk.get_customer", "close-ticket", "haiku-9", "big-7b"],
                                    "orchid": ["quick"]})
 
     def test_a_second_seed_saves_nothing_though_the_time_of_the_import_differs(self):
-        self.seeded()
+        self._seeded()
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_an_entry_the_catalog_changed_is_imported_again_and_only_it(self):
-        self.seeded()
+        self._seeded()
         self.items["model"][1]["definition"]["description"] = "Bigger"
         authz.seed()
         self.assertEqual([x["entityId"] for x in self.imports()], ["big-7b"])
@@ -681,7 +681,7 @@ class Catalog(Case):
         authz.seed()
         self.assertNotIn("haiku-9", [x["entityId"] for x in self.imports()])
         self.assertEqual(self.world.entities["haiku-9"]["attributes"]["_importedAt"], "earlier")
-        self.assertNotIn("haiku-9", next(x["ids"] for x in self.records() if x["name"] == "gravitee-catalog"))
+        self.assertNotIn("haiku-9", next(x["ids"] for x in self._records() if x["name"] == "gravitee-catalog"))
         authz.remove(common.created())
         self.assertEqual(list(self.world.entities), ["haiku-9"])
 
@@ -717,7 +717,7 @@ class Catalog(Case):
                                                            (400, {"message": "bad\nid"})]})
         with self.assertRaisesRegex(common.SeedError, r"^MCPTool 'close-ticket' refused by Authorization Management \(HTTP 400\): bad id$"):
             authz.seed()
-        self.assertEqual(next(x["ids"] for x in self.records() if x["name"] == "gravitee-catalog"), ["desk", "desk.get_customer"])
+        self.assertEqual(next(x["ids"] for x in self._records() if x["name"] == "gravitee-catalog"), ["desk", "desk.get_customer"])
         self.assertEqual(common.notes(authz.SECTION, "entities"), [])
 
     def test_the_import_leaves_the_note_of_the_entities_of_the_file_for_them_to_take(self):
@@ -733,7 +733,7 @@ class Catalog(Case):
         self.assertEqual(common.notes(authz.SECTION, "entities"), [])
 
     def test_a_removal_deletes_a_tool_before_its_server(self):
-        self.seeded()
+        self._seeded()
         authz.remove(common.created())
         deleted = [path.rsplit("/", 1)[1] for method, path in self.platform.changes() if method == "DELETE"]
         self.assertLess(deleted.index("desk.get_customer"), deleted.index("desk"))
@@ -769,7 +769,7 @@ class Agents(Case):
 
     def test_a_second_seed_saves_nothing_and_an_edited_policy_is_put_back(self):
         self.seed_files({"authz/policies/01-reads.yaml": POLICY})
-        self.seeded()
+        self._seeded()
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
         policy = next(iter(self.world.policies.values()))
@@ -851,14 +851,14 @@ class SchemaDocument(Case):
         self.assertIn("✓ Schema created", self.output())
 
     def test_a_second_seed_saves_nothing_and_does_not_validate_what_is_there(self):
-        self.seeded()
+        self._seeded()
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(self.platform.sent("POST", SCHEMA + "/validate"), [])
         self.assertIn("Schema exists", self.output())
 
     def test_spacing_and_line_breaks_are_no_difference(self):
-        self.seeded()
+        self._seeded()
         self.world.schema_text = " ".join(SCHEMA_TEXT.split()) + "\n\n"
         authz.seed()
         self.assertEqual(self.platform.changes(), [])
@@ -916,7 +916,7 @@ class SchemaDocument(Case):
         self.assertEqual(common.created(), [])
 
     def test_a_schema_the_seed_made_and_someone_edited_is_put_back(self):
-        self.seeded()
+        self._seeded()
         self.world.schema_text = "entity Edited;"
         authz.seed()
         self.assertEqual(self.platform.changes(), [("POST", SCHEMA + "/validate"), ("PUT", SCHEMA)])

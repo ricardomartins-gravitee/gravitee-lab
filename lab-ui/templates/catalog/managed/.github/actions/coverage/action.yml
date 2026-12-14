@@ -1,0 +1,28 @@
+# Managed by the Lab catalog standard 21: change it with catalog.py upgrade, in a pull request a maintainer reads.
+name: Catalog coverage
+description: Build and test the catalog's apps offline and collect reports for SonarQube
+
+runs:
+  using: composite
+  steps:
+    - name: Plan the catalog tests
+      id: plan
+      shell: bash
+      run: python3 -I lab/lab-ui/catalog.py ci plan catalog --event workflow_dispatch --github-output
+    - name: Build the catalog apps
+      if: steps.plan.outputs.compile == 'true'
+      shell: bash
+      env:
+        UNITS: ${{ steps.plan.outputs.units }}
+      run: python3 -I lab/lab-ui/catalog.py ci build catalog --units "$UNITS" --platform linux/amd64 --ci
+    - name: Measure Python and JavaScript coverage in the app tests
+      if: steps.plan.outputs.compile == 'true'
+      shell: bash
+      env:
+        UNITS: ${{ steps.plan.outputs.units }}
+      run: |
+        tool="$RUNNER_TEMP/catalog-coverage-tool"
+        python3 -m pip install --disable-pip-version-check --target "$tool" \
+          --only-binary=:all: --implementation py --abi none --platform any coverage==7.18.0
+        python3 -I lab/lab-ui/catalog.py ci test catalog --units "$UNITS" --ci \
+          --coverage-tool "$tool" --coverage-dir "$RUNNER_TEMP/catalog-sonar-coverage"

@@ -72,17 +72,17 @@ class Dashboard(Seed):
         self.platform.add(self.console.routes())
         self.seed_files({"aim/dashboards/acme-bakery-ai-spend-and-safety.yaml": FILE.read_text(encoding="utf-8")})
 
-    def seed(self):
+    def _seed(self):
         aim_dashboards.seed()
 
-    def the_dashboard(self):
+    def _the_dashboard(self):
         return self.console.dashboards[ID]
 
 
 class FirstRun(Dashboard):
 
     def test_it_is_created_with_the_id_its_file_chooses_and_recorded(self):
-        self.seed()
+        self._seed()
         [call] = self.platform.sent("POST", OBSERVABILITY + "/dashboards")
         self.assertEqual((call.json["id"], call.json["title"]), (ID, TITLE))
         [made] = common.created()
@@ -90,7 +90,7 @@ class FirstRun(Dashboard):
                          ("aim-dashboards", "dashboard", "dashboards", ID, ID))
 
     def test_it_is_sent_without_the_notes_of_the_file(self):
-        self.seed()
+        self._seed()
         [call] = self.platform.sent("POST", OBSERVABILITY + "/dashboards")
         self.assertEqual(sorted(call.json), ["description", "filters", "id", "module", "timeRange", "title", "widgets"])
 
@@ -98,10 +98,10 @@ class FirstRun(Dashboard):
         text = FILE.read_text(encoding="utf-8")
         self.assertIn(f"id: {ID}\n", text)
         self.seed_files({"aim/dashboards/copy.yaml": text.replace(f"id: {ID}\n", f"id: {ID}-copy\n")})
-        self.seed()
+        self._seed()
         self.assertEqual(sorted(x["id"] for x in common.created()), [ID, ID + "-copy"])
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
         aim_dashboards.remove(common.created())
         self.assertEqual(self.console.dashboards, {})
@@ -116,25 +116,25 @@ class ModuleRequired(Dashboard):
         self.console.module_required = True
 
     def test_a_release_creates_it_with_the_module_in_one_request(self):
-        self.seed()
+        self._seed()
         sent = self.platform.sent("POST", OBSERVABILITY + "/dashboards")
         self.assertEqual([call.json.get("module") for call in sent], ["aim"])
-        self.assertEqual(self.the_dashboard()["module"], "aim")
+        self.assertEqual(self._the_dashboard()["module"], "aim")
 
     def test_a_second_run_writes_nothing_and_an_edited_dashboard_is_put_back_with_its_module(self):
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
         self.console.dashboards[ID]["title"] = "Mine"
-        self.seed()
+        self._seed()
         [call] = self.platform.sent("PUT", OBSERVABILITY + f"/dashboards/{ID}")
         self.assertEqual((call.json["title"], call.json["module"]), (TITLE, "aim"))
 
     def test_the_amp_demo_build_creates_it_with_no_module(self):
         self.console.module_required = False
         self.version("4.13.0-amp-demo-SNAPSHOT", versions.APIM)
-        self.seed()
+        self._seed()
         [call] = self.platform.sent("POST", OBSERVABILITY + "/dashboards")
         self.assertNotIn("module", call.json)
 
@@ -143,33 +143,33 @@ class SecondRun(Dashboard):
 
     def setUp(self):
         super().setUp()
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
 
     def test_nothing_is_written(self):
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(len(common.created()), 1)
 
     def test_a_widget_someone_removed_is_put_back_over_whatever_revision_is_stored(self):
-        self.the_dashboard()["widgets"].pop()
-        self.the_dashboard()["version"] = 7
-        self.seed()
+        self._the_dashboard()["widgets"].pop()
+        self._the_dashboard()["version"] = 7
+        self._seed()
         [call] = self.platform.sent("PUT", OBSERVABILITY + f"/dashboards/{ID}")
         self.assertEqual(call.headers["If-Match"], "*")
-        self.assertEqual(len(self.the_dashboard()["widgets"]), len(call.json["widgets"]))
-        self.assertEqual(self.the_dashboard()["version"], 8)
+        self.assertEqual(len(self._the_dashboard()["widgets"]), len(call.json["widgets"]))
+        self.assertEqual(self._the_dashboard()["version"], 8)
         self.assertEqual(self.platform.changes(), [("PUT", OBSERVABILITY + f"/dashboards/{ID}")])
 
     def test_a_dashboard_of_that_id_the_seed_did_not_create_is_never_adopted(self):
         common.save_created([])
         with self.assertRaisesRegex(common.SeedError, "acme-bakery-ai-spend-and-safety is the id of a dashboard the seed did not create"):
-            self.seed()
+            self._seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_another_dashboard_is_never_touched(self):
         self.console.dashboards["my-dashboard"] = {"id": "my-dashboard", "title": "My dashboard"}
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(self.console.dashboards["my-dashboard"], {"id": "my-dashboard", "title": "My dashboard"})
 
@@ -178,7 +178,7 @@ class Removal(Dashboard):
 
     def setUp(self):
         super().setUp()
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
 
     def test_the_dashboard_goes_and_nothing_else(self):

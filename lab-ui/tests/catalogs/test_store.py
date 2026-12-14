@@ -349,7 +349,7 @@ class Rejections(Case):
                 self.assertTrue(all(part and part not in (".", "..") for part in e.path.split("/")), e.path)
             self.assertEqual(len({e.path.lower() for e in kept}), len(kept), "no two files that a Mac would write as one")
             store.unit_digests(kept)
-        self.assertTrue({"ST01", "ST02", "ST03", "ST04", "ST05", "ST06", "ST07", "ST09", "ST13", "ST14", "ST15"} <= seen, seen)
+        self.assertLessEqual({"ST01", "ST02", "ST03", "ST04", "ST05", "ST06", "ST07", "ST09", "ST13", "ST14", "ST15"}, seen, seen)
 
     def test_an_entry_needs_only_a_mode_a_path_and_a_size_and_comes_back_as_it_was_given(self):
         rows = [Row("100644", "catalog.yml", 3), Row("100644", "addons/echo/compose.yml", 3), Row("120000", "addons/echo/l", 1),
@@ -532,7 +532,7 @@ class Remote(Case):
         """The store filled from the remote: its tip."""
         return store.fetch(self.address, "main", self.store)
 
-    def prefetched(self):
+    def _prefetched(self):
         """The same, the first time by a fetch and after that by a copy of what that fetch made: the same objects and
         references, for a tenth of the time. Its tip."""
         cache = gitfixture.home() / "fetched" / "hub.git"
@@ -968,7 +968,7 @@ class Reading(Remote):
 
     def setUp(self):
         super().setUp()
-        self.tip = self.prefetched()
+        self.tip = self._prefetched()
 
     def test_the_listing_is_every_file_of_the_commit_with_its_mode_and_size(self):
         entries = store.listing(self.store, self.tip)
@@ -1006,7 +1006,7 @@ class Reading(Remote):
                                       "addons/echo/ünicode.md": "w"})
         tip = self.fetched()
         paths = {e.path for e in store.listing(self.store, tip)}
-        self.assertTrue({"addons/echo/a\nb", 'addons/echo/q"t', "addons/echo/tab\there", "addons/echo/ünicode.md"} <= paths)
+        self.assertLessEqual({"addons/echo/a\nb", 'addons/echo/q"t', "addons/echo/tab\there", "addons/echo/ünicode.md"}, paths)
 
     def test_the_filter_over_a_real_hostile_listing_keeps_the_good_and_counts_the_rest(self):
         kept, ignored = store.selected(store.listing(self.store, self.tip))
@@ -1150,14 +1150,14 @@ class Reading(Remote):
 
     def test_a_subject_is_cleaned_and_clipped(self):
         long = "Make the thing that the people use do more of what they asked for in the first place " * 2
-        tip = self.commits(long, "Two\tspaces\x1b[31m red\x07 and‮ bidi", "   Padded   subject   ")
+        tip = self.commits(long, "Two\tspaces\x1b[31m red\x07 and\u202e bidi", "   Padded   subject   ")
         found = store.log(self.store, self.tip, tip, ["addons/echo"])
         self.assertEqual(found[0], "Padded subject")
         self.assertEqual(found[1], "Two spaces [31m red and bidi")
         self.assertTrue(150 < len(found[2]) <= 160, len(found[2]))
         self.assertTrue(found[2].startswith("Make the thing") and found[2].endswith("…"))
         for subject in found:
-            self.assertFalse(re.search(r"[\x00-\x1f\x7f‮]", subject), repr(subject))
+            self.assertFalse(re.search(r"[\x00-\x1f\x7f\u202e]", subject), repr(subject))
 
     def test_a_signature_check_that_the_person_asked_git_for_is_not_part_of_the_subjects(self):
         """`log.showSignature` in the configuration of the person prints gpg's lines among the subjects, and runs gpg for

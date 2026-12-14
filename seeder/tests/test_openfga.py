@@ -77,7 +77,7 @@ class Case(Seed):
     def store_file(self, tuples=(), **spec):
         self.seed_files({FILE: json.dumps({"name": "Documents", "model": "model\n  schema 1.1\n", "tuples": list(tuples), **spec})})
 
-    def stores_made(self):
+    def _stores_made(self):
         return [(x["product"], x["kind"], x["label"], x["name"], x["id"]) for x in common.created()]
 
 
@@ -125,12 +125,12 @@ class Stores(Case):
         self.store_file()
         stores = openfga.seed()
         self.assertEqual(self.fga.stores, {"store-1": "Documents"})
-        self.assertEqual(self.stores_made(), [("openfga", "store", "OpenFGA stores", "Documents", "store-1")])
+        self.assertEqual(self._stores_made(), [("openfga", "store", "OpenFGA stores", "Documents", "store-1")])
         self.assertEqual(stores, {"Documents": {"id": "store-1", "model_id": "model-1"}})
         self.assertIn("✓ Store 'Documents' created", self.output())
         openfga.seed()
         self.assertEqual(self.platform.sent("POST", "/stores")[1:], [])
-        self.assertEqual(len(self.stores_made()), 1)
+        self.assertEqual(len(self._stores_made()), 1)
         self.assertIn("Store 'Documents' exists", self.output())
 
     def test_a_store_made_elsewhere_is_used_and_not_recorded(self):

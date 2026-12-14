@@ -221,24 +221,24 @@ class Case(Seed):
         self.am = AccessManagement()
         self.platform.add(self.am.routes())
 
-    def use_bank_files(self):
+    def _use_bank_files(self):
         patch = mock.patch.object(common, "SEED_DIR", ACME_SEED)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def writes(self):
+    def _writes(self):
         """What the seed changed: signing in again is not a change."""
         return [change for change in self.platform.changes() if change != LOGIN]
 
     def seed(self):
         am.seed({})
 
-    def again(self):
+    def _again(self):
         """A seed, and the calls of that seed alone kept."""
         self.platform.calls.clear()
         self.seed()
 
-    def settle(self):
+    def _settle(self):
         """What AM does at the first sign-in of a person: fields of its own in a profile."""
         for user in self.am.objects("users"):
             user["additionalInformation"].update(sub=user["id"], given_name=user["firstName"], auth_time=1)
@@ -249,7 +249,7 @@ class Bank(Case):
 
     def setUp(self):
         super().setUp()
-        self.use_bank_files()
+        self._use_bank_files()
         self.seed()
 
     def test_the_groups_have_their_members_added_through_the_path_of_the_member(self):
@@ -273,14 +273,14 @@ class Bank(Case):
             ("user", "users", "alice@acme-bakery.test"), ("user", "users", "bob@acme-bakery.test"), ("user", "users", "tina@acme-bakery.test")])
 
     def test_a_second_seed_saves_nothing(self):
-        self.settle()
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._settle()
+        self._again()
+        self.assertEqual(self._writes(), [])
         self.assertEqual(len(common.created()), 10)
 
     def test_the_log_says_what_it_saved_for_an_application_and_what_it_left_as_the_file_says(self):
         self.assertEqual(self.output().count("✓ OAuth settings and identity provider"), 3, "the three applications were saved")
-        self.settle()
+        self._settle()
         self.stdout.seek(0)
         self.stdout.truncate()
         self.seed()
@@ -293,8 +293,8 @@ class Bank(Case):
         domain["tokenExchangeSettings"].update(enabled=False, allowImpersonation=True)
         domain["oidc"]["clientRegistrationSettings"]["allowLocalhostRedirectUri"] = False
         domain["oidc"]["redirectUriStrictMatching"] = False
-        self.again()
-        self.assertEqual(self.writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}")])
+        self._again()
+        self.assertEqual(self._writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}")])
         self.assertEqual((domain["enabled"], domain["tokenExchangeSettings"]["enabled"],
                           domain["tokenExchangeSettings"]["allowImpersonation"]), (True, True, False))
         self.assertTrue(domain["oidc"]["clientRegistrationSettings"]["allowLocalhostRedirectUri"])
@@ -304,8 +304,8 @@ class Bank(Case):
         ace = self.am.one("applications", clientId="ace-agent")
         ace["settings"]["oauth"]["tokenCustomClaims"] = ace["settings"]["oauth"]["tokenCustomClaims"][:2]
         ace["identityProviders"] = []
-        self.again()
-        self.assertEqual(len(self.writes()), 2)
+        self._again()
+        self.assertEqual(len(self._writes()), 2)
         self.assertEqual(len(ace["settings"]["oauth"]["tokenCustomClaims"]), 5)
         self.assertEqual(ace["identityProviders"][0]["identity"], "idp-1")
 
@@ -315,38 +315,38 @@ class Bank(Case):
                                         forceS256CodeChallengeMethod=False, redirectUris=["http://localhost:8110/callback"])
         web["settings"]["advanced"]["skipConsent"] = False
         applications = len(self.am.objects("applications"))
-        self.again()
-        self.assertEqual(self.writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}/applications/{web['id']}")])
+        self._again()
+        self.assertEqual(self._writes(), [("PATCH", f"{DOMAINS}/{self.domain_id()}/applications/{web['id']}")])
         oauth = web["settings"]["oauth"]
         self.assertEqual((oauth["grantTypes"], oauth["responseTypes"], oauth["forcePKCE"], oauth["forceS256CodeChallengeMethod"]),
                          (["authorization_code", "refresh_token"], ["code"], True, True))
         self.assertEqual(oauth["redirectUris"], ["http://localhost:8110/callback", "http://127.0.0.1:8110/callback"])
         self.assertTrue(web["settings"]["advanced"]["skipConsent"])
         self.assertEqual(len(self.am.objects("applications")), applications, "changed, not made again")
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._again()
+        self.assertEqual(self._writes(), [])
 
     def test_a_profile_someone_changed_is_made_as_the_file_says_with_the_fields_of_am_kept(self):
         tina = self.am.one("users", username="tina@acme-bakery.test")
         tina["additionalInformation"] = {"role": "customer", "sub": "from-am", "given_name": "Tina"}
-        self.again()
+        self._again()
         self.assertEqual(tina["additionalInformation"], {"role": "teller", "sub": "from-am", "given_name": "Tina", "name": "Tina Torres"})
-        self.assertEqual(self.writes(), [("PUT", f"{DOMAINS}/{self.domain_id()}/users/{tina['id']}")])
+        self.assertEqual(self._writes(), [("PUT", f"{DOMAINS}/{self.domain_id()}/users/{tina['id']}")])
 
     def test_a_profile_made_again_keeps_the_other_fields_someone_changed(self):
         tina = self.am.one("users", username="tina@acme-bakery.test")
         tina.update(displayName="T.", enabled=False, client="app-1")
         tina["additionalInformation"]["role"] = "customer"
-        self.again()
+        self._again()
         self.assertEqual((tina["displayName"], tina["enabled"], tina["client"]), ("T.", False, "app-1"))
         self.assertEqual(tina["additionalInformation"]["role"], "teller")
 
     def test_a_group_that_lost_a_member_gets_it_back_and_the_others_stay(self):
         customers = self.am.one("groups", name="customers")
         customers["members"].pop()
-        self.again()
+        self._again()
         self.assertEqual(len(customers["members"]), 2)
-        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(len(self._writes()), 1)
 
     def domain_id(self):
         return next(iter(self.am.domains))
@@ -380,7 +380,7 @@ class Settings(Case):
     def test_an_application_is_made_then_given_its_settings_and_its_identity_provider(self):
         self.seed_files({"am/domain.yaml": "name: example\n", "am/applications/site.yaml": json.dumps(self.SPEC)})   # JSON is YAML
         self.seed()
-        self.assertEqual(self.writes(),
+        self.assertEqual(self._writes(),
                          [("POST", DOMAINS), ("PATCH", f"{DOMAINS}/domain-1"), ("POST", f"{DOMAINS}/domain-1/applications"),
                           ("PATCH", f"{DOMAINS}/domain-1/applications/application-2"),
                           ("PATCH", f"{DOMAINS}/domain-1/applications/application-2")])
@@ -406,16 +406,16 @@ class Settings(Case):
             [patch, _] = self.platform.sent("PATCH", f"{DOMAINS}/domain-1/applications/{app['id']}")
             self.assertEqual(patch.json["settings"]["oauth"]["responseTypes"], responses, name)
             self.assertEqual(app["settings"]["oauth"]["grantTypes"], oauth["grantTypes"], name)
-        self.again()
-        self.assertEqual(self.writes(), [], "response types AM keeps as a set are those the seed sent")
+        self._again()
+        self.assertEqual(self._writes(), [], "response types AM keeps as a set are those the seed sent")
 
     def test_the_order_am_keeps_the_scopes_of_an_application_in_is_no_difference(self):
         spec = {**self.SPEC, "scopes": ["openid", "profile"]}
         self.seed_files({"am/domain.yaml": "name: example\n", "am/applications/site.yaml": json.dumps(spec)})
         self.seed()
         self.am.one("applications", clientId="site")["settings"]["oauth"]["scopeSettings"].reverse()
-        self.again()
-        self.assertEqual(self.writes(), [])
+        self._again()
+        self.assertEqual(self._writes(), [])
 
     def test_a_domain_is_patched_with_its_settings_as_the_file_gives_them(self):
         self.seed_files({"am/domain.yaml": "name: example\nsettings: {tokenExchangeSettings: {enabled: true}}\n"})
@@ -428,7 +428,7 @@ class Kinds(Case):
     """The records and the removal."""
 
     def test_a_removal_deletes_each_kind_where_it_lives_and_the_domain_last(self):
-        self.use_bank_files()
+        self._use_bank_files()
         self.seed()
         am.remove(common.created())
         deletes = [path.split("/")[-2:] for method, path in self.platform.changes() if method == "DELETE"]
@@ -445,7 +445,7 @@ class Kinds(Case):
         self.am.domains["d"] = {"id": "d", "name": "mine"}
         self.seed()
         self.seed()
-        self.assertEqual(self.writes(), [("PATCH", f"{DOMAINS}/d")], "configured once, as it says, then left alone")
+        self.assertEqual(self._writes(), [("PATCH", f"{DOMAINS}/d")], "configured once, as it says, then left alone")
         self.assertEqual(self.am.domains["d"]["oidc"], {"x": 1})
         self.assertEqual(common.created(), [])
 
@@ -453,7 +453,7 @@ class Kinds(Case):
         self.seed_files({"am/domain.yaml": "name: bank\nsettings: {oidc: {x: 1}}\n"})
         self.seed()
         self.seed()
-        self.assertEqual(self.writes(), [("POST", DOMAINS), ("PATCH", f"{DOMAINS}/domain-1")])
+        self.assertEqual(self._writes(), [("POST", DOMAINS), ("PATCH", f"{DOMAINS}/domain-1")])
         self.assertIn("Settings as the file says", self.output())
 
     def test_a_changed_setting_is_sent_again(self):
@@ -461,7 +461,7 @@ class Kinds(Case):
         self.seed()
         self.seed_files({"am/domain.yaml": "name: bank\nsettings: {oidc: {x: 2}}\n"})
         self.seed()
-        self.assertEqual(len([c for c in self.writes() if c[0] == "PATCH"]), 2)
+        self.assertEqual(len([c for c in self._writes() if c[0] == "PATCH"]), 2)
         self.assertEqual(self.am.domains["domain-1"]["oidc"], {"x": 2})
         self.assertEqual(common.created(), [{"product": "am", "kind": "domain", "label": "domains", "name": "bank", "id": "domain-1"}],
                          "one record, written when the domain was made and holding nothing about its settings")
@@ -512,7 +512,7 @@ class Session(Case):
         self.assertEqual([call.auth for call in self.platform.sent(*LOGIN)], [("admin", "adminadmin")] * 2)
 
     def test_a_seed_that_lasts_longer_than_the_token_goes_on(self):
-        self.use_bank_files()
+        self._use_bank_files()
         self.am.expires_at = 15
         am.seed({})
         self.assertEqual(self.am.logins, 2)
@@ -568,7 +568,7 @@ class Gateway(Case):
                 return 200, {"access_token": "a token"}
             known.add(call.auth)
             return 401, {"error": "invalid_client"}
-        self.use_bank_files()
+        self._use_bank_files()
         self.gateway([404, 404, (200, {})], token)
         am.seed({})
         calls = [call.url for call in self.platform.calls]
@@ -580,13 +580,13 @@ class Gateway(Case):
         self.assertEqual({str(call.data) for call in self.asked()}, {str({"grant_type": "client_credentials"})})
 
     def test_a_grant_the_application_may_not_use_still_says_the_gateway_knows_it(self):
-        self.use_bank_files()
+        self._use_bank_files()
         self.gateway((200, {}), (400, {"error": "unauthorized_client"}))
         am.seed({})
         self.assertEqual(len(self.asked()), 3)
 
     def test_a_domain_the_gateway_never_serves_ends_the_seed_with_an_error_that_names_it(self):
-        self.use_bank_files()
+        self._use_bank_files()
         self.gateway(404, (200, {}))
         with self.assertRaisesRegex(common.SeedError, "Domain 'acme-bakery' on the gateway not ready"):
             am.seed({})

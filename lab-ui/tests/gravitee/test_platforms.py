@@ -88,7 +88,7 @@ class Platforms(Case):
     def create(self, environment=DEV, name="lab", project=PROJECT, platform="gravitee-cloud"):
         return platforms.create_gateway(project, platform, environment, name)
 
-    def held(self):
+    def _held(self):
         """The token the add-on holds."""
         return envfiles.read(ADDON_ENV).get("HYSSOP_CLOUD_TOKEN")
 
@@ -131,7 +131,7 @@ class Register(Platforms):
         self.assertEqual(envfiles.read(".env"), {"GRAVITEE_LICENSE": "keep-me",
                                                  "PLATFORM_GRAVITEE_CLOUD_TOKEN": fake_cloud.TOKEN})
         self.assertEqual(stat.S_IMODE((self.root / ".env").stat().st_mode), 0o600)
-        self.assertFalse(fake_cloud.TOKEN in self.text(platforms.FILE), "the token is in the record")
+        self.assertNotIn(fake_cloud.TOKEN, self.text(platforms.FILE), "the token is in the record")
 
     def test_the_address_is_kept_normalised(self):
         self.assertEqual(self.add(url=self.url + "/management/")["url"], self.url)
@@ -204,7 +204,7 @@ class Register(Platforms):
             seen.append(str(caught.exception))
         seen += [platforms.read(), platforms.listing(), self.text(platforms.FILE)]
         self.assertHidden(seen)
-        self.assertFalse("wrong-token-for-the-fake" in json.dumps(seen), "the token that was refused is in it")
+        self.assertNotIn("wrong-token-for-the-fake", json.dumps(seen), "the token that was refused is in it")
 
     def test_a_refusal_says_the_same_whichever_it_is(self):
         """401, 403 and 404 are the same words: the Cloud does not say which of the token and the id is wrong."""
@@ -661,7 +661,7 @@ class CloudTokens(Platforms):
         self.assertEqual(envfiles.read(".env")[DEV_KEY], fake_cloud.CLOUD_TOKEN, "without the spaces around it")
         self.assertEqual(self.gate_asked(), [("GET", f"{cloud.GATE}/v2/organizations/fake-organization/environments/"
                                                      f"{DEV}/apis")])
-        self.assertFalse(fake_cloud.CLOUD_TOKEN in self.text(platforms.FILE), "the token is in the record")
+        self.assertNotIn(fake_cloud.CLOUD_TOKEN, self.text(platforms.FILE), "the token is in the record")
         self.assertEqual(envfiles.read(".env")[KEY], fake_cloud.TOKEN, "the Account Token stays")
 
     def test_the_environment_says_it_is_valid_until_the_day_the_token_says(self):
@@ -828,10 +828,10 @@ class Gateways(Platforms):
 
     def test_a_gateway_made_while_one_runs_here_does_not_take_its_place(self):
         first = self.create(DEV, "first")["gateway"]
-        held = self.held()
+        held = self._held()
         second = self.create(TEST, "second")["gateway"]
         self.assertEqual((first["here"], second["here"], second["kept"]), (True, False, True))
-        self.assertEqual(self.held(), held, "the add-on still holds the first")
+        self.assertEqual(self._held(), held, "the add-on still holds the first")
         tokens = {k: v for k, v in envfiles.read(".env").items() if "_GATEWAY_" in k}
         self.assertEqual(sorted(tokens), sorted([gateway_key(first["id"]), gateway_key(second["id"])]))
         self.assertEqual(cloud.claims(tokens[gateway_key(second["id"])])["gateway"], second["id"])
@@ -840,7 +840,7 @@ class Gateways(Platforms):
     def test_a_token_the_add_on_holds_already_is_not_replaced_whatever_it_is(self):
         self.write(ADDON_ENV, "HYSSOP_CLOUD_TOKEN=old\n")
         gateway = self.create()["gateway"]
-        self.assertEqual((self.held(), gateway["here"], gateway["kept"]), ("old", False, True))
+        self.assertEqual((self._held(), gateway["here"], gateway["kept"]), ("old", False, True))
 
     def test_what_cannot_be_asked_is_not_asked(self):
         for fields, words in [(dict(name="x"), "2 to 128"), (dict(name=""), "2 to 128"), (dict(name=None), "2 to 128"),
@@ -901,20 +901,20 @@ class Swap(Platforms):
         before = len(self.fake.state.asked)
         self.assertEqual(platforms.swap_gateway(PROJECT, "gravitee-cloud", self.second["id"]), {})
         self.assertEqual(len(self.fake.state.asked), before, "the platform is not asked")
-        self.assertEqual(cloud.claims(self.held())["gateway"], self.second["id"])
+        self.assertEqual(cloud.claims(self._held())["gateway"], self.second["id"])
         self.assertEqual(self.here(), {"first": False, "second": True})
         self.assertEqual(envfiles.read(ADDON_ENV).keys(), {"HYSSOP_CLOUD_TOKEN"})
         platforms.swap_gateway(PROJECT, "gravitee-cloud", self.first["id"])
         self.assertEqual(self.here(), {"first": True, "second": False})
 
     def test_a_gateway_whose_token_is_not_kept_cannot_be_swapped_to(self):
-        held = self.held()
+        held = self._held()
         envfiles.write(".env", {gateway_key(self.second["id"]): None})
         self.assertEqual({g["name"]: g["kept"] for g in check("gravitee-cloud", PROJECT)["gateways"]},
                          {"first": True, "second": False})
         with self.assertRaisesRegex(ValueError, "^Its token is not kept here$"):
             platforms.swap_gateway(PROJECT, "gravitee-cloud", self.second["id"])
-        self.assertEqual(self.held(), held)
+        self.assertEqual(self._held(), held)
 
     def test_what_cannot_be_swapped(self):
         for call, error, words in [
@@ -978,11 +978,11 @@ class Cascades(Platforms):
         self.assertEqual(platforms.delete_gateway(PROJECT, "gravitee-cloud", gateway["id"]), {})
         self.assertEqual(self.fake.state.gateways, {})
         self.assertEqual(envfiles.read(".env"), {"GRAVITEE_LICENSE": "keep-me", KEY: fake_cloud.TOKEN})
-        self.assertEqual(self.held(), "elsewhere", "the add-on holds another gateway's token: it stays")
+        self.assertEqual(self._held(), "elsewhere", "the add-on holds another gateway's token: it stays")
 
     def test_the_gateway_that_runs_here_leaves_the_add_on_without_a_token(self):
         gateway = self.create()["gateway"]
-        self.write(ADDON_ENV, f"HYSSOP_GATEWAY_VERSION=4.12.1\nHYSSOP_CLOUD_TOKEN={self.held()}\n")
+        self.write(ADDON_ENV, f"HYSSOP_GATEWAY_VERSION=4.12.1\nHYSSOP_CLOUD_TOKEN={self._held()}\n")
         platforms.delete_gateway(PROJECT, "gravitee-cloud", gateway["id"])
         self.assertEqual(self.text(ADDON_ENV), "HYSSOP_GATEWAY_VERSION=4.12.1\n")
 
@@ -994,9 +994,9 @@ class Cascades(Platforms):
 
     def test_another_gateway_leaves_the_one_here_alone(self):
         first, second = self.create(DEV, "first")["gateway"], self.create(TEST, "second")["gateway"]
-        held = self.held()
+        held = self._held()
         platforms.delete_gateway(PROJECT, "gravitee-cloud", second["id"])
-        self.assertEqual(self.held(), held)
+        self.assertEqual(self._held(), held)
         self.assertEqual(sorted(k for k in envfiles.read(".env") if "_GATEWAY_" in k), [gateway_key(first["id"])])
 
     def test_a_gateway_the_cloud_does_not_delete_keeps_everything(self):
@@ -1043,17 +1043,17 @@ class RunsHere(Platforms):
         self.second()
         theirs = self.create("fake-client-test", "theirs", platform="client-lab")["gateway"]   # runs here
         self.create(DEV, "mine")   # a gateway of this platform, kept, that does not
-        held = self.held()
+        held = self._held()
         platforms.remove("gravitee-cloud", PROJECT)
-        self.assertEqual(self.held(), held, "the gateway that runs here is another platform's")
+        self.assertEqual(self._held(), held, "the gateway that runs here is another platform's")
         self.assertTrue(platforms.runs_here(PROJECT, "client-lab", theirs["id"]))
         platforms.remove("client-lab", PROJECT)
-        self.assertIsNone(self.held())
+        self.assertIsNone(self._held())
         self.assertFalse((self.root / ADDON_ENV).exists())
 
     def test_forgetting_it_with_the_gateway_here_empties_the_add_on_and_every_key(self):
         gateway = self.create()["gateway"]
-        self.write(ADDON_ENV, f"HYSSOP_GATEWAY_VERSION=4.12.1\nHYSSOP_CLOUD_TOKEN={self.held()}\n")
+        self.write(ADDON_ENV, f"HYSSOP_GATEWAY_VERSION=4.12.1\nHYSSOP_CLOUD_TOKEN={self._held()}\n")
         platforms.remove("gravitee-cloud", PROJECT)
         self.assertEqual(self.text(ADDON_ENV), "HYSSOP_GATEWAY_VERSION=4.12.1\n")
         self.assertEqual(envfiles.read(".env"), {"GRAVITEE_LICENSE": "keep-me"})
@@ -1130,7 +1130,7 @@ class CatalogRecords(Platforms):
         self.assertRegex(str(caught.exception), r"^The platform was forgotten, but what the playgrounds recorded of it "
                                                 r"could not be deleted, delete these yourself: .lab/catalogs/.*Permission denied")
         self.assertEqual([record["id"] for record in platforms.read()], ["gravitee-cloud-2"])
-        self.assertEqual(envfiles.read(".env").get(KEY), None)
+        self.assertIsNone(envfiles.read(".env").get(KEY))
 
     def test_a_playground_that_never_deployed_there_has_nothing_to_delete(self):
         other = paths.unit_folder("playground", "other")

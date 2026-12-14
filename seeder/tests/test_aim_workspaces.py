@@ -273,43 +273,43 @@ class Workspaces(Seed):
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8")})
         self.env(GATEWAY_SYNC_SECONDS="1")
 
-    def seed(self):
+    def _seed(self):
         aim_workspaces.seed()
 
     def the_workspace(self):
         [workspace] = self.world.workspaces.values()
         return workspace
 
-    def budgets(self):
+    def _budgets(self):
         return {b["name"]: (b["costBudget"], b["period"], b.get("requestRate")) for b in self.the_workspace()["budgets"]}
 
 
 class FirstRun(Workspaces):
 
     def test_the_workspace_is_made_as_its_file_says_and_deployed(self):
-        self.seed()
+        self._seed()
         workspace = self.the_workspace()
         self.assertEqual((workspace["name"], workspace["version"], workspace["deploymentState"]), (WORKSPACE, "1.0", "DEPLOYED"))
         self.assertEqual(workspace["contextPath"], "/acme-bakery-teams")
-        self.assertEqual(self.budgets(), {"Customer care": (5_000_000, "DAY", None), "Fraud analytics": (2_000_000, "DAY", None),
+        self.assertEqual(self._budgets(), {"Customer care": (5_000_000, "DAY", None), "Fraud analytics": (2_000_000, "DAY", None),
                                           "Hackathon sandbox": (120_000, "HOUR", {"limit": 20, "period": "MINUTE"})})
 
     def test_a_workspace_is_created_without_tags_from_the_file(self):
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8") + "\ntags: [old-tag]\n"})
-        self.seed()
+        self._seed()
         [created] = self.platform.sent("POST", AIM + "/ai-workspaces")
         self.assertNotIn("tags", created.json)
         self.assertEqual(self.platform.sent("PUT", AIM + "/ai-workspaces/" + self.the_workspace()["id"]), [])
 
     def test_the_models_come_from_the_catalog_provider_under_their_aliases(self):
-        self.seed()
+        self._seed()
         [component] = self.the_workspace()["models"]
         self.assertEqual(component["providerId"], "prov-1")
         self.assertEqual({m["name"]: m["aliases"] for m in component["models"]}, {"qwen3:1.7b": ["smart"], "qwen3:0.6b": ["lite"]})
         self.assertEqual(component["modelGovernance"]["prefixPolicy"], {"policy": "NO_PREFIX"})
 
     def test_the_router_steps_carry_their_configuration_as_a_json_string(self):
-        self.seed()
+        self._seed()
         [saved] = self.platform.sent("PUT", re.compile(AIM + "/ai-workspaces/[^/]+/router"))
         [step] = saved.json["request"]
         self.assertEqual((step["policy"], step["condition"]),
@@ -320,13 +320,13 @@ class FirstRun(Workspaces):
                          [("Plenty left", ["smart"]), ("Running low", ["lite"])])
 
     def test_the_calls_of_the_workspace_are_traced_like_those_of_the_proxies_so_that_an_answer_has_its_trace_in_gamma(self):
-        self.seed()
+        self._seed()
         analytics = self.the_workspace()["analytics"]
         self.assertEqual((analytics["tracing"], analytics["otelLogs"]), ({"enabled": True, "verbose": True}, {"enabled": True}))
 
     def test_the_teams_are_made_platform_users_and_the_presenter_is_found_not_made(self):
         self.world.users["user-admin"] = ADMIN
-        self.seed()
+        self._seed()
         made = [u for u in self.world.users.values() if u["source"] == "gravitee"]
         self.assertEqual(sorted(u["sourceId"] for u in made), sorted(TEAMS))
         self.assertEqual({u["firstname"] + " " + u["lastname"] for u in made},
@@ -343,7 +343,7 @@ class FirstRun(Workspaces):
             self.world.users[user_id] = {"id": user_id, "source": "gravitee", "sourceId": f"{source_id}-{index}"}
         self.world.users["existing"] = {"id": "existing", "source": "gravitee", "sourceId": source_id}
 
-        self.seed()
+        self._seed()
 
         self.assertIn("existing", [m["userId"] for m in self.the_workspace()["members"]])
         self.assertNotIn(source_id, [c.json["sourceId"] for c in self.platform.sent("POST", USERS)])
@@ -355,7 +355,7 @@ class FirstRun(Workspaces):
         self.assertEqual(self.platform.changes(), [])
 
     def test_each_team_is_in_the_budget_that_carries_its_name(self):
-        self.seed()
+        self._seed()
         budgets = {b["id"]: b["name"] for b in self.the_workspace()["budgets"]}
         users = {u["id"]: u["sourceId"] for u in self.world.users.values()}
         self.assertEqual({users[m["userId"]]: budgets[m["budgetId"]] for m in self.the_workspace()["members"]},
@@ -363,31 +363,31 @@ class FirstRun(Workspaces):
 
     def test_only_what_the_seed_created_is_recorded_with_plural_labels(self):
         self.world.users["user-admin"] = ADMIN
-        self.seed()
+        self._seed()
         records = sorted((x["product"], x["kind"], x["label"], x["name"]) for x in common.created())
         self.assertEqual(records, sorted([("aim-workspaces", "workspace", "AI workspaces", WORKSPACE)]
                                          + [("aim-workspaces", "workspace-user", "workspace users", name) for name in TEAMS]))
 
     def test_no_key_is_written_anywhere(self):
-        self.seed()
+        self._seed()
         written = json.dumps([call.json for call in self.platform.calls if call.json]) + self.state.read_text(encoding="utf-8") + self.output()
         self.assertNotIn("key-of-", written)
         self.assertEqual(self.platform.sent("GET", re.compile(AIM + "/ai-workspaces/[^/]+/users/[^/]+/api-key")), [])
 
     def test_a_presenter_who_never_signed_in_is_left_out_with_a_warning(self):
-        self.seed()
+        self._seed()
         self.assertEqual(len(self.the_workspace()["members"]), 3)
         self.assertIn("! admin is not a user of the platform yet: left out", self.output())
 
     def test_a_user_of_another_source_that_is_not_optional_stops_the_seed(self):
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8").replace(", optional: true", "")})
         with self.assertRaisesRegex(common.SeedError, "User admin .memory. is not known to the platform"):
-            self.seed()
+            self._seed()
 
     def test_a_provider_the_catalog_did_not_make_stops_the_seed_with_what_to_do(self):
         self.world.providers.clear()
         with self.assertRaisesRegex(common.SeedError, "AI provider acme-bakery-ollama is not in the catalog"):
-            self.seed()
+            self._seed()
 
 
 class SecondRun(Workspaces):
@@ -395,26 +395,26 @@ class SecondRun(Workspaces):
     def setUp(self):
         super().setUp()
         self.world.users["user-admin"] = ADMIN
-        self.seed()
+        self._seed()
         self.before = json.dumps(self.world.workspaces, sort_keys=True)
         self.platform.calls.clear()
 
     def test_nothing_is_written(self):
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(json.dumps(self.world.workspaces, sort_keys=True), self.before)
         self.assertEqual(len(common.created()), 4)
 
     def test_a_budget_raised_in_the_file_is_updated_and_deployed(self):
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8").replace("dollars: 2\n", "dollars: 3\n")})
-        self.seed()
-        self.assertEqual(self.budgets()["Fraud analytics"], (3_000_000, "DAY", None))
+        self._seed()
+        self.assertEqual(self._budgets()["Fraud analytics"], (3_000_000, "DAY", None))
         self.assertEqual([method for method, _ in self.platform.changes()], ["PUT", "POST"])
         self.assertEqual(self.the_workspace()["deploymentState"], "DEPLOYED")
 
     def test_a_model_the_workspace_lost_is_added_back_on_its_own_with_its_alias(self):
         self.the_workspace()["models"][0]["models"].pop()
-        self.seed()
+        self._seed()
         self.assertEqual({m["name"]: m["aliases"] for m in self.the_workspace()["models"][0]["models"]},
                          {"qwen3:1.7b": ["smart"], "qwen3:0.6b": ["lite"]})
         [added] = self.platform.sent("POST", re.compile(AIM + "/ai-workspaces/[^/]+/models/_bulk"))
@@ -423,19 +423,19 @@ class SecondRun(Workspaces):
 
     def test_a_model_the_file_does_not_list_is_removed_on_its_own(self):
         self.the_workspace()["models"][0]["models"].append({"name": "qwen3:30b", "aliases": []})
-        self.seed()
+        self._seed()
         self.assertEqual([m["name"] for m in self.the_workspace()["models"][0]["models"]], ["qwen3:1.7b", "qwen3:0.6b"])
         self.assertEqual([m for m, _ in self.platform.changes()], ["DELETE"])
 
     def test_an_alias_that_differs_is_set_without_touching_which_models_there_are(self):
         self.the_workspace()["models"][0]["models"][0]["aliases"] = ["smart", "mine"]
-        self.seed()
+        self._seed()
         self.assertEqual(self.the_workspace()["models"][0]["models"][0]["aliases"], ["smart"])
         self.assertEqual([m for m, _ in self.platform.changes()], ["PUT"])
 
     def test_a_router_someone_emptied_is_saved_again_and_deployed(self):
         self.the_workspace()["router"]["request"] = []
-        self.seed()
+        self._seed()
         self.assertEqual(len(self.the_workspace()["router"]["request"]), 1)
         self.assertEqual(self.the_workspace()["deploymentState"], "DEPLOYED")
 
@@ -443,32 +443,32 @@ class SecondRun(Workspaces):
         member = self.the_workspace()["members"][0]
         subscription = member["subscriptionId"]
         member["budgetId"] = self.the_workspace()["budgets"][2]["id"]
-        self.seed()
+        self._seed()
         self.assertEqual(self.the_workspace()["members"][0]["subscriptionId"], subscription)
         self.assertEqual(self.the_workspace()["members"][0]["budgetId"], self.the_workspace()["budgets"][0]["id"])
 
     def test_a_description_that_changed_is_written(self):
         shorter = FILE.read_text(encoding="utf-8").replace("Models for the bank's teams", "Models for teams")
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": shorter})
-        self.seed()
+        self._seed()
         self.assertTrue(self.the_workspace()["description"].startswith("Models for teams"))
 
     def test_changing_workspace_details_keeps_live_tags_even_when_the_file_asks_to_clear_them(self):
         workspace = self.the_workspace()
         workspace["tags"] = ["console"]
         self.seed_files({"aim/workspaces/acme-bakery-teams.yaml": FILE.read_text(encoding="utf-8") + "\nversion: '2.0'\ntags: []\n"})
-        self.seed()
+        self._seed()
         [saved] = self.platform.sent("PUT", AIM + "/ai-workspaces/" + workspace["id"])
         self.assertEqual((saved.json["version"], saved.json["tags"]), ("2.0", ["console"]))
         self.assertEqual(self.the_workspace()["tags"], ["console"])
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_workspace_of_that_name_the_seed_did_not_create_is_never_adopted(self):
         common.save_created([])
         with self.assertRaisesRegex(common.SeedError, "AI workspace Acme Bakery Teams exists and the seed did not create it"):
-            self.seed()
+            self._seed()
         self.assertEqual(self.platform.changes(), [])
 
 
@@ -512,36 +512,36 @@ class Refilling(Workspaces):
         return f"ratelimit:{self.the_workspace()['id']}:app-team-hackathon:cost-rl"
 
     def test_a_run_gives_the_sandbox_its_budget_back_and_no_other_team_theirs(self):
-        self.seed()
+        self._seed()
         self.spend()
-        self.seed()
+        self._seed()
         self.assertEqual(self.kept(), ["app-team-care", "app-team-fraud", "app-team-hackathon"])
         self.assertNotIn(self.sandbox_counter(), self.redis.data)
         self.assertIn("[refills] ✓ hackathon: the cost budget of team-hackathon is whole again", self.output())
 
     def test_it_is_done_once_the_workspace_is_deployed_and_the_gateway_serves_it(self):
         self.env(SEED_WAIT_GATEWAY="1")
-        self.seed()
+        self._seed()
         self.assertEqual(self.moments, [("DEPLOYED", True, 4)])
 
     def test_it_is_done_on_every_run_not_only_the_first(self):
-        self.seed()
+        self._seed()
         for _ in range(2):
             self.spend()
-            self.seed()
+            self._seed()
             self.assertNotIn(self.sandbox_counter(), self.redis.data)
         self.assertEqual(len(self.moments), 3)
 
     def test_a_refill_changes_nothing_in_the_platform(self):
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
         self.spend()
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_redis_that_cannot_be_reached_does_not_stop_the_workspace_being_seeded(self):
         with mock.patch.object(refills, "connect", side_effect=ConnectionError("Connection refused")):
-            self.seed()
+            self._seed()
         self.assertEqual(self.the_workspace()["deploymentState"], "DEPLOYED")
         self.assertIn("! Could not refill hackathon: ConnectionError: Connection refused", self.output())
         self.assertIn("✓ AI workspace Acme Bakery Teams", self.output())
@@ -549,19 +549,19 @@ class Refilling(Workspaces):
     def test_a_member_the_platform_does_not_have_yet_is_told_and_the_rest_of_the_workspace_is_seeded(self):
         self.world.users.pop("user-admin")
         self.seed_files({"refills.yaml": REFILLS.replace("member: team-hackathon", "member: admin")})
-        self.seed()
+        self._seed()
         self.assertIn("! hackathon: admin is not a member of Acme Bakery Teams yet: nothing to refill", self.output())
         self.assertEqual(self.moments, [])
 
     def test_a_refill_of_a_member_the_file_does_not_list_stops_the_seed_before_anything_is_changed(self):
         self.seed_files({"refills.yaml": REFILLS.replace("member: team-hackathon", "member: team-nobody")})
         with self.assertRaisesRegex(common.SeedError, "team-nobody, who is not a member of AI workspace 'Acme Bakery Teams'"):
-            self.seed()
+            self._seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_workspace_that_declares_no_refill_never_reaches_redis(self):
         self.seed_files({"refills.yaml": REFILLS.replace("workspace: Acme Bakery Teams", "workspace: Another")})
-        self.seed()
+        self._seed()
         self.assertEqual(self.moments, [])
 
 
@@ -581,7 +581,7 @@ class SpendAwareRouting(Workspaces):
         return [(step["name"], step["enabled"]) for step in self.router()]
 
     def test_off_the_step_is_saved_disabled_with_the_rest_of_its_configuration_and_deployed(self):
-        self.seed()
+        self._seed()
         self.assertEqual(self.routes(), [("Spend-aware routing", False)])
         self.assertEqual(json.loads(self.router()[0]["configuration"])["bands"][0]["name"], "Plenty left")
         self.assertEqual(self.router()[0]["condition"], "{#context.attributes['gravitee.attribute.llm.kind'] == 'PROMPT'}")
@@ -590,25 +590,25 @@ class SpendAwareRouting(Workspaces):
         self.assertIn("Router controls are off: router", self.output())
 
     def test_a_second_run_writes_nothing(self):
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_step_someone_switched_on_is_switched_off_again_and_deployed(self):
-        self.seed()
+        self._seed()
         self.router()[0]["enabled"] = True
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.routes(), [("Spend-aware routing", False)])
         self.assertEqual([m for m, _ in self.platform.changes()], ["PUT", "POST"])
         self.assertEqual(self.the_workspace()["deploymentState"], "DEPLOYED")
 
     def test_the_other_mode_switches_it_in_place_without_touching_anything_else(self):
-        self.seed()
+        self._seed()
         self.env(SEED_PROTECTIONS="on")
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.routes(), [("Spend-aware routing", True)])
         changed = [path.rsplit("/", 1)[1] for _, path in self.platform.changes()]
         self.assertEqual(changed, ["router", "_deploy"])
@@ -617,12 +617,12 @@ class SpendAwareRouting(Workspaces):
         self.seed_files({"controls.yaml": CONTROLS.replace("Spend-aware routing", "Spend aware routing")})
         with self.assertRaisesRegex(common.SeedError, "control router: no request step named 'Spend aware routing' in workspace "
                                                        "'Acme Bakery Teams'"):
-            self.seed()
+            self._seed()
         self.assertEqual(self.platform.sent("PUT", re.compile(AIM + "/ai-workspaces/[^/]+/router")), [])
 
     def test_a_workspace_without_a_control_saves_its_router_as_its_file_says(self):
         self.seed_files({"controls.yaml": "other: {workspace: Another, steps: {request: [Spend-aware routing]}}\n"})
-        self.seed()
+        self._seed()
         self.assertEqual(self.routes(), [("Spend-aware routing", True)])
 
 
@@ -639,27 +639,27 @@ class Gateway(Workspaces):
             with self.subTest(setting=setting):
                 self.setUp()
                 self.env(**setting)
-                self.seed()
+                self._seed()
                 self.assertEqual(self.world.gateway_calls, [])
                 self.assertEqual(self.clock.sleeps, [])
 
     def test_the_seed_waits_until_a_key_is_accepted_with_its_budget_then_for_two_synchronizations(self):
         self.world.gateway_serves_after = 3
-        self.seed()
+        self._seed()
         self.assertEqual(len(self.world.gateway_calls), 4)
         self.assertTrue(self.world.gateway_calls[-1].headers["Authorization"].startswith("Bearer key-of-sub-"))
         self.assertGreaterEqual(self.clock.elapsed, 2 * 1 + 1)
 
     def test_an_answer_that_does_not_carry_the_budget_is_the_previous_deployment_not_the_workspace(self):
         self.world.gateway_flows_after = 2
-        self.seed()
+        self._seed()
         self.assertEqual(len(self.world.gateway_calls), 3)
 
     def test_a_workspace_that_is_already_live_is_checked_once_and_not_waited_for(self):
-        self.seed()
+        self._seed()
         self.world.gateway_calls.clear()
         slept = len(self.clock.sleeps)
-        self.seed()
+        self._seed()
         self.assertEqual(len(self.world.gateway_calls), 1)
         self.assertEqual(self.clock.sleeps[slept:], [])
 
@@ -668,7 +668,7 @@ class Gateway(Workspaces):
         self.env(GATEWAY_READY_TIMEOUT="20")
         with self.assertRaisesRegex(common.SeedError, r"Acme Bakery Teams on the gateway \(/acme-bakery-teams\) not ready after 20 s: "
                                                        r"HTTP 404 .*No context-path matches"):
-            self.seed()
+            self._seed()
 
 
 class Removal(Workspaces):
@@ -676,7 +676,7 @@ class Removal(Workspaces):
     def setUp(self):
         super().setUp()
         self.world.users["user-admin"] = ADMIN
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
 
     def remove(self):
@@ -752,7 +752,7 @@ class OwnEndpoint(Workspaces):
         return self.platform.sent("POST", re.compile(AIM + "/ai-workspaces/[^/]+/models/_bulk"))
 
     def test_it_is_added_with_its_endpoint_and_its_prices_and_no_provider_of_the_catalog(self):
-        self.seed()
+        self._seed()
         [added] = self.bulk()
         [component] = added.json
         self.assertEqual((component["name"], component["provider"], component["target"]),
@@ -764,18 +764,18 @@ class OwnEndpoint(Workspaces):
         self.assertFalse(self.platform.sent("GET", AIM + "/providers"))
 
     def test_a_second_run_leaves_it_alone(self):
-        self.seed()
+        self._seed()
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         self.assertEqual(self.bulk(), [])
         self.assertEqual(self.platform.sent("DELETE", re.compile(AIM + "/ai-workspaces/[^/]+/models/.+")), [])
 
     def test_one_that_differs_is_replaced_by_the_one_of_the_file(self):
-        self.seed()
+        self._seed()
         [component] = self.the_workspace()["models"]
         component["models"][0]["inputPrice"] = 1.0
         self.platform.calls.clear()
-        self.seed()
+        self._seed()
         removed = self.platform.sent("DELETE", re.compile(AIM + "/ai-workspaces/[^/]+/models/.+"))
         self.assertEqual([call.path.rsplit("/", 2)[1:] for call in removed],
                          [["bakery-on-prem", "qwen3%3A1.7b"], ["bakery-on-prem", "qwen3%3A0.6b"]])

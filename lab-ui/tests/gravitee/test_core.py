@@ -53,7 +53,7 @@ STATE = test_layers.on(PROJECT, explicit=["kazoo", "kiosk"], playground="hotels"
 class Core(Places):
     """My Account registered with the fake Cloud, read once it is asked."""
 
-    def stored(self):
+    def _stored(self):
         return json.loads((self.root / core.FILE).read_text(encoding="utf-8"))
 
     def link(self, environment=DEV):
@@ -75,7 +75,7 @@ class Choosing(Core):
 
     def test_this_machine_chosen_is_kept_as_chosen(self):
         self.assertEqual(core.choose(PROJECT, "machine"), {"place": "machine", "name": None})
-        self.assertEqual(self.stored(), {"place": "machine", "chosen": True})
+        self.assertEqual(self._stored(), {"place": "machine", "chosen": True})
         self.assertTrue(core.current(PROJECT)["chosen"])
 
     def test_an_environment_the_lab_is_not_linked_to_is_refused_before_anything_is_kept(self):
@@ -86,8 +86,8 @@ class Choosing(Core):
     def test_a_cloud_token_links_an_environment_and_it_is_kept_with_its_name_and_no_secret(self):
         self.link()
         self.assertEqual(core.choose(PROJECT, PLACE), {"place": PLACE, "name": DEVELOPMENT})
-        self.assertEqual(self.stored(), {"place": PLACE, "chosen": True, "environment": "Development"})
-        self.assertHidden(self.stored())
+        self.assertEqual(self._stored(), {"place": PLACE, "chosen": True, "environment": "Development"})
+        self.assertHidden(self._stored())
         self.assertEqual(core.current(PROJECT)["place"], PLACE)
         self.assertEqual(core.name(PROJECT), DEVELOPMENT)
 

@@ -61,7 +61,10 @@ window.addEventListener("focus", () => { if (listener) refreshMachine(true); });
 function actionHtml(action) {
   const cls = `btn${action.primary ? " primary" : ""}`;
   if (action.href) return `<a class="${cls}" href="${esc(action.href)}" target="_blank" rel="noopener">${esc(action.label)}${icon("external")}</a>`;
-  if (action.copy) return `<span class="machine-command"><code>${esc(action.copy)}</code>${copyButton(action.copy, `Copy ${action.copy}`)}</span>`;
+  if (action.copy) {
+    const copy = copyButton(action.copy, `Copy ${action.copy}`);
+    return `<span class="machine-command"><code>${esc(action.copy)}</code>${copy}</span>`;
+  }
   return `<button type="button" class="${cls}" data-act="${esc(action.id)}">${esc(action.label)}</button>`;
 }
 
@@ -85,9 +88,13 @@ export function machineSummary() {
   const working = machineWorking();
   if (working) return { tone: "", html: `<span class="spinner" aria-hidden="true"></span><span>${esc(working.detail)}</span>` };
   if (missing) {
-    return { tone: "err", html: `${icon("alert")}<span>The platform cannot start until ${missing === 1 ? "the line in red is" : `the ${missing} lines in red are`} fixed</span>` };
+    const red = missing === 1 ? "the line in red is" : `the ${missing} lines in red are`;
+    return { tone: "err", html: `${icon("alert")}<span>The platform cannot start until ${red} fixed</span>` };
   }
-  if (look) return { tone: "warn", html: `${icon("alert")}<span>Ready to run, ${look === 1 ? "one line needs" : `${look} lines need`} a look</span>` };
+  if (look) {
+    const warning = look === 1 ? "one line needs" : `${look} lines need`;
+    return { tone: "warn", html: `${icon("alert")}<span>Ready to run, ${warning} a look</span>` };
+  }
   return { tone: "ok", html: `${icon("check")}<span>Your machine is ready</span>` };
 }
 

@@ -931,7 +931,7 @@ class Parts(unittest.TestCase):
     def test_the_labels_of_a_registry_answer_are_found_wherever_buildx_put_them(self):
         answer = {"Image": {"linux/amd64": {"config": {"Labels": {"org.opencontainers.image.revision": "f" * 40}}}}}
         self.assertEqual(publish.revision_in(answer), "f" * 40)
-        self.assertEqual(publish.revision_in({"image": {"Config": {"labels": {"x": "y"}}}}), None)
+        self.assertIsNone(publish.revision_in({"image": {"Config": {"labels": {"x": "y"}}}}))
         self.assertEqual(publish.revision_in([{"a": [{"Labels": {"org.opencontainers.image.revision": "a" * 40}}]}]), "a" * 40)
         deep = {}
         node = deep

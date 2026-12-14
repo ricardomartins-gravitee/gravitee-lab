@@ -84,7 +84,7 @@ class Moves(Case):
     def mode(self, path):
         return stat.S_IMODE(os.lstat(self.root / path).st_mode)
 
-    def wipe(self):
+    def _wipe(self):
         """Empties the project folder, folders a copy made read-only included."""
         for folder, folders, _ in os.walk(self.root):
             for name in folders:
@@ -531,7 +531,7 @@ class Elsewhere(Moves):
             return real(src, dst, *more, **how)
         self.patch(moves.os, "rename", rename)
 
-    def tree(self):
+    def _tree(self):
         self.put("playgrounds/shop/.state/created.json", '{"a": 1}\n', 0o640)
         self.put("playgrounds/shop/.state/cloud/env-1/created.json", '{"b": 2}\n')
         os.symlink("/etc/hosts", self.root / "playgrounds/shop/.state/outside")
@@ -542,7 +542,7 @@ class Elsewhere(Moves):
 class Copied(Elsewhere):
 
     def test_a_folder_refused_for_a_right_is_copied_and_the_original_stays(self):
-        self.tree()
+        self._tree()
         self.failing("playgrounds/shop/.state", PermissionError(errno.EACCES, "Permission denied"))
         original = digest(self.root / "playgrounds/shop/.state")
         self.assertEqual(moves.relocate("playgrounds/shop/.state", "new/.state"), "copied")
@@ -570,7 +570,7 @@ class Copied(Elsewhere):
                          (True, False, False))
 
     def test_what_cannot_be_read_is_left_out(self):
-        self.tree()
+        self._tree()
         self.put("playgrounds/shop/.state/secret", "closed\n", 0o000)
         os.mkfifo(self.root / "playgrounds/shop/.state/pipe")
         self.addCleanup(os.chmod, self.root / "playgrounds/shop/.state/secret", 0o600)
@@ -582,7 +582,7 @@ class Copied(Elsewhere):
         self.assertEqual(self.text("new/.state/created.json"), '{"a": 1}\n')
 
     def test_a_partial_copy_of_an_earlier_crash_is_replaced(self):
-        self.tree()
+        self._tree()
         self.put("new/.state.partial/stale", "half\n")
         os.chmod(self.root / "new/.state.partial", 0o555)   # a copy keeps the mode of what it copied
         self.failing("playgrounds/shop/.state", PermissionError(errno.EACCES, "Permission denied"))
@@ -608,7 +608,7 @@ class Devices(Elsewhere):
                          (False, "../target"))
 
     def test_a_folder_is_left_where_it_is(self):
-        self.tree()
+        self._tree()
         self.failing("playgrounds/shop/.state", OSError(errno.EXDEV, "Invalid cross-device link"))
         before = digest(self.root / "playgrounds/shop/.state")
         self.assertEqual(moves.relocate("playgrounds/shop/.state", "new/.state"), "stayed")
@@ -959,7 +959,7 @@ class Merge(Moves):
         self.assertEqual(sorted((one["path"], one["result"]) for one in found),
                          [(".state", "conflict"), ("apps/web/.state/from.json", "moved"), ("secrets", "conflict")],
                          "at the top a record folder is never mixed; deeper it is a folder like another unless asked")
-        self.wipe()
+        self._wipe()
         for base in ("from", "to"):
             self.put(f"{base}/.state/{base}.json", base)
             self.put(f"{base}/secrets/{base}", base)

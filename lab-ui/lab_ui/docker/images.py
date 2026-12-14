@@ -18,8 +18,12 @@ from .. import paths
 from ..products import AZURE, GHCR
 from .jobs import JOBS, JobFailed
 
-TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
-REGISTRY = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*")
+VARIABLE_REFERENCE = "${%s}"
+DOCKER_HUB_LABEL = "Docker Hub"
+
+TAG = re.compile(r"\w[A-Za-z0-9._-]{0,127}", flags=re.ASCII)
+REGISTRY_SEGMENT = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
+REGISTRY = re.compile(rf"{REGISTRY_SEGMENT}(?::\d+)?(?:/{REGISTRY_SEGMENT})*")
 DOCKER_HUB = ("docker.io", "index.docker.io")
 ITEM = re.compile(rf"(?:{'|'.join(paths.KINDS)}):{paths.ID}")   # the key of an item's row: "playground:<id>"
 AZ = shutil.which("az") or "az"   # the Azure CLI, found once
@@ -34,7 +38,7 @@ OCI_PAGES = 5   # pages of a thousand tags read of a registry's list, which come
 def _reference(text):
     """(variable, default) when the text is exactly ${VARIABLE}, ${VARIABLE:-default} or ${VARIABLE-default}."""
     for key, default, _ in compose.references(text)[:1]:
-        if text in ("${%s}" % key, "${%s:-%s}" % (key, default), "${%s-%s}" % (key, default)):
+        if text in (VARIABLE_REFERENCE % key, "${%s:-%s}" % (key, default), "${%s-%s}" % (key, default)):
             return key, default
     return None
 
@@ -56,7 +60,7 @@ def _bare(default, unset=()):
     if not default:
         return default
     text = re.sub(r"\$\{(\w+)\}", lambda m: "" if m.group(1) in unset else m.group(0), default)
-    return compose.interpolated(text, lambda key: None if key in unset else "${%s}" % key)
+    return compose.interpolated(text, lambda key: None if key in unset else VARIABLE_REFERENCE % key)
 
 
 def _locate(name):
@@ -84,7 +88,7 @@ def _component(services, names):
             "registry_key": registry[0] if registry else None,
             "registry_default": registry[1] if registry else None,
             "host": host, "repository": listed,
-            "source": None if registry else _locate(repository)[0] or "Docker Hub",
+            "source": None if registry else _locate(repository)[0] or DOCKER_HUB_LABEL,
             "services": names, "owner": owner}
 
 
@@ -146,6 +150,10 @@ def components(project):
             component[f"{what}_default"] = _bare(component[f"{what}_default"], unset[component["id"]])
     for component in found:
         component["follows"] = _follows(component, found)
+    return _group_components(project, found)
+
+
+def _group_components(project, found):
     groups = [group["id"] for group in project["groups"]]
     named = {group["id"]: group.get("name") for group in project["groups"]}
     # The gateway of an add-on is a gateway of the group that runs its image (project._gateway_groups): its component
@@ -188,7 +196,11 @@ def registry_host(registry):
 def registry_label(registry):
     """What the page calls a registry: where it is hosted when the value is only a namespace, else its host."""
     host = registry_host(registry)
-    return "Docker Hub" if host is None else "Azure" if AZURE.fullmatch(host) else host
+    if host is None:
+        return DOCKER_HUB_LABEL
+    if AZURE.fullmatch(host):
+        return "Azure"
+    return host
 
 
 def state(project, is_on, outside):
@@ -252,19 +264,28 @@ def _changes(project, values):
         for path in targets[component["id"]]:
             changes.setdefault(path, {})[key] = None if value == default else value
         given[key] = value
+    cleared = _clear_following_defaults(found, targets, given, changes)
+    return changes, {**given, **cleared}
+
+
+def _clear_following_defaults(components, targets, given, changes):
     # A line that follows another component as its default does, ${APIM_REGISTRY}, goes too: the default needs no line,
     # and Compose would read it blank, with a warning, once the variable it follows has no line either
     envs, cleared = {}, {}
-    for component in found:
-        for what in ("version", "registry"):
-            key, default = component[f"{what}_key"], component[f"{what}_default"]
-            if not key or key in given or not default or "${" not in default:
-                continue
+    for component in components:
+        for key, default in _following_defaults(component, given):
             for path in targets[component["id"]]:
                 if envs.setdefault(path, envfiles.read(path)).get(key) == default:
                     changes.setdefault(path, {})[key] = None
                     cleared[key] = default
-    return changes, {**given, **cleared}
+    return cleared
+
+
+def _following_defaults(component, given):
+    for what in ("version", "registry"):
+        key, default = component[f"{what}_key"], component[f"{what}_default"]
+        if key and key not in given and default and "${" in default:
+            yield key, default
 
 
 def save(project, values):
@@ -334,10 +355,27 @@ def _hub_tags(repository):
     return tags
 
 
+def _challenge_fields(said):
+    """Quoted fields of a registry challenge, consumed once in order."""
+    fields, offset = {}, 0
+    word = re.compile(r"\w+")
+    while (key := word.search(said, offset)) is not None:
+        offset = key.end()
+        if not said.startswith('="', offset):
+            continue
+        value = offset + 2
+        end = said.find('"', value)
+        if end < 0:
+            break
+        fields[key.group()] = said[value:end]
+        offset = end + 1
+    return fields
+
+
 def _realm(said):
     """The address where anyone gets a token, from the WWW-Authenticate a registry answers a request without one with;
     None when it names none."""
-    asked = dict(re.findall(r'(\w+)="([^"]*)"', said or ""))
+    asked = _challenge_fields(said or "")
     if not asked.get("realm", "").startswith("https://"):
         return None
     query = urllib.parse.urlencode({key: asked[key] for key in ("service", "scope") if key in asked})
@@ -448,7 +486,7 @@ def tags(project, component, registry=None):
     places = dict.fromkeys((*where, "", "") for where in _places(project, c, registry))
     for other in found:
         for follow in other["follows"]:
-            before, mark, after = follow["version"].partition("${%s}" % component)
+            before, mark, after = follow["version"].partition(VARIABLE_REFERENCE % component)
             if follow["id"] == component and other["registry_key"] and mark and "$" not in before + after:
                 theirs = registry if "registry" in follow else _registry(project, other)
                 places.update(dict.fromkeys((*where, before, after) for where in _places(project, other, theirs)))
@@ -494,10 +532,10 @@ def repository_tags(host, repository):
             if host is None:
                 return _hub_tags(repository)
             return _azure_tags(host, repository) if AZURE.fullmatch(host) else _oci_tags(host, repository)
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
-            raise RuntimeError(web_error(error, host or "Docker Hub")) from error
+        except (OSError, http.client.HTTPException) as error:
+            raise RuntimeError(web_error(error, host or DOCKER_HUB_LABEL)) from error
         except (ValueError, LookupError, TypeError, AttributeError) as error:   # an answer that is not a registry's
-            raise RuntimeError(f"{host or 'Docker Hub'} answered what is not a list of tags") from error
+            raise RuntimeError(f"{host or DOCKER_HUB_LABEL} answered what is not a list of tags") from error
     return compose.CACHE.get(f"tags:{host}:{repository}", 600, ask)
 
 
@@ -530,7 +568,7 @@ def _status(url, token=None):
             return response.status, ""
     except urllib.error.HTTPError as error:
         return error.code, error.headers.get("WWW-Authenticate") or ""
-    except (urllib.error.URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return None, ""
 
 
@@ -541,7 +579,11 @@ def _anonymous(host, repository, reference="latest"):
     pull and still keep its list of tags to itself: the list is never what is asked."""
     if host is None:
         code, _ = _status(f"https://hub.docker.com/v2/repositories/{repository}/")
-        return True if code == 200 else False if code == 404 else None
+        if code == 200:
+            return True
+        if code == 404:
+            return False
+        return None
     url = f"https://{host}/v2/{repository}/manifests/{reference}"
     code, asked = _status(url)
     if code in (200, 404):   # a manifest it does not have is no login it asks for
@@ -555,10 +597,14 @@ def _anonymous(host, repository, reference="latest"):
         granted = _json(realm)
     except urllib.error.HTTPError:
         return False
-    except (urllib.error.URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return None
     code, _ = _status(url, granted.get("token") or granted.get("access_token"))
-    return True if code in (200, 404) else False if code in (401, 403) else None
+    if code in (200, 404):
+        return True
+    if code in (401, 403):
+        return False
+    return None
 
 
 def private_images(images):
@@ -588,8 +634,9 @@ def private_images(images):
         public = dict(zip(places, pool.map(ask, places)))
     found = {}
     for image, where in asked.items():
-        if public[where] is False:
-            found.setdefault("Docker Hub" if where[0] is None else where[0], []).append(image)
+        if public[where] is not False:
+            continue
+        found.setdefault(DOCKER_HUB_LABEL if where[0] is None else where[0], []).append(image)
     return found
 
 

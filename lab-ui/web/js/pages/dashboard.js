@@ -101,7 +101,11 @@ const still = () => !!motion?.matches;
 // Docker's settings say it; the disk and Docker's data in decimal ones, as Finder and `docker system df` do.
 const gb = (bytes, binary = false) => (bytes / (binary ? 2 ** 30 : 1e9)).toFixed(1);
 
-const percent = (value) => (known(value) ? `${value < 10 ? value.toFixed(1) : Math.round(value)}%` : "—");
+function percent(value) {
+  if (!known(value)) return "—";
+  const number = value < 10 ? value.toFixed(1) : Math.round(value);
+  return `${number}%`;
+}
 
 // The rows of a block, one element each, kept from one draw to the next (keyed): a row that changes writes itself, and the
 // others keep the hover, the focus and an open menu. Each is {key, cls, html}.
@@ -114,7 +118,11 @@ function drawRows(el, rows) {
 
 // --- Versions ---------------------------------------------------------------------------
 
-const version = (value, muted = false) => (value ? `<span class="s-version${muted ? " muted" : ""}">${esc(value)}</span>` : NONE);
+function version(value, muted = false) {
+  if (!value) return NONE;
+  const tone = muted ? " muted" : "";
+  return `<span class="s-version${tone}">${esc(value)}</span>`;
+}
 
 // A version against the latest of its channel, as the state component: "Update available" in amber when a newer one is out (its
 // popover names it and where it is chosen), "Up to date", muted, when what runs is the newest of its channel (its popover which channel);
@@ -131,18 +139,24 @@ function updateCell(product, asking = false) {
 
 // --- Products ---------------------------------------------------------------------------
 
+function pageCountLink(route, label, count) {
+  const name = count ? ` aria-label="${label}, ${count}"` : "";
+  const number = count ? `<span class="muted">${count}</span>` : "";
+  return `<a class="btn" href="#/${route}"${name}>${label}${number}</a>`;
+}
+
 // How many containers the platform has, and the page that lists them and holds their actions; and the page of the versions. Without
 // Docker nothing is known of the count. Their words stay at every width: a card too narrow for them puts them under its title.
 function toolsBody({ platform }) {
   const { total } = platform.containers, count = !dockerDown() && total ? total : "";
-  return `<a class="btn" href="#/containers"${count ? ` aria-label="Containers, ${count}"` : ""}>Containers${count ? `<span class="muted">${count}</span>` : ""}</a>
+  return `${pageCountLink("containers", "Containers", count)}
     <a class="btn" href="#/images">Change versions</a>`;
 }
 
 // How many catalogs the Lab has, and the page that lists them and holds their actions. Without any, the page is where one is added.
 function catalogsBody(state) {
   const count = catalogRows(state).filter((c) => ["git", "folder"].includes(c.kind)).length;
-  return `<a class="btn" href="#/catalogs"${count ? ` aria-label="Catalogs, ${count}"` : ""}>Catalogs${count ? `<span class="muted">${count}</span>` : ""}</a>`;
+  return pageCountLink("catalogs", "Catalogs", count);
 }
 
 // A product some of whose containers do not run says how many do, in amber; nothing else is said of how many run
@@ -174,7 +188,10 @@ const linksOf = (unit, state) => state.links.filter((link) => link.up && unit.se
 function consolesCell(unit, state) {
   const mine = linksOf(unit, state), main = mine.filter((link) => !link.legacy), older = mine.length - main.length;
   if (!mine.length) return "";
-  const tip = (link) => `Open ${link.label}${link.username ? `, sign in as ${link.username} / ${link.password || ""}` : ""}`;
+  const tip = (link) => {
+    const credentials = link.username ? `, sign in as ${link.username} / ${link.password || ""}` : "";
+    return `Open ${link.label}${credentials}`;
+  };
   const open = (link, label = link.label) => `<a class="btn" href="${esc(safeHref(link.url))}" target="_blank" rel="noopener" data-tip="${esc(tip(link))}" aria-label="Open ${esc(link.label)}">${icon("external")}<span class="dash-clip">${esc(label)}</span></a>`;
   const more = older ? `<button class="btn" data-consoles="older:${esc(unit.id)}" aria-haspopup="true" aria-label="More, consoles of ${esc(unit.name)}">More${icon("chevron")}</button>` : "";
   const all = mine.length === 1 ? open(mine[0], "Open")
@@ -195,7 +212,14 @@ const nameOf = (unit) => `<strong class="list-name" role="heading" aria-level="3
 function productRow(unit, state) {
   const product = data?.products.find((found) => found.id === unit.id);
   const runs = product?.deployed_state === "running";
-  const text = product ? version(product.deployed, !runs) : data || failed ? NONE : SPIN;
+  let text;
+  if (product) {
+    text = version(product.deployed, !runs);
+  } else if (data || failed) {
+    text = NONE;
+  } else {
+    text = SPIN;
+  }
   const asking = !failed && !!data && !!product && data.pending;
   return { key: `product:${unit.id}`, cls: "dash-row dash-product", html: `
     <span class="dash-name">${dotOf(unit)}${nameOf(unit)}</span>
@@ -245,7 +269,14 @@ function cloudProductRow(unit) {
 // version as saved, Not used; its consoles while it still runs
 function localRow(unit, state) {
   const product = data?.products.find((found) => found.id === unit.id);
-  const text = product?.deployed ? version(product.deployed, true) : unit.version ? version(unit.version, true) : NONE;
+  let text;
+  if (product?.deployed) {
+    text = version(product.deployed, true);
+  } else if (unit.version) {
+    text = version(unit.version, true);
+  } else {
+    text = NONE;
+  }
   const status = statusHtml("off", "Not used", { quiet: true, tip: ["Not used", `${unit.name} runs in Gravitee Cloud: Start all does not start it here`] });
   return { key: `local:${unit.id}`, cls: "dash-row dash-product dash-idle", html: `
     <span class="dash-name">${dotOf(unit)}<span class="list-name">This machine<span class="sr-only">, ${esc(unit.name)}</span></span></span>
@@ -273,9 +304,21 @@ const said = (word) => `<span class="muted">${esc(word)}</span>`;
 function gatewaysCard(found, several) {
   const rows = [];
   for (const { p, g } of found) {
-    const where = several ? (g.envName ? `${g.envName} (${p.name})` : p.name) : g.envName;
+    let where;
+    if (several) {
+      if (g.envName) {
+        where = `${g.envName} (${p.name})`;
+      } else {
+        where = p.name;
+      }
+    } else {
+      where = g.envName;
+    }
     let row = rows.find((one) => one.subject === where);
-    if (!row) rows.push(row = { subject: where, lines: [] });
+    if (!row) {
+      row = { subject: where, lines: [] };
+      rows.push(row);
+    }
     row.lines.push([{ who: g.name }, g.st.word]);
   }
   return { title: "Hybrid gateways", rows };
@@ -308,8 +351,10 @@ function cloudRow(state) {
   const wrong = platforms.find((p) => checks.has(p.id) && checks.get(p.id).state !== "ok");
   if (wrong) {
     const check = checks.get(wrong.id);
-    const action = asked.has(wrong.id) ? loading("Checking") : check.state === "invalid"
-      ? `<button class="btn" data-account="${esc(wrong.id)}">Replace ${esc(kindOf(wrong).token)}</button>` : `<button class="btn" data-recheck="${esc(wrong.id)}">Check again</button>`;
+    let action;
+    if (asked.has(wrong.id)) action = loading("Checking");
+    else if (check.state === "invalid") action = `<button class="btn" data-account="${esc(wrong.id)}">Replace ${esc(kindOf(wrong).token)}</button>`;
+    else action = `<button class="btn" data-recheck="${esc(wrong.id)}">Check again</button>`;
     const why = platforms.length > 1 && check.message ? `${wrong.name}: ${check.message}` : check.message;
     return row(accounts, accountStatus(check, why), action);
   }
@@ -435,22 +480,35 @@ const chart = (id) => `<span class="dash-plot" data-plot="${id}" data-tip="${esc
   <g clip-path="url(#dash-clip-${id})"><path class="chart-line"/></g><path class="chart-dot"/></svg></span>`;
 
 // What a chart's tooltip says: the time it covers, and what it is drawn against
-const scaleSaid = (top) => `Last ${SPAN} seconds${top ? `, 0 to ${top}` : ""}`;
+const scaleSaid = (top) => {
+  const range = top ? `, 0 to ${top}` : "";
+  return `Last ${SPAN} seconds${range}`;
+};
 
 // What the top of a scale says: the memory Docker has, the percentage a quiet CPU is drawn against until a higher point needs more
-const axisTop = (id, top = null) => (id === "cpu" ? `${Math.round(top ?? FLOOR)}%` : (top ?? data?.docker?.memory) ? `${gb(top ?? data.docker.memory, true)} GB` : "");
+const axisTop = (id, top = null) => {
+  if (id === "cpu") return `${Math.round(top ?? FLOOR)}%`;
+  if (top ?? data?.docker?.memory) return `${gb(top ?? data.docker.memory, true)} GB`;
+  return "";
+};
 
 // A figure: its value (a live one is written apart, `id`, so that a sample changes a word and leaves the chart in place), then what it
 // is of, muted, on its baseline: the same markup in every cell
-const figure = (text, of = "", id = "") => `<span class="dash-figure"><span class="dash-value"${id ? ` data-value="${id}"` : ""}>${text}</span>${
-  of ? ` <span class="dash-of muted">${of}</span>` : ""}</span>`;
+function figure(text, of = "", id = "") {
+  const data = id ? ` data-value="${id}"` : "";
+  const context = of ? ` <span class="dash-of muted">${of}</span>` : "";
+  return `<span class="dash-figure"><span class="dash-value"${data}>${text}</span>${context}</span>`;
+}
 
 // A cell: its label, which says which containers weigh most when there is a load to say it of (its popover is written by
 // `paintValues`, as the load comes), its live figure and what it is a share of, its chart
 const meter = (label, id, of) => {
   const mark = `<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`;
-  const named = data && !down() ? `<span data-top="${id}">${tipHtml(`${label}${mark}`, { title: "Heaviest containers" }, "", label, { short: true })}</span>` : label;
-  return `<span class="dash-label">${named}</span>${figure("—", data && !down() ? `of ${of}` : "", id)}${data && !down() ? chart(id) : ""}`;
+  const measured = data && !down();
+  const name = label + mark;
+  const named = measured ? `<span data-top="${id}">${tipHtml(name, { title: "Heaviest containers" }, "", label, { short: true })}</span>` : label;
+  const context = measured ? `of ${of}` : "";
+  return `<span class="dash-label">${named}</span>${figure("—", context, id)}${measured ? chart(id) : ""}`;
 };
 
 // The load of the containers as a share of the cores Docker has, against the larger of FLOOR percent and its highest point.
@@ -469,15 +527,19 @@ function memoryBody() {
 // Storage's button counts what Docker stores again (`docker system df`, and Docker's versions with it); its tooltip says how old the count is
 function refreshButton(kept) {
   const age = kept?.read_at ? ago(kept.read_at * 1000) : "";
+  const when = age ? `, counted ${age} ago` : "";
   return actionButton({ key: "dashboard", verb: "refresh", icon: "restart", cls: "icon-btn",
-    attrs: `data-refresh data-tip="Count again${age ? `, counted ${age} ago` : ""}" aria-label="Count storage again"` });
+    attrs: `data-refresh data-tip="Count again${when}" aria-label="Count storage again"` });
 }
 
 // What `docker system df` counts, in the order it lists them: the key of its answer and the name a person reads
 const TYPES = [["images", "Images"], ["containers", "Containers"], ["volumes", "Volumes"], ["cache", "Build cache"]];
 
 // A type's size and what of it no container uses, in the same words in its part's popover and in the popover of what is unused
-const usage = (bytes, unused) => `${size(bytes)}, ${unused ? `${size(unused)} unused` : "all in use"}`;
+function usage(bytes, unused) {
+  const what = unused ? `${size(unused)} unused` : "all in use";
+  return `${size(bytes)}, ${what}`;
+}
 
 // What Docker stores by type, each with what no container uses of it, as `docker system df` says it, and what its tooltip says: its
 // name as a title, its size and how much of it is unused (volumes add that they can hold data). A type that takes nothing has no part.
@@ -503,7 +565,8 @@ function storageBody() {
   const card = { title: unusedWords, text: "What no container uses",
     rows: [{ lines: parts.map((part) => [{ who: part.name }, usage(part.bytes, part.unused)]) }],
     foot: parts.some((part) => part.key === "volumes" && part.unused) ? "Unused volumes can hold data: removing one loses it." : "" };
-  const unused = known(left) ? `<span class="dash-unused muted">${tipHtml(`${unusedWords}<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`, card)}</span>` : "";
+  const unusedLabel = `${unusedWords}<span class="dash-mark" aria-hidden="true">${icon("info")}</span>`;
+  const unused = known(left) ? `<span class="dash-unused muted">${tipHtml(unusedLabel, card)}</span>` : "";
   if (kept) figureHtml = figure(size(kept.total?.size), "in Docker");
   else if (!down() && !failed && (!data || data.pending)) figureHtml = `<span class="dash-figure">${loading("Loading")}</span>`;
   return `<span class="dash-label">Storage</span>${figureHtml}<span class="dash-tail">${unused}${refreshButton(data?.data)}</span>`;
@@ -513,7 +576,9 @@ function storageBody() {
 // then Compose's, muted
 function engineBody() {
   const { engine, compose } = data?.docker || {};
-  return `<span class="dash-label">Docker</span> ${engine || compose ? figure(esc(engine || "—"), compose ? `Compose ${esc(compose)}` : "") : figure("—")}`;
+  const composeVersion = compose ? "Compose " + esc(compose) : "";
+  const versions = engine || compose ? figure(esc(engine || "—"), composeVersion) : figure("—");
+  return `<span class="dash-label">Docker</span> ${versions}`;
 }
 
 // What the line of Resources says while it is folded: the figures a person looks for, the load and the memory, from the same samples as the
@@ -521,8 +586,13 @@ function engineBody() {
 function summaryBody() {
   const item = (label, value) => `<span class="dash-res-item"><span class="dash-res-label">${label}</span> <span class="dash-res-value">${value}</span></span>`;
   const { engine, compose } = data?.docker || {};
-  const docker = failed && !data ? `<span class="dash-res-docker err-text" data-tip="${esc(failed)}" data-tip-cut>${esc(failed)}</span>`
-    : engine || compose ? `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${compose ? ` <span>Compose ${esc(compose)}</span>` : ""}</span>` : "";
+  let docker = "";
+  if (failed && !data) {
+    docker = `<span class="dash-res-docker err-text" data-tip="${esc(failed)}" data-tip-cut>${esc(failed)}</span>`;
+  } else if (engine || compose) {
+    const composeVersion = compose ? ` <span>Compose ${esc(compose)}</span>` : "";
+    docker = `<span class="dash-res-docker muted"><span>Docker ${esc(engine || "—")}</span>${composeVersion}</span>`;
+  }
   return `${item("CPU", '<span data-value="cpu">—</span>')}${item("Memory", '<span data-value="memory">—</span>')}${docker}`;
 }
 
@@ -595,7 +665,7 @@ function paintAxis(id, wanted) {
   const text = axisTop(id, wanted), el = $(`[data-axis="${id}"]`, page);
   if (!el || el.textContent === text) return;
   el.textContent = text;
-  $(`[data-plot="${id}"]`, page).setAttribute("data-tip", scaleSaid(text));
+  $(`[data-plot="${id}"]`, page).dataset.tip = scaleSaid(text);
 }
 
 // One chart, moved to where the clock puts it: its line, its area, its dot. The newest sample is at the right edge and the
@@ -638,14 +708,29 @@ function weighing(id, last) {
   const heaviest = [...each].sort((a, b) => (id === "cpu" ? b.cpu - a.cpu : b.memory - a.memory)).slice(0, HEAVY);
   const rows = heaviest.length ? [{ lines: heaviest.map((one) => [{ who: labelOf(one.name) }, id === "cpu" ? percent(one.cpu) : size(one.memory, true)]) }] : [];
   const left = id === "memory" && last && known(total) && total > last.memory ? `${size(total - last.memory, true)} left in Docker` : "";
-  return { title: heaviest.length ? "Heaviest containers" : last ? "Nothing runs" : "No load", rows, foot: left };
+  let title = last ? "Nothing runs" : "No load";
+  if (heaviest.length) title = "Heaviest containers";
+  return { title, rows, foot: left };
 }
 
 // How full Docker's memory is, as the figure says it: warm above WARN, and hot above FULL, as nothing is left for the next container
 function level(used) {
   const total = data?.docker?.memory;
   if (!known(total) || !total || !known(used)) return "";
-  return used / total >= FULL ? "err" : used / total >= WARN ? "warn" : "";
+  if (used / total >= FULL) return "err";
+  if (used / total >= WARN) return "warn";
+  return "";
+}
+
+function chartValue(id, value) {
+  return id === "cpu" ? percent(value) : size(value, true);
+}
+
+function paintChartValue(el, text, tone) {
+  if (el.textContent !== text) el.textContent = text;
+  if ((el.dataset.level || "") === tone) return;
+  if (tone) el.dataset.level = tone;
+  else delete el.dataset.level;
 }
 
 // The figures of the load: the newest sample, or a dash without one, without Docker, or once the stream went quiet; the memory's
@@ -653,12 +738,9 @@ function level(used) {
 function paintValues() {
   const last = down() || silent() ? null : live.at(-1);
   for (const [id, column] of Object.entries(CHARTS)) {
-    const text = last ? (id === "cpu" ? percent(last[column]) : size(last[column], true)) : "—";
+    const text = last ? chartValue(id, last[column]) : "—";
     const tone = id === "memory" && last ? level(last[column]) : "";
-    for (const el of $$(`[data-value="${id}"]`, page)) {   // the strip's and the line's
-      if (el.textContent !== text) el.textContent = text;
-      if ((el.dataset.level || "") !== tone) tone ? el.setAttribute("data-level", tone) : el.removeAttribute("data-level");
-    }
+    for (const el of $$(`[data-value="${id}"]`, page)) paintChartValue(el, text, tone);
   }
   for (const el of $$("[data-top]", page)) {
     const bubble = $(".tip-card", el);
@@ -891,6 +973,45 @@ function stop() {
 // The item of the catalog a row is, from its key "<kind>:<id>"
 const rowOf = (el) => store.item(...splitKey(el.closest(".dash-row")?.dataset.key || ""));
 
+function actOnCore(button) {
+  const what = button.dataset.coreDo, core = coreOf(), p = store.platforms.find((found) => found.id === core.platform.id);
+  const env = p && checks.get(p.id)?.environments?.find((found) => found.id === core.environment.id);
+  if (env) perform(p, () => checks.get(p.id), env, what, () => check(p.id, false, true));
+}
+
+function replaceAccount(button) {
+  const id = button.dataset.account, p = store.platforms.find((x) => x.id === id);
+  if (p) openReplaceToken({ platform: p, done: () => check(id, true, true) });
+}
+
+function openConsoleMenu(button) {
+  const [mode, id] = button.dataset.consoles.split(":"), unit = store.state.platform.groups.find((found) => found.id === id);
+  const link = (one) => ({ label: one.label, href: one.url, dot: "healthy" }), mine = linksOf(unit, store.state);
+  const older = mine.filter((one) => one.legacy).map(link), main = mine.filter((one) => !one.legacy).map(link);
+  openMenu(button, mode === "older" ? older : [...main, { separator: true }, ...older]);
+}
+
+function dashboardItemAction(on) {
+  if (on("[data-settings]")) {
+    const x = rowOf(on("[data-settings]"));
+    if (x) openSettings(x);
+  } else if (on("[data-fix]")) {
+    const x = rowOf(on("[data-fix]"));
+    if (x) fix(x, on("[data-fix]").dataset.fix);
+  } else if (on("button[data-act]")) {
+    const x = rowOf(on("button[data-act]"));
+    if (x) actOn(x);
+  }
+}
+
+function clearDashboardFilters() {
+  Object.assign(filters, { q: "", kind: "", running: false, starred: false });
+  remember(STARRED, "");
+  $("[data-filter]", page).value = "";
+  filter();
+  return $("[data-filter]", page).focus();   // the button that was pressed is gone
+}
+
 function init(section) {
   page = section;
   section.innerHTML = SKELETON;
@@ -917,45 +1038,19 @@ function init(section) {
     const on = (selector) => e.target.closest(selector);
     if (onHeadClick(e)) return;
     if (on("[data-kind]")) return chooseKind(on("[data-kind]"));
-    if (on("[data-clear]")) {
-      Object.assign(filters, { q: "", kind: "", running: false, starred: false });
-      remember(STARRED, "");
-      $("[data-filter]", page).value = "";
-      filter();
-      return $("[data-filter]", page).focus();   // the button that was pressed is gone
-    }
+    if (on("[data-clear]")) return clearDashboardFilters();
     if (on("[data-refresh]")) busy("dashboard", "refresh", read(true)).catch(() => {});
     else if (on("[data-connect]")) connectAccount(connected);
     else if (on("[data-core]")) chooseCore(on("[data-core]").dataset.core, { anchor: on("[data-core]"), connected });
     else if (on("[data-core-env]")) pickEnvironment(on("[data-core-env]"));
-    else if (on("[data-core-do]")) {
-      const what = on("[data-core-do]").dataset.coreDo, core = coreOf(), p = store.platforms.find((found) => found.id === core.platform.id);
-      const env = p && checks.get(p.id)?.environments?.find((found) => found.id === core.environment.id);
-      if (env) perform(p, () => checks.get(p.id), env, what, () => check(p.id, false, true));
-    }
+    else if (on("[data-core-do]")) actOnCore(on("[data-core-do]"));
     else if (on("[data-star]")) toggleStar(rowOf(on("[data-star]"))).then(() => refocus("#page-dashboard [data-filter]"));   // a row that left took the focus
     else if (on("[data-recheck]")) check(on("[data-recheck]").dataset.recheck, true);
-    else if (on("[data-account]")) {
-      const id = on("[data-account]").dataset.account, p = store.platforms.find((x) => x.id === id);
-      if (p) openReplaceToken({ platform: p, done: () => check(id, true, true) });
-    }
+    else if (on("[data-account]")) replaceAccount(on("[data-account]"));
     else if (on("[data-res-head]")) fold(!unfolded);   // the chevron, or anywhere on the line of Resources
     else if (on("[data-license]")) License.show({ form: on("[data-license]").dataset.license === "form" });   // the note of what needs one
-    else if (on("[data-consoles]")) {
-      const [mode, id] = on("[data-consoles]").dataset.consoles.split(":"), unit = store.state.platform.groups.find((found) => found.id === id);
-      const link = (one) => ({ label: one.label, href: one.url, dot: "healthy" }), mine = linksOf(unit, store.state);
-      const older = mine.filter((one) => one.legacy).map(link), main = mine.filter((one) => !one.legacy).map(link);
-      openMenu(on("[data-consoles]"), mode === "older" ? older : [...main, { separator: true }, ...older]);
-    } else if (on("[data-settings]")) {
-      const x = rowOf(on("[data-settings]"));
-      if (x) openSettings(x);
-    } else if (on("[data-fix]")) {
-      const x = rowOf(on("[data-fix]"));
-      if (x) fix(x, on("[data-fix]").dataset.fix);
-    } else if (on("button[data-act]")) {
-      const x = rowOf(on("button[data-act]"));
-      if (x) actOn(x);
-    }
+    else if (on("[data-consoles]")) openConsoleMenu(on("[data-consoles]"));
+    else dashboardItemAction(on);
   });
   // A hidden tab listens to nothing: the stream closes, and opens again with the numbers when the tab is seen
   document.addEventListener("visibilitychange", () => {

@@ -473,7 +473,7 @@ class Catalog(Seed):
         self.answer(self.world.routes())
         self.env(**ENV)
 
-    def run_seed(self):
+    def _run_seed(self):
         """What the run changed in Gamma. Generating the tools of an API only computes, and a server is read from here."""
         self.platform.calls.clear()
         aim_catalog.seed()
@@ -486,7 +486,7 @@ class Catalog(Seed):
     def sent(self, method, pattern):
         return self.platform.sent(method, path(pattern))
 
-    def real_files(self):
+    def _real_files(self):
         """The seed files of Acme Bakery that this module reads."""
         for file in REAL.rglob("*"):
             if file.is_file() and file.relative_to(REAL).parts[0] in MINE:
@@ -566,7 +566,7 @@ class AgentFromCard(Catalog):
 
     def test_the_platform_reads_the_card_and_the_agent_is_registered_from_it(self):
         self.version("4.14.0", versions.APIM)
-        self.assertEqual([c for c in self.run_seed() if c[1] != "/catalog/sources"], [("POST", self.PARSE), ("POST", "/catalog/agents")])
+        self.assertEqual([c for c in self._run_seed() if c[1] != "/catalog/sources"], [("POST", self.PARSE), ("POST", "/catalog/agents")])
         [sent] = self.sent("POST", "/catalog/agents$")
         self.assertEqual((sent.json["origin"], sent.json["riskClassification"], sent.json["metadata"]),
                          ("AGENT_CARD", "LIMITED", {"team": "desk"}))
@@ -576,8 +576,8 @@ class AgentFromCard(Catalog):
         self.assertEqual(sent.json["definition"]["entrypoints"][0]["url"], "http://gateway/ace/")
 
     def test_a_second_run_only_reads_the_card_again(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [("POST", self.PARSE)])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [("POST", self.PARSE)])
 
     def test_the_sponsor_the_file_names_is_the_id_of_that_user(self):
         self.answer({("GET", "/management/organizations/DEFAULT/users"): (200, {"data": [
@@ -586,19 +586,19 @@ class AgentFromCard(Catalog):
             {"id": "user-camille-g", "source": "gravitee", "sourceId": "camille", "status": "ARCHIVED"}]})})
         self.seed_files({"aim/agents/acme-bakery-ace.yaml": AGENT_FILE + "sponsor: {user: camille}\n"})
         aim_catalog.check()
-        self.run_seed()
+        self._run_seed()
         [sent] = self.sent("POST", "/catalog/agents$")
         self.assertEqual(sent.json["sponsorId"], "user-camille")
         self.seed_files({"aim/agents/acme-bakery-ace.yaml": AGENT_FILE + "sponsor: {user: camille, source: memory}\n"})
         aim_catalog.check()
-        self.assertEqual(self.run_seed(), [("POST", self.PARSE)], "the same sponsor, named with its source")
+        self.assertEqual(self._run_seed(), [("POST", self.PARSE)], "the same sponsor, named with its source")
 
     def test_a_sponsor_that_is_no_user_stops_the_seed(self):
         self.answer({("GET", "/management/organizations/DEFAULT/users"): (200, {"data": []})})
         self.seed_files({"aim/agents/acme-bakery-ace.yaml": AGENT_FILE + "sponsor: {user: camille}\n"})
         with self.assertRaisesRegex(common.SeedError, "The user 'camille' is not known to API Management: it signs in once "
                                                       "first, or a group of the seed makes it"):
-            self.run_seed()
+            self._run_seed()
         self.seed_files({"aim/agents/acme-bakery-ace.yaml": AGENT_FILE + "sponsor: camille\n"})
         with self.assertRaisesRegex(common.SeedError, r"The agent 'ace': its sponsor is \{user: NAME\} or "):
             aim_catalog.check()
@@ -627,14 +627,14 @@ class AgentByHand(Catalog):
 
     def test_it_is_registered_from_its_definition_and_no_card_is_read(self):
         aim_catalog.check()
-        self.assertEqual([c for c in self.run_seed() if c[1] != "/catalog/sources"], [("POST", "/catalog/agents")])
+        self.assertEqual([c for c in self._run_seed() if c[1] != "/catalog/sources"], [("POST", "/catalog/agents")])
         [sent] = self.sent("POST", "/catalog/agents$")
         self.assertEqual((sent.json["definition"], sent.json["origin"], sent.json["riskClassification"]),
                          ({"name": "Triage", "description": "Sorts the new tickets"}, "CUSTOM", "LIMITED"))
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_file_with_both_or_neither_stops_the_seed_before_any_call(self):
         for text in (CUSTOM_AGENT + "url: http://triage\n", "entityId: triage\nsource: Acme Bakery\n"):
@@ -666,7 +666,7 @@ class Credentials(Catalog):
         self.seed_files({"aim/credentials/gemini.yaml": CREDENTIAL})
 
     def test_a_credential_is_created_with_its_secret_and_recorded(self):
-        self.assertEqual(self.run_seed(), [("POST", "/auth-profiles")])
+        self.assertEqual(self._run_seed(), [("POST", "/auth-profiles")])
         [sent] = self.platform.sent("POST", SCOPE + "/auth-profiles")
         self.assertEqual(sent.json["allowedUsageSurfaces"], aim_catalog.USAGE_SURFACES)
         [credential] = self.world.credentials.values()
@@ -679,7 +679,7 @@ class Credentials(Catalog):
 
     def test_the_demo_build_keeps_its_required_usage_surfaces(self):
         versions.note(versions.APIM, ["4.13.0-amp-demo-SNAPSHOT"])
-        self.run_seed()
+        self._run_seed()
         [call] = self.platform.sent("POST", SCOPE + "/auth-profiles")
         self.assertEqual(call.json["allowedUsageSurfaces"], aim_catalog.USAGE_SURFACES)
 
@@ -687,51 +687,51 @@ class Credentials(Catalog):
         for kind, strategy in (("service-account", "SERVICE_ACCOUNT"), ("oauth2", "OAUTH2"), ("api_key", "API_KEY")):
             with self.subTest(kind=kind):
                 self.seed_files({"aim/credentials/gemini.yaml": f"name: {kind}\ncredentials: {{type: {kind}}}\n"})
-                self.run_seed()
+                self._run_seed()
                 self.assertEqual(self.sent("POST", "/auth-profiles")[-1].json["strategy"], strategy)
 
     def test_a_file_that_needs_a_setting_is_skipped_while_it_is_empty(self):
         self.seed_files({"aim/credentials/gemini.yaml": "needs: GEMINI_KEY\n" + CREDENTIAL})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
         self.assertIn("Skipped Gemini key: GEMINI_KEY is not set", self.output())
         self.env(GEMINI_KEY="AIza-real-key")
-        self.assertEqual(self.run_seed(), [("POST", "/auth-profiles")])
+        self.assertEqual(self._run_seed(), [("POST", "/auth-profiles")])
 
     def test_a_secret_from_the_environment_is_stored_and_shown_nowhere(self):
         self.env(KEY="AIza-real-key")
-        self.run_seed()
+        self._run_seed()
         [credential] = self.world.credentials.values()
         self.assertEqual(self.world.secrets[credential["id"]]["value"], "AIza-real-key")
         self.assertNotIn("AIza-real-key", self.output())
         self.assertNotIn("AIza-real-key", self.state.read_text(encoding="utf-8"))
 
     def test_a_second_run_with_the_same_secret_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_secret_the_file_changes_is_sent_again_in_an_update_and_the_credential_keeps_its_id(self):
         """A key mistyped in the settings, fixed, then Re-seed: the provider that names the credential gets the new key."""
-        self.run_seed()
+        self._run_seed()
         [before] = self.world.credentials
         self.env(KEY="AIza-fixed-key")
-        self.assertEqual(self.run_seed(), [("PUT", f"/auth-profiles/{before}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/auth-profiles/{before}")])
         self.assertEqual(list(self.world.credentials), [before])
         self.assertEqual(self.world.secrets[before]["value"], "AIza-fixed-key")
         self.assertIn("✓ Credential updated: Gemini key", self.output())
-        self.assertEqual(self.run_seed(), [], "and only once")
+        self.assertEqual(self._run_seed(), [], "and only once")
 
     def test_a_credential_recorded_before_its_secret_had_a_fingerprint_is_updated_once(self):
-        self.run_seed()
+        self._run_seed()
         common.save_created([{k: v for k, v in x.items() if k != "digest"} for x in common.created()])
         [credential] = self.world.credentials
-        self.assertEqual(self.run_seed(), [("PUT", f"/auth-profiles/{credential}")])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [("PUT", f"/auth-profiles/{credential}")])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_credential_of_that_name_that_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         theirs = {"id": "theirs", "name": "Gemini key", "strategy": "BEARER"}
         self.world.credentials["theirs"] = dict(theirs)
         with self.assertRaisesRegex(common.SeedError, "The credential 'Gemini key' exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertEqual(self.world.credentials, {"theirs": theirs})
 
@@ -749,48 +749,48 @@ class Credentials(Catalog):
                 self.setUp()
                 self.lose_the_answer(lost)
                 with self.assertRaises((common.SeedError, KeyboardInterrupt)):
-                    self.run_seed()
+                    self._run_seed()
                 self.assertEqual(self.records(), [], "nothing says yet that the seed made it")
                 self.platform.add({("POST", SCOPE + "/auth-profiles"): self.world.create_credential})
                 [made] = self.world.credentials
-                self.assertEqual(self.run_seed(), [("PUT", f"/auth-profiles/{made}")], "not made a second time: its secret is sent again")
+                self.assertEqual(self._run_seed(), [("PUT", f"/auth-profiles/{made}")], "not made a second time: its secret is sent again")
                 self.assertEqual(list(self.world.credentials), [made])
                 self.assertEqual([(x["name"], x["id"]) for x in self.records()], [("Gemini key", made)])
                 self.assertIn("! Gemini key: made by an earlier seed that lost the platform's answer", self.output())
 
     def test_a_credential_deleted_by_hand_and_made_again_with_a_lost_answer_is_the_seeds_at_the_next_run(self):
         """The record names a credential that is gone: the create is noted all the same."""
-        self.run_seed()
+        self._run_seed()
         self.world.credentials.clear()   # the person deletes it in the Gamma console
         self.lose_the_answer(requests.ReadTimeout("slow"))
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         self.platform.add({("POST", SCOPE + "/auth-profiles"): self.world.create_credential})
         [made] = self.world.credentials
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([(x["name"], x["id"]) for x in self.records()], [("Gemini key", made)])
 
     def test_a_refused_create_of_a_credential_deleted_by_hand_takes_back_the_note_and_leaves_the_record(self):
-        self.run_seed()
+        self._run_seed()
         before = self.records()
         self.world.credentials.clear()
         self.platform.add({("POST", SCOPE + "/auth-profiles"): (400, {"message": "no"})})
         with self.assertRaises(common.HttpError):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual((self.records(), common.notes(aim_catalog.SECTION, "credential")), (before, []))
 
     def test_a_create_the_platform_refused_leaves_no_note_so_a_credential_someone_makes_later_is_not_taken(self):
         self.platform.add({("POST", SCOPE + "/auth-profiles"): (400, {"message": "no"})})
         with self.assertRaises(common.HttpError):
-            self.run_seed()
+            self._run_seed()
         self.world.credentials["theirs"] = {"id": "theirs", "name": "Gemini key", "strategy": "BEARER"}
         with self.assertRaisesRegex(common.SeedError, "The credential 'Gemini key' exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_file_without_what_the_seed_needs_says_what_is_missing(self):
         self.seed_files({"aim/credentials/gemini.yaml": "name: Key\n"})
         with self.assertRaisesRegex(common.SeedError, "gemini.yaml: credentials missing"):
-            self.run_seed()
+            self._run_seed()
 
 
 class Providers(Catalog):
@@ -804,7 +804,7 @@ class Providers(Catalog):
         return next(p for p in self.world.providers.values() if p["slug"] == provider_slug)
 
     def test_a_provider_is_created_with_its_declared_models_and_prices_and_recorded(self):
-        self.run_seed()
+        self._run_seed()
         ollama = self.provider("ollama")
         self.assertEqual((ollama["visibility"], ollama["connection"]["targetUri"]),
                          ("EVERYONE", "http://ollama:11434/v1"))
@@ -814,51 +814,51 @@ class Providers(Catalog):
                          [("Gemini", "AI providers"), ("Ollama", "AI providers")])
 
     def test_a_model_that_the_registry_prices_is_declared_without_a_price(self):
-        self.run_seed()
+        self._run_seed()
         declared = self.sent("POST", "/providers")[0].json["models"]
         self.assertEqual(declared, [{"name": "gemini-3.5-flash-lite",
                                      "registryRef": {"templateId": "google", "modelId": "gemini-3.5-flash-lite"}}])
 
     def test_a_provider_that_has_a_credential_uses_the_one_the_seed_made(self):
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.provider("gemini")["authProfileId"], next(iter(self.world.credentials)))
 
     def test_a_provider_whose_credential_is_not_seeded_says_so(self):
         (common.SEED_DIR / "aim/credentials/gemini.yaml").unlink()
         with self.assertRaisesRegex(common.SeedError, "The credential 'Gemini key' is not there"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_models_that_have_no_id_are_left_as_they_are(self):
-        self.run_seed()
+        self._run_seed()
         for provider in self.world.providers.values():
             for model in provider["models"]:
                 model.pop("id")
                 model.pop("pricingOverride", None)
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([m for m in self.platform.changes() if "/models/" in m[1] and m[0] == "PUT"], [])
 
     def test_a_changed_price_is_sent_for_that_model_alone(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/providers/ollama.yaml": OLLAMA.replace("outputPer1M: 50", "outputPer1M: 55")})
-        self.assertEqual([method for method, _ in self.run_seed()], ["PUT"])
+        self.assertEqual([method for method, _ in self._run_seed()], ["PUT"])
         [call] = self.sent("PUT", "/providers/*/models/*")
         self.assertEqual(call.json, {"pricingOverride": {"inputPer1M": 50, "outputPer1M": 55, "currency": "USD"}})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_model_that_is_declared_no_more_is_dropped_by_saving_the_provider(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/providers/ollama.yaml": OLLAMA.split('  - {name: "qwen3:0.6b"')[0]})
-        self.assertEqual([method for method, _ in self.run_seed()], ["PUT"])
+        self.assertEqual([method for method, _ in self._run_seed()], ["PUT"])
         self.assertEqual([m["name"] for m in self.provider("ollama")["models"]], ["qwen3:1.7b"])
 
     def test_a_provider_that_changed_is_saved_with_all_its_models(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/providers/ollama.yaml": OLLAMA.replace("name: Ollama", "name: Ollama on the host")})
-        self.assertEqual([method for method, _ in self.run_seed()], ["PUT"])
+        self.assertEqual([method for method, _ in self._run_seed()], ["PUT"])
         [saved] = self.sent("PUT", "/providers/*")
         self.assertEqual(saved.json["name"], "Ollama on the host")
         self.assertEqual(len(saved.json["models"]), 2)
@@ -866,14 +866,14 @@ class Providers(Catalog):
     def test_a_provider_with_the_slug_of_another_stops_the_seed_and_is_left_alone(self):
         self.world.providers["theirs"] = {"id": "theirs", "name": "My Ollama", "slug": "ollama", "models": []}
         with self.assertRaisesRegex(common.SeedError, r"The provider 'Ollama' \(ollama\) exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual([method for method, _ in self.platform.changes() if method in ("PUT", "DELETE")], [])
         self.assertEqual(self.world.providers["theirs"]["name"], "My Ollama")
 
     def test_a_provider_with_the_name_of_another_stops_the_seed_too(self):
         self.world.providers["theirs"] = {"id": "theirs", "name": "Ollama", "slug": "my-ollama", "models": []}
         with self.assertRaisesRegex(common.SeedError, "The provider 'Ollama'"):
-            self.run_seed()
+            self._run_seed()
 
 
 class Items(Catalog):
@@ -885,7 +885,7 @@ class Items(Catalog):
                          "aim/agents/acme-bakery-ace.yaml": AGENT_FILE})
 
     def test_each_is_created_in_the_manual_source_which_the_seed_makes_once(self):
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/sources"), ("POST", "/catalog/models"),
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/sources"), ("POST", "/catalog/models"),
                                            ("POST", "/catalog/knowledge"), ("POST", "/catalog/agents")])
         [source] = self.world.sources.values()
         self.assertEqual(source["definition"], {"type": "manual", "name": "Acme Bakery"})
@@ -896,41 +896,41 @@ class Items(Catalog):
 
     def test_a_manual_source_that_exists_under_another_name_is_used_and_left_as_it_is(self):
         self.world.sources["theirs"] = dict(MANUAL_SOURCE)
-        self.run_seed()
+        self._run_seed()
         self.assertEqual({i["sourceId"] for i in self.world.items.values()}, {"theirs"})
         self.assertEqual(self.world.named("knowledge", "fees")["metadata"]["sourceName"], "Inline documents")
         self.assertEqual(self.world.sources, {"theirs": MANUAL_SOURCE})
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_an_agent_card_that_the_platform_stores_otherwise_is_not_sent_again(self):
-        self.run_seed()
+        self._run_seed()
         stored = self.world.named("agent", "ace")["definition"]
         self.assertEqual(stored["capabilities"], {"streaming": False, "stateTransitionHistory": False})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_document_that_changed_is_replaced_whole(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/knowledge/fees.yaml": DOCUMENT.replace("4.90", "5.90")})
         document = self.world.named("knowledge", "fees")
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/knowledge/{document['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/knowledge/{document['id']}")])
         [call] = self.sent("PUT", "/catalog/knowledge/*")
         content = call.json["definition"]["content"]
         self.assertIn("5.90", content)
         self.assertEqual(call.json["metadata"]["inlineBytes"], str(len(content.encode())))
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_document_renamed_is_replaced_in_place_with_one_record_under_its_new_name(self):
-        self.run_seed()
+        self._run_seed()
         document = self.world.named("knowledge", "fees")
         self.seed_files({"aim/knowledge/fees.yaml": DOCUMENT.replace("name: Fees", "name: Fees and charges")})
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/knowledge/{document['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/knowledge/{document['id']}")])
         self.assertEqual([(x["name"], x["id"]) for x in self.records("knowledge")], [("Fees and charges", document["id"])])
 
     def test_a_document_has_what_the_console_reads_to_fill_its_row(self):
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.world.named("knowledge", "fees")["metadata"], {
             "family": "documents", "providerLabel": "Inline", "sourceName": "Acme Bakery", "origin": "inline",
             "resourceShape": "individual", "documentType": "Individual document", "technicalLabel": "fees",
@@ -938,7 +938,7 @@ class Items(Catalog):
             "inlineBytes": str(len("# Fees\n4.90 per month\n"))})
 
     def test_an_agent_is_registered_from_its_card_with_the_address_of_its_interface(self):
-        self.run_seed()
+        self._run_seed()
         definition = self.world.named("agent", "ace")["definition"]
         self.assertEqual((definition["name"], definition["url"]), ("Ace", "http://gateway/ace/"))
         self.assertNotIn("supportedInterfaces", definition)
@@ -957,7 +957,7 @@ class Items(Catalog):
     def test_an_agent_that_does_not_answer_stops_the_seed_saying_whose_card(self):
         self.platform.add({("GET", CARD): 404})
         with self.assertRaisesRegex(common.SeedError, "The agent card of http://bakery-agent:8000: GET /.well-known"):
-            self.run_seed()
+            self._run_seed()
 
     def test_an_item_with_the_entity_id_of_another_stops_the_seed_and_is_left_alone(self):
         for kind, entity_id in (("model", "qwen"), ("knowledge", "fees"), ("agent", "ace")):
@@ -976,7 +976,7 @@ class Items(Catalog):
         for kind, file, entity, text, stop in (
                 ("model", "aim/models/qwen-cloud.yaml", "qwen", MODEL, aim_catalog.check),
                 ("knowledge", "aim/knowledge/fees-2.yaml", "fees", DOCUMENT, aim_catalog.check),
-                ("agent", "aim/agents/ace-2.yaml", "ace", AGENT_FILE, self.run_seed)):
+                ("agent", "aim/agents/ace-2.yaml", "ace", AGENT_FILE, self._run_seed)):
             with self.subTest(kind=kind):
                 self.seed_files({file: text.replace(f"entityId: {entity}\n", f"entityId: {entity}-2\n")})
                 with self.assertRaises(common.SeedError) as raised:
@@ -989,7 +989,7 @@ class Items(Catalog):
     def test_an_entity_id_is_a_slug(self):
         self.seed_files({"aim/models/qwen.yaml": MODEL.replace("entityId: qwen", "entityId: Qwen 1.7B")})
         with self.assertRaisesRegex(common.SeedError, "Qwen 1.7B: an entity id is made of lower case letters"):
-            self.run_seed()
+            self._run_seed()
 
 
 class Discovery(Catalog):
@@ -1007,7 +1007,7 @@ class Discovery(Catalog):
         return [method for method, _, _ in self.asked()]
 
     def test_the_server_is_asked_what_it_offers_and_the_import_gets_the_result(self):
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.methods_asked(),
                          ["initialize", "notifications/initialized", "tools/list", "prompts/list", "resources/list"])
         [call] = self.sent("POST", "/catalog/sources/*/imports/mcp-server")
@@ -1024,7 +1024,7 @@ class Discovery(Catalog):
 
     def test_the_server_is_asked_in_the_version_it_answers_and_in_its_session(self):
         self.world.mcp.update(protocol="2025-06-18", session="s-1")
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.asked(), [
             ("initialize", "2025-11-25", None), ("notifications/initialized", "2025-06-18", "s-1"),
             ("tools/list", "2025-06-18", "s-1"), ("prompts/list", "2025-06-18", "s-1"),
@@ -1032,13 +1032,13 @@ class Discovery(Catalog):
 
     def test_a_list_in_pages_is_read_to_its_end(self):
         self.world.mcp["pages"] = 2
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.methods_asked().count("tools/list"), 2)
         self.assertEqual(len(self.world.of_kind("mcp-tool")), 2)
 
     def test_an_answer_in_an_event_stream_is_read(self):
         self.world.mcp["sse"] = True
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(len(self.world.of_kind("mcp-tool")), 2)
 
     def test_what_a_server_does_not_declare_is_not_asked(self):
@@ -1050,26 +1050,26 @@ class Discovery(Catalog):
                 reply.body["result"]["capabilities"] = {"tools": {}}
             return reply
         self.platform.add({("POST", MCP): tools_only})
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.methods_asked(), ["initialize", "notifications/initialized", "tools/list"])
 
     def test_a_server_that_does_not_answer_stops_the_seed_before_any_write(self):
         self.platform.add({("POST", MCP): 502})
         with self.assertRaisesRegex(common.SeedError, "MCP initialize at http://bakery-mcp:8000: HTTP 502"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual([c for c in self.platform.calls if c.path.startswith(SCOPE) and c.method != "GET"], [])
 
     def test_a_page_in_place_of_a_result_stops_the_seed_in_one_line(self):
         self.platform.add({("POST", MCP): (200, "<html>\n<body>Sign in</body>\n</html>", {"Content-Type": "text/html"})})
         with self.assertRaises(common.SeedError) as stopped:
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(str(stopped.exception), f"MCP initialize at {MCP}: no result in <html> <body>Sign in</body> </html>")
 
     def test_an_answer_without_a_result_stops_the_seed(self):
         error = {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "bad"}}
         self.platform.add({("POST", MCP): (200, error)})
         with self.assertRaisesRegex(common.SeedError, "no result"):
-            self.run_seed()
+            self._run_seed()
 
 
 class McpServers(Catalog):
@@ -1082,7 +1082,7 @@ class McpServers(Catalog):
         return self.world.named("mcp-server", "acme-bakery-mcp")
 
     def test_the_server_is_imported_under_its_own_source_described_and_recorded_with_its_source(self):
-        changes = self.run_seed()
+        changes = self._run_seed()
         server = self.server()
         self.assertEqual(changes, [("POST", "/catalog/sources"),
                                    ("POST", f"/catalog/sources/{server['sourceId']}/imports/mcp-server"),
@@ -1097,48 +1097,48 @@ class McpServers(Catalog):
         self.assertIn("2 tools, 1 prompts, 1 resources", self.output())
 
     def test_a_second_run_asks_the_server_again_and_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
         self.assertEqual(len(self.platform.sent("POST", MCP)), 5)
 
     def test_a_server_whose_tools_changed_is_imported_again_and_described_again(self):
-        self.run_seed()
+        self._run_seed()
         server_id = self.server()["id"]
         self.world.mcp["tools"][0]["description"] = "Balance of an account"
-        self.assertEqual([method for method, _ in self.run_seed()], ["POST", "PUT"])
+        self.assertEqual([method for method, _ in self._run_seed()], ["POST", "PUT"])
         self.assertEqual(self.server()["id"], server_id)
         self.assertEqual(self.server()["extensions"]["description"], "The bank")
         self.assertEqual(len(self.world.sources), 1)
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_server_that_moved_is_imported_again_and_the_stored_endpoint_follows(self):
-        self.run_seed()
+        self._run_seed()
         server_id, source_id = self.server()["id"], self.server()["sourceId"]
         self.platform.add({("POST", MOVED): self.world.rpc})
         self.env(BAKERY_MCP_URL=MOVED)
-        self.assertEqual(self.run_seed(), [("POST", f"/catalog/sources/{source_id}/imports/mcp-server"),
+        self.assertEqual(self._run_seed(), [("POST", f"/catalog/sources/{source_id}/imports/mcp-server"),
                                            ("PUT", f"/catalog/mcp-servers/{server_id}")])
         self.assertEqual((self.server()["id"], self.server()["sourceId"], self.server()["extensions"]["endpoint"]),
                          (server_id, source_id, MOVED))
         self.assertEqual(len(self.world.sources), 1)
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_description_that_changed_is_all_that_is_sent(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/mcp-servers/bank.yaml": SERVER.replace("The bank", "ACME's bank")})
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/mcp-servers/{self.server()['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/mcp-servers/{self.server()['id']}")])
         self.assertEqual(self.server()["extensions"]["description"], "ACME's bank")
 
     def test_a_server_that_gives_itself_another_name_stops_the_seed_naming_both_entity_ids(self):
         self.world.mcp["name"] = "Acme Bakery"
         with self.assertRaisesRegex(common.SeedError, "calls itself 'Acme Bakery', so its entity id is mcp-server.acme-bakery and not mcp-server.acme-bakery-mcp"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(len(self.records("mcp-server")), 1)   # it was imported: removing the playground deletes it
 
     def test_a_server_of_that_entity_id_that_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         theirs = self.world.add_item("mcp-server", "mcp-server.acme-bakery-mcp", "s", {}, extensions={"endpoint": "http://x"})
         with self.assertRaisesRegex(common.SeedError, "The MCP server 'Acme Bakery MCP'"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(self.sent("POST", "/catalog/sources/*/imports/mcp-server"), [])
         self.assertEqual([method for method, _ in self.platform.changes() if method in ("PUT", "DELETE")], [])
         self.assertEqual(theirs["extensions"], {"endpoint": "http://x"})
@@ -1146,7 +1146,7 @@ class McpServers(Catalog):
     def test_a_server_at_that_endpoint_that_the_seed_did_not_create_stops_the_seed_too(self):
         self.world.add_item("mcp-server", "mcp-server.mine", "s", {}, extensions={"endpoint": MCP})
         with self.assertRaisesRegex(common.SeedError, r"The MCP server 'Acme Bakery MCP' \(http://bakery-mcp:8000\) exists"):
-            self.run_seed()
+            self._run_seed()
 
 
 class Skills(Catalog):
@@ -1161,7 +1161,7 @@ class Skills(Catalog):
         return zipfile.ZipFile(io.BytesIO(upload.files["file"][1]))
 
     def test_the_skill_is_uploaded_as_a_zip_of_its_folder_and_recorded(self):
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/skills")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/skills")])
         package = self.package()
         self.assertIsNone(package.testzip())
         self.assertEqual(sorted(package.namelist()), ["complaints/SKILL.md", "complaints/references/escalation.md"])
@@ -1177,36 +1177,36 @@ class Skills(Catalog):
                            (".cache/state", b"\xff")):
             (folder / file).parent.mkdir(parents=True, exist_ok=True)
             (folder / file).write_bytes(data)
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/skills")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/skills")])
         package = self.package()
         self.assertEqual(sorted(package.namelist()), ["complaints/SKILL.md", "complaints/assets/logo.png",
                                                       "complaints/references/escalation.md"])
         self.assertEqual(package.read("complaints/assets/logo.png"), b"\x89PNG\r\n\x1a\n\xff")
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_hidden_folder_beside_the_skills_is_no_skill(self):
         self.seed_files({"aim/skills/.git/HEAD": "ref: refs/heads/main\n"})
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/skills")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/skills")])
         self.assertEqual([x["name"] for x in self.records("skill")], ["complaints"])
 
     def test_it_is_sent_as_a_file_and_not_as_json(self):
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("POST", "/catalog/skills")
         self.assertEqual(call.files["file"][0], "complaints.zip")
         self.assertNotIn("Content-Type", call.headers)
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_file_that_changed_deletes_the_skill_and_uploads_it_again(self):
-        self.run_seed()
+        self._run_seed()
         old = self.world.named("skill", "complaints")["id"]
         self.seed_files({"aim/skills/complaints/references/escalation.md": "Hand over money and cards.\n"})
-        self.assertEqual(self.run_seed(), [("DELETE", f"/catalog/skills/{old}"), ("POST", "/catalog/skills")])
+        self.assertEqual(self._run_seed(), [("DELETE", f"/catalog/skills/{old}"), ("POST", "/catalog/skills")])
         self.assertIn("and cards", self.package().read("complaints/references/escalation.md").decode())
         self.assertEqual(len(self.world.of_kind("skill")), 1)
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def upload_loses_its_answer(self):
         def made(call):   # the platform makes the skill, and the seed never gets the answer
@@ -1214,19 +1214,19 @@ class Skills(Catalog):
             raise requests.ReadTimeout("slow")
         self.platform.add({("POST", SCOPE + "/catalog/skills"): made})
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         self.platform.add({("POST", SCOPE + "/catalog/skills"): self.world.upload_skill})
-        self.run_seed()
+        self._run_seed()
         [skill] = self.world.of_kind("skill")
         self.assertEqual([x["id"] for x in self.records("skill")], [skill["id"]])
 
     def test_a_skill_replaced_whose_answer_was_lost_is_the_seeds_at_the_next_run(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/skills/complaints/references/escalation.md": "Hand over money and cards.\n"})
         self.upload_loses_its_answer()
 
     def test_a_skill_deleted_by_hand_and_uploaded_again_with_a_lost_answer_is_the_seeds_at_the_next_run(self):
-        self.run_seed()
+        self._run_seed()
         del self.world.items[self.world.named("skill", "complaints")["id"]]   # the person deletes it in the Gamma console
         self.upload_loses_its_answer()
 
@@ -1251,7 +1251,7 @@ class Skills(Catalog):
     def test_a_skill_of_that_name_that_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         theirs = self.world.add_item("skill", "skill.complaints", "builtin", {})
         with self.assertRaisesRegex(common.SeedError, "The skill 'complaints' exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(self.platform.changes(), [])
         self.assertIn(theirs["id"], self.world.items)
 
@@ -1264,7 +1264,7 @@ class ApiTools(Catalog):
         self.seed_files({"aim/api-tools/open.yaml": TOOLS})
 
     def test_the_tools_of_the_api_are_imported_and_recorded_by_their_source(self):
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/mcp-tools/_importFromApis")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/mcp-tools/_importFromApis")])
         self.assertEqual(sorted(i["entityId"] for i in self.world.of_kind("mcp-tool")),
                          ["mcp-tool.acme-bakery-open-api-getbranch", "mcp-tool.acme-bakery-open-api-listbranches"])
         [source] = self.world.sources.values()
@@ -1272,44 +1272,44 @@ class ApiTools(Catalog):
                          [(source["id"], "API tools", "Acme Bakery Open API")])
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_the_record_keeps_the_fingerprint_of_what_was_imported_and_tools_that_differ_from_it_are_replaced(self):
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("POST", "/catalog/mcp-tools/_importFromApis")
         [record] = self.records("api-tools")
         self.assertEqual(record["digest"], aim_catalog.digest_of(call.json["tools"]))
         common.record(aim_catalog.SECTION, "api-tools", "API tools", record["name"], record["id"],
                       digest=aim_catalog.digest_of([{"definition": {"outputSchema": {}}}]))
-        self.assertEqual([m for m, p in self.run_seed()], ["DELETE", "POST"])
+        self.assertEqual([m for m, p in self._run_seed()], ["DELETE", "POST"])
 
     def test_the_studios_the_seed_made_go_before_tools_that_changed_so_that_none_holds_them(self):
-        self.run_seed()
+        self._run_seed()
         common.record("aim-proxies", "studio", "MCP studios", "Acme Bakery Toolkit", "studio-1", digest="x")
         common.record("aim-proxies", "mcp-proxy", "MCP proxy APIs", "Acme Bakery MCP", "proxy-1")
         old = next(iter(self.world.sources))
         self.world.apis["api-1"]["operations"].append("listRates")
-        self.assertEqual(self.run_seed(), [("DELETE", "/mcp-proxies/studio-1"), ("DELETE", f"/catalog/sources/{old}"),
+        self.assertEqual(self._run_seed(), [("DELETE", "/mcp-proxies/studio-1"), ("DELETE", f"/catalog/sources/{old}"),
                                            ("POST", "/catalog/mcp-tools/_importFromApis")])
         self.assertIn("Studio 'Acme Bakery Toolkit' deleted: it is made again from the new tools", self.output())
 
     def test_a_studio_is_left_alone_while_the_tools_are_up_to_date(self):
-        self.run_seed()
+        self._run_seed()
         common.record("aim-proxies", "studio", "MCP studios", "Acme Bakery Toolkit", "studio-1", digest="x")
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_tools_that_changed_are_deleted_with_their_source_and_imported_again(self):
-        self.run_seed()
+        self._run_seed()
         old = next(iter(self.world.sources))
         self.world.apis["api-1"]["operations"].append("listRates")
-        self.assertEqual(self.run_seed(), [("DELETE", f"/catalog/sources/{old}"),
+        self.assertEqual(self._run_seed(), [("DELETE", f"/catalog/sources/{old}"),
                                            ("POST", "/catalog/mcp-tools/_importFromApis")])
         self.assertEqual(len(self.world.of_kind("mcp-tool")), 3)
         self.assertEqual([x["id"] for x in self.records("api-tools")], list(self.world.sources))
 
     def test_tools_replaced_whose_answer_was_lost_are_the_seeds_at_the_next_run(self):
-        self.run_seed()
+        self._run_seed()
         self.world.apis["api-1"]["operations"].append("listRates")
 
         def made(call):   # the platform imports the new tools, and the seed never gets the answer
@@ -1317,24 +1317,24 @@ class ApiTools(Catalog):
             raise requests.ReadTimeout("slow")
         self.platform.add({("POST", SCOPE + "/catalog/mcp-tools/_importFromApis"): made})
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         self.platform.add({("POST", SCOPE + "/catalog/mcp-tools/_importFromApis"): self.world.import_tools})
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([x["id"] for x in self.records("api-tools")], list(self.world.sources))
 
     def test_the_studios_deleted_for_new_tools_lose_their_record_at_once(self):
-        self.run_seed()
+        self._run_seed()
         common.record("aim-proxies", "studio", "MCP studios", "Acme Bakery Toolkit", "studio-1", digest="x")
         self.world.apis["api-1"]["operations"].append("listRates")
         self.platform.add({("POST", SCOPE + "/catalog/mcp-tools/_importFromApis"): (400, {"message": "refused"})})
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual([x for x in common.created() if x["kind"] == "studio"], [], "the studio is gone, and so is its record")
 
     def test_an_api_that_cannot_give_tools_stops_the_seed_saying_what_it_needs(self):
         self.world.apis.clear()
         with self.assertRaisesRegex(common.SeedError, "No API named 'Acme Bakery Open API' can give tools: it must be a v4 HTTP proxy API"):
-            self.run_seed()
+            self._run_seed()
 
     def test_an_api_that_the_catalog_lists_a_moment_after_it_was_made_is_waited_for(self):
         asked = []
@@ -1343,7 +1343,7 @@ class ApiTools(Catalog):
             asked.append(1)
             return listing({"id": i, "name": api["name"]} for i, api in self.world.apis.items() if len(asked) > 2)
         self.platform.add({("GET", SCOPE + "/catalog/api-tools/sources"): late})
-        self.run_seed()
+        self._run_seed()
         self.assertGreaterEqual(len(asked), 3)
         self.assertGreater(len(self.clock.sleeps), 0, "it waited")
         self.assertEqual(len(self.world.of_kind("mcp-tool")), 2)
@@ -1351,15 +1351,15 @@ class ApiTools(Catalog):
     def test_an_openapi_page_that_gives_errors_or_no_operation_stops_the_seed(self):
         self.world.apis["api-1"]["errors"] = ["no\nservers"]
         with self.assertRaisesRegex(common.SeedError, "gives no tools: no servers"):
-            self.run_seed()
+            self._run_seed()
         self.world.apis["api-1"].update(errors=[], operations=[])
         with self.assertRaisesRegex(common.SeedError, "gives no tools: it has no operation"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_playground_without_the_file_has_no_tools_of_an_api_and_does_not_look_for_the_api(self):
         (common.SEED_DIR / "aim/api-tools/open.yaml").unlink()
         self.seed_files({"aim/models/qwen.yaml": MODEL})
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.records("api-tools"), [])
         self.assertEqual(self.sent("GET", "/catalog/api-tools/sources"), [])
 
@@ -1397,7 +1397,7 @@ class WorkflowTools(Catalog):
         return workflow
 
     def test_it_is_made_with_a_credential_per_source_its_document_and_canvas_then_published(self):
-        changes = self.run_seed()
+        changes = self._run_seed()
         self.assertEqual(changes, [("POST", "/workflow-tools/validate"), ("POST", "/auth-profiles"),
                                    ("POST", "/workflow-tools"), ("POST", f"/workflow-tools/{self.made()['id']}/publish")])
         [sent] = self.platform.sent("POST", SCOPE + "/auth-profiles")
@@ -1414,20 +1414,20 @@ class WorkflowTools(Catalog):
         self.assertEqual(sorted(x["kind"] for x in self.records()), ["workflow-credential", "workflow-tool"])
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_one_made_but_not_published_is_published(self):
-        self.run_seed()
+        self._run_seed()
         self.made()["status"] = "DRAFT"
-        self.assertEqual(self.run_seed(), [("POST", f"/workflow-tools/{self.made()['id']}/publish")])
+        self.assertEqual(self._run_seed(), [("POST", f"/workflow-tools/{self.made()['id']}/publish")])
 
     def test_a_document_that_changed_releases_the_studios_and_is_made_again_with_new_credentials(self):
-        self.run_seed()
+        self._run_seed()
         common.record("aim-proxies", "studio", "MCP studios", "Acme Bakery Toolkit", "studio-1", digest="x")
         old, [old_credential] = self.made()["id"], list(self.world.credentials)
         self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.replace("Checks the shop", "Checks the branch")})
-        self.assertEqual(self.run_seed()[:4], [("POST", "/workflow-tools/validate"), ("DELETE", "/mcp-proxies/studio-1"),
+        self.assertEqual(self._run_seed()[:4], [("POST", "/workflow-tools/validate"), ("DELETE", "/mcp-proxies/studio-1"),
                                                ("DELETE", f"/workflow-tools/{old}"), ("DELETE", f"/auth-profiles/{old_credential}")])
         self.assertEqual(self.made()["description"], "Checks the branch, then places the order")
         self.assertEqual(len(self.world.credentials), 1)
@@ -1436,24 +1436,24 @@ class WorkflowTools(Catalog):
     def test_a_document_the_platform_refuses_stops_the_seed_with_its_issues_before_anything_is_made(self):
         self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.replace("arazzo: 1.1.0", "arazzo: 1.1.0\n  x-note: not arazzo")})
         with self.assertRaisesRegex(common.SeedError, "Workflow 'order_cake': the platform refuses its document: workflows\\[0\\]: steps is required"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual((self.world.workflows, self.world.credentials), ({}, {}))
 
     def test_a_name_a_studio_would_refuse_stops_the_seed_before_anything_is_made(self):
         self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.replace("name: order_cake", "name: Order a cake")})
         with self.assertRaisesRegex(common.SeedError, "Workflow 'Order a cake': its name is the name of its MCP tool"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(self.platform.changes(), [])
 
     def test_a_source_the_document_does_not_describe_stops_the_seed(self):
         self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.replace("{source: bakery,", "{source: shop,")})
         with self.assertRaisesRegex(common.SeedError, "the document has no source 'shop' at apim://api/<api:Acme Bakery Open API>"):
-            self.run_seed()
+            self._run_seed()
 
     def test_an_api_no_source_names_stops_the_seed(self):
         self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.replace('"<api:Acme Bakery Open API>", "sourceRef"', '"<api:Other API>", "sourceRef"')})
         with self.assertRaisesRegex(common.SeedError, "the canvas names the API 'Other API', which no source of the file is"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_document_that_is_no_yaml_or_no_mapping_stops_the_seed_on_one_line(self):
         for arazzo, why in (("arazzo: |\n  arazzo: 1.1.0\n  info: [unclosed\n", "The document of the workflow 'order_cake': it is not valid YAML"),
@@ -1464,16 +1464,16 @@ class WorkflowTools(Catalog):
             with self.subTest(why=why):
                 self.seed_files({"aim/workflow-tools/order.yaml": WORKFLOW.split("arazzo: |")[0] + arazzo})
                 with self.assertRaisesRegex(common.SeedError, why):
-                    self.run_seed()
+                    self._run_seed()
                 self.assertEqual(self.platform.changes(), [])
 
     def test_a_credential_left_by_a_workflow_the_platform_refused_goes_and_is_made_again(self):
         self.platform.add({("POST", SCOPE + "/workflow-tools"): lambda call: (400, {"message": "sourceAuth refused"})})
         with self.assertRaises(common.HttpError):
-            self.run_seed()
+            self._run_seed()
         [left] = self.world.credentials
         self.platform.add({("POST", SCOPE + "/workflow-tools"): self.world.create_workflow})
-        self.assertIn(("DELETE", f"/auth-profiles/{left}"), self.run_seed())
+        self.assertIn(("DELETE", f"/auth-profiles/{left}"), self._run_seed())
         [credential] = self.world.credentials
         self.assertEqual(self.made()["sourceAuth"][0]["authProfileId"], credential)
         self.assertEqual(sorted((x["kind"], x["id"]) for x in self.records()),
@@ -1485,10 +1485,10 @@ class WorkflowTools(Catalog):
             raise requests.ReadTimeout("slow")
         self.platform.add({("POST", SCOPE + "/auth-profiles"): made})
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         [lost] = self.world.credentials
         self.platform.add({("POST", SCOPE + "/auth-profiles"): self.world.create_credential})
-        self.run_seed()
+        self._run_seed()
         self.assertNotIn(lost, self.world.credentials)
         self.assertEqual(len(self.world.credentials), 1)
         self.assertIn("! order_cake · bakery: made by an earlier seed that lost the platform's answer", self.output())
@@ -1496,18 +1496,18 @@ class WorkflowTools(Catalog):
     def test_a_credential_of_that_name_that_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         self.world.credentials["theirs"] = {"id": "theirs", "name": "order_cake · bakery", "strategy": "API_KEY"}
         with self.assertRaisesRegex(common.SeedError, "The workflow credential 'order_cake · bakery' exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
         self.assertIn("theirs", self.world.credentials)
         self.assertEqual(self.world.workflows, {})
 
     def test_a_workflow_of_that_name_that_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         self.world.workflows["theirs"] = {"id": "theirs", "name": "order_cake", "status": "ACTIVE"}
         with self.assertRaisesRegex(common.SeedError, "The workflow tool 'order_cake' exists and was not created by this playground"):
-            self.run_seed()
+            self._run_seed()
         self.assertIn("theirs", self.world.workflows)
 
     def test_a_removal_deletes_the_workflow_then_its_credential(self):
-        self.run_seed()
+        self._run_seed()
         self.platform.calls.clear()
         aim_catalog.remove(common.created())
         self.assertEqual([re.sub(r"/[^/]+$", "", p.replace(SCOPE, "")) for m, p in self.platform.changes() if m == "DELETE"],
@@ -1567,7 +1567,7 @@ class ModelSources(Catalog):
         return next(s for s in self.world.sources.values() if s["sourceKind"] == f"llm.provider.{kind}")
 
     def test_each_is_created_of_its_kind_with_its_definition_and_recorded(self):
-        self.assertEqual(self.run_seed()[:2], [("POST", "/catalog/sources"), ("POST", "/catalog/sources")])
+        self.assertEqual(self._run_seed()[:2], [("POST", "/catalog/sources"), ("POST", "/catalog/sources")])
         self.assertEqual(self.source("anthropic")["definition"], {
             "type": "llm-provider", "name": "Anthropic", "baseUrl": "http://relay:8000/anthropic", "format": "ANTHROPIC",
             "authMethod": {"type": "API_KEY", "headerName": "x-api-key"}})
@@ -1575,7 +1575,7 @@ class ModelSources(Catalog):
                          [("Anthropic", self.source("anthropic")["id"]), ("On-prem", self.source("ollama")["id"])])
 
     def test_a_model_that_names_a_model_source_goes_into_it_and_its_record_says_which(self):
-        self.run_seed()
+        self._run_seed()
         source = self.source("anthropic")
         self.assertEqual(self.world.named("model", "claude-haiku")["sourceId"], source["id"])
         [record] = [x for x in self.records("model") if x["name"] == "Claude Haiku"]
@@ -1583,64 +1583,64 @@ class ModelSources(Catalog):
         self.assertFalse([s for s in self.world.sources.values() if s["sourceKind"] == "manual"])
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_source_that_changed_is_replaced_whole_and_keeps_its_id(self):
-        self.run_seed()
+        self._run_seed()
         source = self.source("anthropic")
         self.seed_files({"aim/model-sources/anthropic.yaml": ANTHROPIC_SOURCE.replace("relay:8000", "relay:9000")})
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/sources/{source['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/sources/{source['id']}")])
         self.assertEqual(self.source("anthropic")["definition"]["baseUrl"], "http://relay:9000/anthropic")
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_source_renamed_is_one_record_under_its_new_name(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/model-sources/anthropic.yaml": ANTHROPIC_SOURCE.replace("name: Anthropic", "name: Claude")
                          .replace("source: Anthropic", "source: Claude"), "aim/models/claude-haiku.yaml": HAIKU.replace("source: Anthropic", "source: Claude")})
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([x["name"] for x in self.records("model-source")], ["On-prem", "Claude"])
 
     def test_a_source_whose_kind_changed_is_deleted_with_its_models_which_are_made_again_in_the_new_one(self):
-        self.run_seed()
+        self._run_seed()
         old = self.source("ollama")
         self.seed_files({"aim/model-sources/on-prem.yaml": ONPREM_SOURCE.replace("kind: ollama", "kind: vllm")})
-        self.run_seed()
+        self._run_seed()
         new = self.source("vllm")
         self.assertNotIn(old["id"], self.world.sources)
         self.assertEqual(self.world.named("model", "gemma")["sourceId"], new["id"])
         self.assertEqual([(x["name"], x["id"]) for x in self.records("model-source")], [("Anthropic", self.source("anthropic")["id"]),
                                                                                        ("On-prem", new["id"])])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_source_renamed_and_of_another_kind_at_once_is_its_file_so_the_old_one_goes_with_its_models(self):
-        self.run_seed()
+        self._run_seed()
         old = self.source("ollama")
         self.seed_files({"aim/model-sources/on-prem.yaml": ONPREM_SOURCE.replace("kind: ollama", "kind: vllm")
                          .replace("name: On-prem", "name: Local"), "aim/models/gemma.yaml": GEMMA.replace("source: On-prem", "source: Local")})
-        self.run_seed()
+        self._run_seed()
         new = self.source("vllm")
         self.assertNotIn(old["id"], self.world.sources)
         self.assertEqual(self.world.named("model", "gemma")["sourceId"], new["id"])
         self.assertEqual([(x["name"], x["id"], x["file"]) for x in self.records("model-source")],
                          [("Anthropic", self.source("anthropic")["id"], "anthropic.yaml"), ("Local", new["id"], "on-prem.yaml")])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_source_whose_record_names_another_file_or_none_gets_its_file_and_nothing_is_written(self):
-        self.run_seed()
+        self._run_seed()
         common.save_created([{k: v for k, v in x.items() if k != "file"} for x in common.created()])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
         self.assertEqual([x["file"] for x in self.records("model-source")], ["anthropic.yaml", "on-prem.yaml"])
         (common.SEED_DIR / "aim/model-sources/on-prem.yaml").unlink()
         self.seed_files({"aim/model-sources/local.yaml": ONPREM_SOURCE})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
         self.assertEqual(sorted(x["file"] for x in self.records("model-source")), ["anthropic.yaml", "local.yaml"])
 
     def test_a_source_of_that_kind_the_seed_did_not_create_stops_the_seed_and_is_left_alone(self):
         theirs = {"id": "theirs", "sourceKind": "llm.provider.anthropic", "definition": {"type": "llm-provider", "name": "Mine"}}
         self.world.sources["theirs"] = copy.deepcopy(theirs)
         with self.assertRaisesRegex(common.SeedError, r"The model source llm.provider.anthropic \(Anthropic\) exists and was not created"):
-            self.run_seed()
+            self._run_seed()
         self.assertEqual(self.world.sources["theirs"], theirs)
         self.assertEqual([m for m, _ in self.platform.changes() if m in ("PUT", "DELETE")], [])
 
@@ -1669,10 +1669,10 @@ class ModelSources(Catalog):
                 self.seed_files({"aim/model-sources/anthropic.yaml": ANTHROPIC_SOURCE})
 
     def test_a_model_whose_source_changed_is_moved_by_a_put_and_keeps_its_id(self):
-        self.run_seed()
+        self._run_seed()
         model = self.world.named("model", "claude-haiku")
         self.seed_files({"aim/models/claude-haiku.yaml": HAIKU.replace("source: Anthropic", "source: Acme")})
-        self.assertEqual(self.run_seed(), [("POST", "/catalog/sources"), ("PUT", f"/catalog/models/{model['id']}")])
+        self.assertEqual(self._run_seed(), [("POST", "/catalog/sources"), ("PUT", f"/catalog/models/{model['id']}")])
         manual = next(s for s in self.world.sources.values() if s["sourceKind"] == "manual")
         self.assertEqual((model["sourceId"], self.world.named("model", "claude-haiku")["id"]), (manual["id"], model["id"]))
         [record] = [x for x in self.records("model") if x["name"] == "Claude Haiku"]
@@ -1680,20 +1680,20 @@ class ModelSources(Catalog):
 
     def test_a_prefixed_model_is_kept_when_an_exact_id_belongs_to_another_source(self):
         self.world.slugged = True
-        self.run_seed()
+        self._run_seed()
         model = self.world.named("model", "gemma")
         self.assertEqual(model["entityId"], "model.on-prem.gemma")
         unrelated = self.world.add_item("model", "model.gemma", "manual-source", {"name": "Manual Gemma"})
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
         self.assertIn("✓ AI model up to date: Gemma", self.output())
         self.assertEqual((model["sourceId"], unrelated["sourceId"]), (self.source("ollama")["id"], "manual-source"))
 
     def test_a_prefixed_model_whose_source_changed_is_moved_by_a_put(self):
         self.world.slugged = True
-        self.run_seed()
+        self._run_seed()
         model = self.world.named("model", "gemma")
         self.seed_files({"aim/models/gemma.yaml": GEMMA.replace("source: On-prem", "source: Anthropic")})
-        self.assertEqual(self.run_seed(), [("PUT", f"/catalog/models/{model['id']}")])
+        self.assertEqual(self._run_seed(), [("PUT", f"/catalog/models/{model['id']}")])
         self.assertEqual(model["sourceId"], self.source("anthropic")["id"])
 
     def test_a_prefixed_model_whose_answer_was_lost_is_the_seeds_at_the_next_run(self):
@@ -1703,11 +1703,11 @@ class ModelSources(Catalog):
             raise requests.ReadTimeout("slow")
         self.platform.add({("POST", SCOPE + "/catalog/models"): made})
         with self.assertRaises(common.SeedError):
-            self.run_seed()
+            self._run_seed()
         self.platform.add({("POST", SCOPE + "/catalog/models"): self.world.create_item("model")})
         [lost] = self.world.of_kind("model")
         self.assertIn(".", lost["entityId"].removeprefix("model."), "stored under the slug of its source")
-        self.run_seed()
+        self._run_seed()
         models = self.world.of_kind("model")
         self.assertEqual(sorted(m["entityId"].rpartition(".")[2] for m in models), ["claude-haiku", "gemma"], "none made twice")
         self.assertEqual(sorted(x["id"] for x in self.records("model")), sorted(m["id"] for m in models))
@@ -1715,21 +1715,21 @@ class ModelSources(Catalog):
 
     def test_a_model_made_by_hand_in_its_source_is_named_by_the_id_the_platform_gave_it(self):
         self.world.slugged = True
-        self.run_seed()
+        self._run_seed()
         model = self.world.named("model", "gemma")
         common.forget(*[x for x in common.created() if x["id"] == model["id"]])
         with self.assertRaisesRegex(common.SeedError, "The AI model 'model.on-prem.gemma' exists and was not created"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_skipped_source_skips_its_models_rather_than_seeding_them_elsewhere(self):
         self.seed_files({"aim/model-sources/on-prem.yaml": "needs: ONPREM_URL\n" + ONPREM_SOURCE})
-        self.run_seed()
+        self._run_seed()
         self.assertIsNone(self.world.named("model", "gemma"))
         self.assertIn("Skipped On-prem: ONPREM_URL is not set", self.output())
         self.assertIn("Skipped Gemma: its model source On-prem is skipped", self.output())
 
     def test_a_removal_deletes_the_sources_with_their_models_and_never_a_model_an_llm_proxy_uses(self):
-        self.run_seed()
+        self._run_seed()
         self.world.proxies["p"] = {"id": "p", "name": "x", "providers": [
             {"kind": "catalog", "models": [{"catalogId": self.world.named("model", "claude-haiku")["id"]}]}]}
         self.platform.calls.clear()
@@ -1758,7 +1758,7 @@ class LlmProxies(Catalog):
         return [(m, p.replace(V2, "")) for m, p in self.platform.changes() if p.startswith(V2)]
 
     def test_the_providers_are_saved_from_the_catalog_then_the_api_is_deployed(self):
-        self.assertIn(("PUT", "/llm-proxies/api-llm/providers"), self.run_seed())
+        self.assertIn(("PUT", "/llm-proxies/api-llm/providers"), self._run_seed())
         anthropic, onprem = (next(s["id"] for s in self.world.sources.values() if s["sourceKind"] == f"llm.provider.{k}")
                              for k in ("anthropic", "ollama"))
         [call] = self.sent("PUT", "/llm-proxies/*/providers")
@@ -1776,18 +1776,18 @@ class LlmProxies(Catalog):
 
     def test_a_proxy_uses_the_prefixed_model_of_its_source_when_the_exact_id_is_elsewhere(self):
         self.world.slugged = True
-        self.run_seed()
+        self._run_seed()
         model = self.world.named("model", "gemma")
         self.world.add_item("model", "model.gemma", "manual-source", {"name": "Manual Gemma"})
         self.world.add_proxy("api-llm", "LLM Gateway")
-        self.assertEqual(self.run_seed(), [("PUT", "/llm-proxies/api-llm/providers")])
+        self.assertEqual(self._run_seed(), [("PUT", "/llm-proxies/api-llm/providers")])
         [call] = self.sent("PUT", "/llm-proxies/*/providers")
         [wanted] = call.json["providers"][1]["models"]
         self.assertEqual(wanted["catalogId"], model["id"])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
+        self._run_seed()
         self.platform.calls.clear()
         aim_catalog.seed()
         self.assertEqual(self.platform.changes(), [])
@@ -1795,47 +1795,47 @@ class LlmProxies(Catalog):
 
     def test_a_source_slug_and_an_auth_type_that_4_14_x_adds_are_no_change_for_a_second_run(self):
         self.world.slugged = True
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("PUT", "/llm-proxies/*/providers")
         self.assertEqual([m["catalogId"] for p in call.json["providers"] for m in p["models"]],
                          [self.world.named("model", "claude-haiku")["id"], self.world.named("model", "gemma")["id"]])
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_change_of_the_file_or_of_a_key_is_a_save_and_a_deployment(self):
         for files, env in (({"aim/llm-proxies/llm-gateway.yaml": PROXY.replace("aliases: [fast]}", "aliases: [quick]}")}, {}),
                            ({}, {"ANTHROPIC_API_KEY": "sk-ant-rotated"})):
             with self.subTest(files=list(files), env=list(env)):
-                self.run_seed()
+                self._run_seed()
                 self.seed_files(files)
                 self.env(**env)
-                self.assertEqual([c for c in self.run_seed() if c[0] != "GET"], [("PUT", "/llm-proxies/api-llm/providers")])
+                self.assertEqual([c for c in self._run_seed() if c[0] != "GET"], [("PUT", "/llm-proxies/api-llm/providers")])
                 self.assertEqual(self.v2_changes()[-1], ("POST", "/apis/api-llm/deployments"))
 
     def test_an_api_imported_again_from_its_file_gets_its_providers_again_though_gamma_still_holds_them(self):
-        self.run_seed()
+        self._run_seed()
         self.world.add_proxy("api-llm", "LLM Gateway")
         self.world.proxies["api-llm"]["providers"] = copy.deepcopy(self.sent("PUT", "/llm-proxies/*/providers")[0].json["providers"])
-        self.assertEqual(self.run_seed(), [("PUT", "/llm-proxies/api-llm/providers")])
+        self.assertEqual(self._run_seed(), [("PUT", "/llm-proxies/api-llm/providers")])
 
     def test_a_model_source_that_changed_is_saved_again_into_the_endpoints(self):
-        self.run_seed()
+        self._run_seed()
         self.seed_files({"aim/model-sources/anthropic.yaml": ANTHROPIC_SOURCE.replace("relay:8000", "relay:9000")})
-        self.assertEqual([path for _, path in self.run_seed()][-1], "/llm-proxies/api-llm/providers")
+        self.assertEqual([path for _, path in self._run_seed()][-1], "/llm-proxies/api-llm/providers")
         self.assertEqual(self.api()["endpointGroups"][0]["endpoints"][0]["configuration"]["target"], "http://relay:9000/anthropic")
 
     def test_an_api_that_waits_for_a_deployment_is_deployed_and_nothing_else_is_written(self):
-        self.run_seed()
+        self._run_seed()
         self.api()["deploymentState"] = "NEED_REDEPLOY"
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
         self.assertEqual(self.v2_changes(), [("POST", "/apis/api-llm/deployments")])
 
     def test_a_governance_the_file_gives_is_sent_and_kept(self):
         governance = {"aliasOnly": False, "prefixPolicy": {"policy": "NO_PREFIX"}, "modelPattern": ""}
         self.seed_files({"aim/llm-proxies/llm-gateway.yaml": PROXY.replace(
             "    secondary: true\n", f"    secondary: true\n    governance: {json.dumps(governance)}\n")})
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(self.world.proxies["api-llm"]["providers"][1]["modelGovernance"], governance)
-        self.assertEqual(self.run_seed(), [])
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_governance_is_sent_in_the_shape_gamma_keeps_so_a_second_run_writes_nothing(self):
         no_prefix = {"policy": "NO_PREFIX"}
@@ -1848,20 +1848,20 @@ class LlmProxies(Catalog):
             with self.subTest(given=given):
                 self.seed_files({"aim/llm-proxies/llm-gateway.yaml": PROXY.replace(
                     "    secondary: true\n", f"    secondary: true\n    governance: {json.dumps(given)}\n")})
-                self.run_seed()
+                self._run_seed()
                 self.assertEqual(self.sent("PUT", "/llm-proxies/*/providers")[-1].json["providers"][1]["modelGovernance"], kept)
                 self.assertEqual(self.world.proxies["api-llm"]["providers"][1]["modelGovernance"], kept)
-                self.assertEqual(self.run_seed(), [])
+                self.assertEqual(self._run_seed(), [])
 
     def test_the_proxy_is_recorded_under_the_id_of_its_api_and_counts_as_nothing(self):
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([(x["name"], x["id"], x["count"]) for x in self.records("llm-proxy")], [("LLM Gateway", "api-llm", 0)])
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(len(self.records("llm-proxy")), 1)
         self.seed_files({"aim/llm-proxies/llm-gateway.yaml": PROXY.replace("api: LLM Gateway", "api: Company LLM proxy")})
         self.world.proxies["api-llm"]["name"] = "Company LLM proxy"
         common.record("apim", "api", "APIs", "Company LLM proxy", "api-llm")
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([(x["name"], x["id"]) for x in self.records("llm-proxy")], [("Company LLM proxy", "api-llm")])
 
     def removed(self):
@@ -1875,7 +1875,7 @@ class LlmProxies(Catalog):
         apim.remove(common.created())
 
     def test_a_removal_deletes_the_proxy_through_gamma_with_its_copy_of_the_providers_and_api_management_finds_it_gone(self):
-        self.run_seed()
+        self._run_seed()
         self.removed()
         self.assertEqual([(m, p.replace(SCOPE, "").replace(V2, "")) for m, p in self.platform.changes()][:2],
                          [("POST", "/apis/api-llm/_stop"), ("DELETE", "/deployable/api-llm")])
@@ -1884,7 +1884,7 @@ class LlmProxies(Catalog):
         self.assertIn("✓ Deleted api 'LLM Gateway'", self.output())
 
     def test_a_proxy_whose_api_was_deleted_by_hand_counts_as_deleted_and_the_removal_goes_on(self):
-        self.run_seed()
+        self._run_seed()
         self.world.entities.pop("api-llm")   # through API Management, which leaves Gamma's copy: no route deletes it then
         aim_catalog.remove(common.created())
         self.assertEqual(self.records(), [])
@@ -1892,18 +1892,18 @@ class LlmProxies(Catalog):
 
     def test_the_proxy_is_read_by_the_id_apim_recorded_and_not_from_a_list_that_still_counts_an_api_just_deleted(self):
         self.platform.add({("GET", SCOPE + "/llm-proxies"): (400, {"message": "Pagination is not valid"})})
-        self.assertIn(("PUT", "/llm-proxies/api-llm/providers"), self.run_seed())
+        self.assertIn(("PUT", "/llm-proxies/api-llm/providers"), self._run_seed())
         self.world.proxies.pop("api-llm")
         with self.assertRaisesRegex(common.SeedError, "No LLM proxy named 'LLM Gateway' was imported by this seed"):
-            self.run_seed()
+            self._run_seed()
 
     def test_a_proxy_the_seed_did_not_import_stops_the_seed_and_a_copy_of_its_name_is_left_alone(self):
         self.world.add_proxy("copy", "LLM Gateway")
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([c.path.replace(SCOPE, "") for c in self.sent("PUT", "/llm-proxies/*/providers")], ["/llm-proxies/api-llm/providers"])
         common.save_created([x for x in common.created() if x["product"] != "apim"])
         with self.assertRaisesRegex(common.SeedError, "No LLM proxy named 'LLM Gateway' was imported by this seed"):
-            self.run_seed()
+            self._run_seed()
 
     def test_what_a_file_asks_that_gamma_does_not_do_stops_the_seed_before_the_proxy_is_written(self):
         cases = ((PROXY.replace("  - source: On-prem\n", "  - source: On-prem\n    name: on-prem\n"), "cannot say name"),
@@ -1930,12 +1930,12 @@ class LlmProxies(Catalog):
                     aim_catalog.check()   # what seed.py runs before any module changes anything
                 self.assertEqual(self.platform.calls, [])
                 with self.assertRaisesRegex(common.SeedError, why):
-                    self.run_seed()
+                    self._run_seed()
                 self.assertEqual(self.sent("PUT", "/llm-proxies/*/providers"), [])
 
     def test_a_provider_of_a_skipped_source_is_left_out(self):
         self.seed_files({"aim/model-sources/on-prem.yaml": "needs: ONPREM_URL\n" + ONPREM_SOURCE})
-        self.run_seed()
+        self._run_seed()
         [call] = self.sent("PUT", "/llm-proxies/*/providers")
         self.assertEqual(len(call.json["providers"]), 1)
         self.assertIn("Skipped the provider On-prem of LLM Gateway: its model source is skipped", self.output())
@@ -1945,7 +1945,7 @@ class Removal(Catalog):
     """What a removal deletes: what the records say, dependents first, and nothing else."""
 
     def seeded(self):
-        self.real_files()
+        self._real_files()
         self.env(GEMINI_API_KEY="AIza-real-key")
         self.world.apis["api-1"] = {"name": "Acme Bakery Open API", "operations": ["listBranches"]}
         aim_catalog.seed()
@@ -2015,7 +2015,7 @@ class Playground(Catalog):
 
     def setUp(self):
         super().setUp()
-        self.real_files()
+        self._real_files()
         self.env(GEMINI_API_KEY="AIza-real-key")   # Gamma tests a Gemini provider with it: no key, no provider
         operations = ["listBranches", "getBranch", "listRates", "getRate"]
         self.world.apis["api-1"] = {"name": "Acme Bakery Open API", "operations": operations}
@@ -2031,7 +2031,7 @@ class Playground(Catalog):
                          alone)
 
     def test_the_seed_makes_every_kind_of_the_catalog(self):
-        self.run_seed()
+        self._run_seed()
         # the sample's workflow calls a keyless API, so it has no credential (WorkflowTools makes one), its models are in
         # the manual source (ModelSources makes a model source), and it gives no LLM proxy its providers (LlmProxies does)
         self.assertEqual({x["kind"] for x in self.records()},
@@ -2039,26 +2039,26 @@ class Playground(Catalog):
 
     def test_without_a_key_there_is_no_gemini_provider_to_test_and_the_rest_is_seeded(self):
         self.env(GEMINI_API_KEY="")
-        self.run_seed()
+        self._run_seed()
         self.assertEqual([c["name"] for c in self.world.credentials.values()], ["Acme Bakery Ollama key"])
         self.assertEqual([p["slug"] for p in self.world.providers.values()], ["acme-bakery-ollama"])
         self.assertIn("Skipped Acme Bakery Gemini: GEMINI_API_KEY is not set", self.output())
 
     def test_a_second_run_writes_nothing(self):
-        self.run_seed()
-        self.assertEqual(self.run_seed(), [])
+        self._run_seed()
+        self.assertEqual(self._run_seed(), [])
 
     def test_a_removal_leaves_nothing_and_a_seed_again_makes_it_all(self):
-        self.run_seed()
+        self._run_seed()
         count = len(self.world.items)
         aim_catalog.remove(common.created())
         self.assertTrue(self.world.empty())
         common.save_created([])
-        self.run_seed()
+        self._run_seed()
         self.assertEqual(len(self.world.items), count)
 
     def test_the_log_says_what_it_did_in_the_words_of_the_lab_ui(self):
-        self.run_seed()
+        self._run_seed()
         for line in ("✓ Credential created: Acme Bakery Gemini key", "✓ AI provider created: Acme Bakery Ollama",
                      "✓ AI model created: Acme Bakery Qwen3 1.7B", "✓ Knowledge document created: Acme Bakery fee schedule",
                      "✓ MCP server imported: Acme Bakery MCP (2 tools, 1 prompts, 1 resources)",

@@ -328,7 +328,7 @@ class SafeWrite(Case):
         install.safe_write(self.stage, "a/b.txt", b"x", READ_ONLY)
         self.assertEqual(stat.S_IMODE((self.stage / "a/run.sh").stat().st_mode), EXECUTABLE)
         self.assertEqual(stat.S_IMODE((self.stage / "a/b.txt").stat().st_mode), READ_ONLY)
-        self.assertEqual(stat.S_IMODE((self.stage / "a").stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((self.stage / "a").stat().st_mode), 0o700)
 
     def test_a_link_in_any_parent_is_refused_and_nothing_is_written_through_it(self):
         (self.stage / "addons").symlink_to(self.outside, target_is_directory=True)
@@ -518,6 +518,7 @@ class Staging(Base):
         staged, address, roots = self.prepare("fixture")
         self.assertEqual((staged.ns, staged.kind), ("fixture", "git"))
         self.assertEqual(staged.path, registry.stage_dir("fixture"))
+        self.assertEqual(stat.S_IMODE(staged.path.stat().st_mode), 0o700)
         found = {p.relative_to(staged.path).as_posix() for p in staged.path.rglob("*") if p.is_file()}
         self.assertEqual(found, {entry.path for entry in staged.kept})
         for entry in staged.kept:
@@ -724,7 +725,7 @@ class Adding(Base):
                          {".installed.json", "catalog.yml", "addons/ledger/README.md", "addons/ledger/compose.yml"})
         self.intact("partner")
         self.assertFalse(staged.path.exists(), "the stage became the install")
-        self.assertEqual(stat.S_IMODE(base.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE(base.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((base / "addons").stat().st_mode), 0o755)
         self.assertEqual(result["entry"]["id"], "partner")
 

@@ -15,6 +15,8 @@ from ..docker import compose, storage
 from ..docker.jobs import JOBS
 from . import independent
 
+RUNTIME_RECORD = "runtime.json"
+
 OPERATIONS = ("containers", "data", "delete")
 RUNNING = ("running", "paused", "restarting", "removing")
 
@@ -42,7 +44,7 @@ def directory(pid):
             raise ValueError("The private sandbox directory contains a link; cleanup is held")
     if folder.resolve() != current or not folder.is_dir():
         raise ValueError("The private sandbox directory cannot be verified")
-    if (folder / "runtime.json").is_symlink() or (folder / "compose.json").is_symlink():
+    if (folder / RUNTIME_RECORD).is_symlink() or (folder / "compose.json").is_symlink():
         raise ValueError("The private sandbox configuration is a link; cleanup is held")
     return folder
 
@@ -88,14 +90,19 @@ def _owned(pid, resources):
         for row in resources[kind]:
             if row["project"] != project or not row["key"] or row["name"] != project + "_" + row["key"]:
                 raise ValueError("A Docker resource has ambiguous ownership; cleanup is held")
-            if kind == "networks" and (set(row["containers"]) | network_users[row["id"]]) - ids:
-                raise ValueError("A network is used outside this sandbox; cleanup is held")
-            if kind == "volumes":
-                if row["driver"] != "local" or row["options"] or not row["created"]:
-                    raise ValueError("A volume is not private local storage; cleanup is held")
-                users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + row["name"]).split())
-                if users - ids:
-                    raise ValueError("A volume is used outside this sandbox; cleanup is held")
+            _owned_resource(kind, row, network_users, ids)
+
+
+def _owned_resource(kind, row, network_users, ids):
+    if kind == "networks" and (set(row["containers"]) | network_users[row["id"]]) - ids:
+        raise ValueError("A network is used outside this sandbox; cleanup is held")
+    if kind != "volumes":
+        return
+    if row["driver"] != "local" or row["options"] or not row["created"]:
+        raise ValueError("A volume is not private local storage; cleanup is held")
+    users = set(storage.ask("container", "ls", "-a", "-q", "--no-trunc", "--filter", "volume=" + row["name"]).split())
+    if users - ids:
+        raise ValueError("A volume is used outside this sandbox; cleanup is held")
 
 
 def inventory(pid, *, measure=True):
@@ -163,47 +170,66 @@ def cleanup(pid, operation, fingerprint):
     if fingerprint != plan["fingerprint"]:
         raise ValueError("The sandbox changed after the preview; review cleanup again")
     def run(job):
-        if operation == "delete" and not independent.read(pid):
-            if preview(pid, operation)["fingerprint"] != fingerprint:
-                raise ValueError("The sandbox changed after confirmation; preview cleanup again")
-            job.step("Delete the empty sandbox")
-            runtime_settings.forget(pid)
-            return
-        if operation != "containers":
-            job.step("Prepare file cleanup")
-            rc, _, _ = compose.run(["docker", "image", "inspect", storage.FILES_IMAGE], timeout=15)
-            if rc:
-                job.exec(["docker", "pull", storage.FILES_IMAGE])
-        # Recheck after a queued job or image download, before removing the first object.
-        if preview(pid, operation)["fingerprint"] != fingerprint:
-            raise ValueError("The sandbox changed after confirmation; preview cleanup again")
-        value = inventory(pid)
-        resources = value["resources"]
-        job.step("Remove sandbox containers and networks")
-        for kind, key in (("container", "containers"), ("network", "networks")):
-            ids = [row["id"] for row in resources[key]]
-            if kind == "network":
-                expected = {c["id"] for c in resources["containers"]}
-                if any(users - expected for users in storage.network_users(resources[key]).values()):
-                    raise ValueError("A network is now used outside this sandbox; preview cleanup again")
-            if ids:
-                job.exec(["docker", kind, "rm", *ids])
-        if operation != "containers":
-            job.step("Delete private volumes and sandbox files")
-            for row in resources["volumes"]:
-                _volume_unchanged(row)
-                job.exec(["docker", "volume", "rm", row["name"]])
-            folder = directory(pid)
-            if tree(folder)["fingerprint"] != value["local"]["fingerprint"]:
-                raise ValueError("Sandbox files changed; preview cleanup again")
-            manifest = hashlib.sha256((folder / "runtime.json").read_bytes()).hexdigest()
-            job.exec(storage.remove_files_command(folder, manifest))
-            directory(pid).rmdir()
-            if operation == "delete":
-                runtime_settings.forget(pid)
-        else:
-            record = independent.read(pid)
-            record["active"] = False
-            independent._write(independent.folder(pid) / "runtime.json", record)
-    return JOBS.start("Delete containers, keep data" if operation == "containers" else "Delete sandbox and data" if operation == "delete" else "Delete data, keep sandbox", [run],
-                      key=f"playground:{pid}", verb="delete")
+        _run_cleanup(job, pid, operation, fingerprint)
+    titles = {"containers": "Delete containers, keep data", "delete": "Delete sandbox and data"}
+    return JOBS.start(titles.get(operation, "Delete data, keep sandbox"), [run], key=f"playground:{pid}", verb="delete")
+
+
+def _confirmed_preview(pid, operation, fingerprint):
+    if preview(pid, operation)["fingerprint"] != fingerprint:
+        raise ValueError("The sandbox changed after confirmation; preview cleanup again")
+
+
+def _run_cleanup(job, pid, operation, fingerprint):
+    if operation == "delete" and not independent.read(pid):
+        _confirmed_preview(pid, operation, fingerprint)
+        job.step("Delete the empty sandbox")
+        runtime_settings.forget(pid)
+        return
+    if operation != "containers":
+        _prepare_file_cleanup(job)
+    # Recheck after a queued job or image download, before removing the first object.
+    _confirmed_preview(pid, operation, fingerprint)
+    value = inventory(pid)
+    resources = value["resources"]
+    _remove_runtime_containers(job, resources)
+    if operation != "containers":
+        _remove_runtime_data(job, pid, operation, resources, value["local"]["fingerprint"])
+    else:
+        record = independent.read(pid)
+        record["active"] = False
+        independent._write(independent.folder(pid) / RUNTIME_RECORD, record)
+
+
+def _prepare_file_cleanup(job):
+    job.step("Prepare file cleanup")
+    rc, _, _ = compose.run(["docker", "image", "inspect", storage.FILES_IMAGE], timeout=15)
+    if rc:
+        job.exec(["docker", "pull", storage.FILES_IMAGE])
+
+
+def _remove_runtime_containers(job, resources):
+    job.step("Remove sandbox containers and networks")
+    for kind, key in (("container", "containers"), ("network", "networks")):
+        ids = [row["id"] for row in resources[key]]
+        if kind == "network":
+            expected = {c["id"] for c in resources["containers"]}
+            if any(users - expected for users in storage.network_users(resources[key]).values()):
+                raise ValueError("A network is now used outside this sandbox; preview cleanup again")
+        if ids:
+            job.exec(["docker", kind, "rm", *ids])
+
+
+def _remove_runtime_data(job, pid, operation, resources, file_fingerprint):
+    job.step("Delete private volumes and sandbox files")
+    for row in resources["volumes"]:
+        _volume_unchanged(row)
+        job.exec(["docker", "volume", "rm", row["name"]])
+    folder = directory(pid)
+    if tree(folder)["fingerprint"] != file_fingerprint:
+        raise ValueError("Sandbox files changed; preview cleanup again")
+    manifest = hashlib.sha256((folder / RUNTIME_RECORD).read_bytes()).hexdigest()
+    job.exec(storage.remove_files_command(folder, manifest))
+    directory(pid).rmdir()
+    if operation == "delete":
+        runtime_settings.forget(pid)

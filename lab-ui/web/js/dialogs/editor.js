@@ -69,7 +69,7 @@ let pane = null;   // the file the popup was opened on, whose pane it shows
 // A .env opens as a form: the core's, or an add-on's own. A playground's guide is markdown: Compose does not check it,
 // and nothing runs from it
 const isEnv = (path) => /(^|\/)\.env$/.test(path || "");
-const isGuide = (path) => /\/guide\.md$/.test(path || "");
+const isGuide = (path) => String(path || "").endsWith("/guide.md");
 const text = (doc) => (doc.model ? doc.model.getValue() : doc.value);
 const dirtyKeys = (env) => (env ? Object.keys(env.values).filter((k) => env.values[k] !== env.saved[k]) : []);
 const unsaved = (path) => {
@@ -87,7 +87,7 @@ const sectionOf = (path) => sections?.find((s) => s.files.some((f) => f.path ===
 
 // The item whose compose file or guide a path is, from the state: {item, display}, `display` being the path the person reads, relative to
 // its catalog (the item's `display_file`), never the one on this machine. Its settings (.env) are the machine's and belong to no catalog.
-const guideOf = (file) => file.replace(/[^/]+$/, "guide.md");
+const guideOf = (file) => (file.endsWith("/") ? file : file.slice(0, file.lastIndexOf("/") + 1) + "guide.md");
 function itemOf(path) {
   const { playgrounds = [], setups = [], addons = [] } = store.state || {};
   for (const item of [...playgrounds, ...setups, ...addons]) {
@@ -131,12 +131,10 @@ function show(doc) {
 async function loadMonaco() {
   await loadScript(`${MONACO}/vs/loader.js`, MONACO_LOADER_HASH);
   // Monaco's web worker must come from this page's origin: wrap the CDN one
-  window.MonacoEnvironment = {
-    getWorkerUrl: () => `data:text/javascript;charset=utf-8,${encodeURIComponent(
-      `self.MonacoEnvironment={baseUrl:'${MONACO}/'};importScripts('${MONACO}/vs/base/worker/workerMain.js');`)}`,
-  };
-  window.require.config({ paths: { vs: `${MONACO}/vs` } });
-  return new Promise((resolve, reject) => window.require(["vs/editor/editor.main"], () => resolve(window.monaco), reject));
+  const worker = `self.MonacoEnvironment={baseUrl:'${MONACO}/'};importScripts('${MONACO}/vs/base/worker/workerMain.js');`;
+  globalThis.MonacoEnvironment = { getWorkerUrl: () => `data:text/javascript;charset=utf-8,${encodeURIComponent(worker)}` };
+  globalThis.require.config({ paths: { vs: `${MONACO}/vs` } });
+  return new Promise((resolve, reject) => globalThis.require(["vs/editor/editor.main"], () => resolve(globalThis.monaco), reject));
 }
 
 // Editor colors from the page's own tokens, so both follow the light / dark theme. Text takes the tokens made for text
@@ -193,8 +191,12 @@ async function startEditor() {
 }
 
 // The kind of a file as the pane lists it, else as its path says until the pane is read
-const kindOf = (path) => sections?.flatMap((s) => s.files).find((f) => f.path === path)?.kind
-  || (isEnv(path) ? "env" : isGuide(path) ? "guide" : "compose");
+function kindOf(path) {
+  const named = sections?.flatMap((s) => s.files).find((f) => f.path === path)?.kind;
+  if (named) return named;
+  if (isEnv(path)) return "env";
+  return isGuide(path) ? "guide" : "compose";
+}
 
 // A section's Open in, for its own folder: the project's for the core, an add-on's or a playground's; a setup has none
 function folderButton(s) {
@@ -261,7 +263,7 @@ function renderEnv() {
   const env = envs.get(current), licenseVar = store.state?.platform.license_var;
   const row = (v, secret, what) => {
     const value = env.values[v.key], id = `env-${esc(v.key)}`;
-    return `<div class="env-row ${value !== env.saved[v.key] ? "changed" : ""}" data-key="${esc(v.key)}">
+    return `<div class="env-row ${value === env.saved[v.key] ? "" : "changed"}" data-key="${esc(v.key)}">
       <label for="${id}">${what ? `<span class="env-what">${esc(what)}</span>` : ""}<code class="env-key" data-tip="${esc(v.key)}" data-tip-cut>${esc(v.key)}</code></label>
       <div class="search ${secret ? "masked" : ""}">
         <input id="${id}" value="${esc(value)}" placeholder="${esc(v.default || "Not set")}" ${v.required ? "required" : ""} spellcheck="false" autocomplete="off" data-1p-ignore>
@@ -282,7 +284,8 @@ function renderLicense() {
   const line = $(".env-license", dialog), license = License.summary();
   if (!line) return;
   line.hidden = !license;
-  setHTML(line, license ? `<span class="dot-status ${license.dot}"></span><span>${esc(license.text)}</span>${license.late ? applyBadge(license.late) : ""}
+  const late = license?.late ? applyBadge(license.late) : "";
+  setHTML(line, license ? `<span class="dot-status ${license.dot}"></span><span>${esc(license.text)}</span>${late}
     <button type="button" class="text-link" data-license>See more</button>` : "");
 }
 
@@ -301,17 +304,7 @@ async function showView() {
   }
 }
 
-async function open(path, forceReload = false) {
-  const env = isEnv(path);
-  current = path;
-  $("#editor").hidden = env;
-  $("#editor-view").hidden = $("#editor-preview").hidden = true;
-  $("#env-form").hidden = !env;
-  if (env) $("#editor-problems").hidden = true;
-  $("#editor-path").textContent = shownPath(path);
-  renderList();
-  if (env) return openEnv(path, forceReload);
-  await (ready ||= startEditor());
+async function readDocument(path, forceReload) {
   let doc = docs.get(path);
   if (!doc || forceReload || !unsaved(path)) {
     let file;
@@ -329,6 +322,23 @@ async function open(path, forceReload = false) {
       doc.version = file.version;
     }
   }
+  return doc;
+}
+
+async function open(path, forceReload = false) {
+  const env = isEnv(path);
+  current = path;
+  $("#editor").hidden = env;
+  $("#editor-view").hidden = $("#editor-preview").hidden = true;
+  $("#env-form").hidden = !env;
+  if (env) $("#editor-problems").hidden = true;
+  $("#editor-path").textContent = shownPath(path);
+  renderList();
+  if (env) return openEnv(path, forceReload);
+  ready ||= startEditor();
+  await ready;
+  const doc = await readDocument(path, forceReload);
+  if (!doc) return;
   if (current !== path) return;   // another file was asked for meanwhile
   show(doc);
   renderState();
@@ -358,7 +368,7 @@ function unreadable(path, err) {
 // (paintActions), and the keyboard stays on the one it was on.
 function drawSaves(save, apply) {
   const focused = document.activeElement?.id;
-  const attrs = (id, b) => `id="${id}" ${b.disabled ? `aria-disabled="true" data-why="${esc(b.title || "")}"` : `data-tip="${esc(b.title || "")}"`}${b.hidden ? " hidden" : ""}`;
+  const attrs = (id, b) => `id="${id}" ${b.disabled ? 'aria-disabled="true" data-why="' + esc(b.title || "") + '"' : 'data-tip="' + esc(b.title || "") + '"'}${b.hidden ? " hidden" : ""}`;
   const html = actionButton({ key: `file:${current || ""}`, verb: "save", label: "Save", attrs: attrs("editor-save", save) })
     + actionButton({ key: "platform", verb: ["apply", "save"], label: apply.label || "Save & apply", icon: "apply", cls: "primary",
       attrs: attrs("editor-apply", apply) });
@@ -372,6 +382,29 @@ drawSaves({ disabled: true, title: "No changes" }, { label: "Apply", disabled: t
 // platform show once the popup is closed (Images, the Stack)
 const working = (path, apply, request) => busy(apply ? "platform" : `file:${path}`, "save", request);
 
+function invalidFileReason(environment, checking) {
+  if (environment) return "A required setting is empty";
+  return checking ? "Checking" : "Fix the problems first";
+}
+
+function saveTitle(changed, section, running, guide) {
+  if (!changed) return "No changes";
+  return section && !running && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)";
+}
+
+function renderUnavailable(discard) {
+  $("#editor-dirty").hidden = $("#editor-readonly").hidden = true;
+  setOff(discard, true, "No changes");
+  const none = { disabled: true, title: "No changes" };
+  drawSaves(none, { ...none, label: "Apply", hidden: $("#editor-apply").hidden });
+}
+
+function editorValidity(env, doc) {
+  if (env) return { invalid: !$("#env-form").checkValidity(), checking: false };
+  const checking = validating > 0 || text(doc) !== doc.checked;
+  return { invalid: checking || doc.problems.some((p) => p.severity === "error"), checking };
+}
+
 // The head's buttons and the pane, for the file on screen. A disabled button says why: "No changes" when it has
 // nothing to act on. Applying recreates what runs: Save & apply shows only while something of the file's unit runs
 // (`runs`: never for a setup, whose add-ons are what runs); otherwise what is saved applies at the next start, as
@@ -379,34 +412,30 @@ const working = (path, apply, request) => busy(apply ? "platform" : `file:${path
 function renderState() {
   renderList();
   const env = isEnv(current), doc = docs.get(current), discard = $("#editor-discard");
-  if (env ? !envs.has(current) : !doc) {   // still loading, or unreadable
-    $("#editor-dirty").hidden = $("#editor-readonly").hidden = true;
-    setOff(discard, true, "No changes");
-    const none = { disabled: true, title: "No changes" };
-    return drawSaves(none, { ...none, label: "Apply", hidden: $("#editor-apply").hidden });
-  }
+  if (env ? !envs.has(current) : !doc) return renderUnavailable(discard);
   const changed = unsaved(current), wait = store.wait(), locked = isEnv(current) ? null : lockOf(current);
   // A form waits for its required fields, a file for the check of what it holds now: from the first key typed
-  const checking = !env && (validating > 0 || text(doc) !== doc.checked);
-  const invalid = env ? !$("#env-form").checkValidity() : checking || doc.problems.some((p) => p.severity === "error");
+  const { invalid, checking } = editorValidity(env, doc);
   // Applying closes the popup: the edits of another file would be left behind, neither saved nor applied
-  const [other] = unsavedPaths().filter((path) => path !== current);
+  const other = unsavedPaths().find((path) => path !== current);
   $("#editor-dirty").hidden = !changed;
   $("#editor-readonly").hidden = !locked;
   setOff(discard, !changed || !!locked, locked ? locked.reason : "No changes", "Back to the saved file");
   const section = sectionOf(current), guide = isGuide(current), runs = !!section?.runs && !guide;
   const needed = !changed && runs && !!store.state?.platform.apply.needed;
   // What keeps both buttons from being used is said on both, before what keeps one only
-  const reason = !invalid ? "" : env ? "A required setting is empty" : checking ? "Checking" : "Fix the problems first";
+  const reason = invalid ? invalidFileReason(env, checking) : "";
   const held = (other ? `Save or discard ${other} first` : wait) || "";
+  const saveTip = saveTitle(changed, section, runs, guide);
+  const applyTitle = changed ? "Save, then recreate the containers that changed" : "No changes";
   drawSaves({
     disabled: !changed || invalid || !!locked,
-    title: locked ? locked.reason : reason || (!changed ? "No changes" : section && !runs && !guide ? "Applied on next start" : "Save (⌘S / Ctrl+S)"),
+    title: locked ? locked.reason : reason || saveTip,
   }, needed ? { label: "Apply", disabled: !!held, title: held || "Apply what is saved to what runs" } : {
     label: changed ? "Save & apply" : "Apply",
     hidden: !runs,
     disabled: !changed || invalid || !!held,
-    title: reason || held || (changed ? "Save, then recreate the containers that changed" : "No changes"),
+    title: reason || held || applyTitle,
   });
 }
 
@@ -431,11 +460,20 @@ function renderProblems() {
     panel.hidden = true;
     return;
   }
-  status.innerHTML = errors ? `${icon("alert")}${errors} problem${errors > 1 ? "s" : ""}`
-    : `${icon("check")}Valid${doc.problems.length ? `, ${doc.problems.length} warning${doc.problems.length > 1 ? "s" : ""}` : ""}`;
+  if (errors) {
+    const noun = errors > 1 ? "problems" : "problem";
+    status.innerHTML = `${icon("alert")}${errors} ${noun}`;
+  } else {
+    const count = doc.problems.length, noun = count > 1 ? "warnings" : "warning";
+    const warnings = count ? `, ${count} ${noun}` : "";
+    status.innerHTML = `${icon("check")}Valid${warnings}`;
+  }
   panel.hidden = !doc.problems.length;
-  panel.innerHTML = doc.problems.map((p, i) => `<button class="problem ${esc(p.severity)}" data-i="${i}">${icon("alert")}
-    <span class="where">${p.line ? `Ln ${p.line}` : ""}</span><span>${esc(p.message)}</span></button>`).join("");
+  panel.innerHTML = doc.problems.map((p, i) => {
+    const location = p.line ? `Ln ${p.line}` : "";
+    return `<button class="problem ${esc(p.severity)}" data-i="${i}">${icon("alert")}
+    <span class="where">${location}</span><span>${esc(p.message)}</span></button>`;
+  }).join("");
 }
 
 // The check starts once typing pauses; what is typed is said to be checked from the first key
@@ -507,6 +545,11 @@ async function write(path, draft, apply) {
   }
 }
 
+function savePlan(path, draft) {
+  const body = draft.values ? { file: path, values: draft.values } : { path, content: draft.content };
+  return confirmApply("Save & apply", body, [{ label: "Changes", items: draft.values ? Object.keys(draft.values) : [path] }]);
+}
+
 // Save, or Save & apply (`apply`), of the file on screen as it is when clicked. What applying recreates is said
 // first: when it is nothing, Save & apply only saves, and says why. With nothing unsaved, Apply is the platform's,
 // which says first what it restarts: the popup closes once it goes ahead.
@@ -518,15 +561,9 @@ async function save(apply) {
   }
   if (!unsaved(path)) return renderState();
   const draft = draftOf(path);
-  let applying = false, said = "Saved";
-  if (apply) {
-    const body = draft.values ? { file: path, values: draft.values } : { path, content: draft.content };
-    const found = await confirmApply("Save & apply", body,
-      [{ label: "Changes", items: draft.values ? Object.keys(draft.values) : [path] }]);
-    if (!found) return;
-    applying = found.apply;
-    if (!applying) said = savedOnly(found);
-  }
+  const plan = apply ? await savePlan(path, draft) : { apply: false };
+  if (!plan) return;
+  const applying = plan.apply, said = apply && !applying ? savedOnly(plan) : "Saved";
   if (!(await write(path, draft, apply))) return;
   toast(said);
   renderState();

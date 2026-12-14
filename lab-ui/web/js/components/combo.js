@@ -51,7 +51,7 @@ async function open(button, src) {
   anchor.classList.add("open");
   anchor.setAttribute("aria-expanded", "true");
   const pop = $("#combo-pop");
-  pop.hidden = false;
+  pop.show();
   placed = Popup.attach(pop, anchor, { minWidth: Math.max(WIDE, src.width || 0), scroller: $("#combo-list"), away: close });
   if (!anchor) return;   // its field is out of the window: attach closed it
   // Named for the field it chooses, as is its list, which the search and the list say the option of the keyboard of
@@ -92,7 +92,8 @@ async function open(button, src) {
 function close() {
   placed?.stop();
   placed = null;
-  $("#combo-pop").hidden = true;
+  const pop = $("#combo-pop");
+  if (pop.open) pop.close();
   anchor?.classList.remove("open");
   anchor?.setAttribute("aria-expanded", "false");
   anchor = source = null;
@@ -118,26 +119,42 @@ function bar() {
     ? `<div class="segmented" role="radiogroup" aria-label="${esc(segments.label)}">${segments.options.map(radio).join("")}</div>` : "");
 }
 
-function render() {
-  const typed = $("#combo-input").value.trim(), q = typed.toLowerCase();
-  const chosen = source.multi ? new Set(source.current) : null;
-  const picked = (it) => (chosen ? (it.all ? !chosen.size : chosen.has(it.value)) : it.value === source.current);
+function listRows(groups, picked) {
   let html = "";
-  options = [];
-  for (const g of source.groups(q)) {
+  for (const g of groups) {
     if (!g.items.length) continue;
     if (g.label) html += `<div class="combo-group">${esc(g.label)}</div>`;
     // An item with only a `heading` is a title inside the group (a part of it, not a choice): the options after it belong to it
-    for (const it of g.items) html += it.heading ? `<div class="combo-subgroup" role="presentation">${esc(it.heading)}</div>` : option(options.push(it) - 1, it, picked(it));
+    for (const it of g.items) {
+      if (it.heading) {
+        html += `<div class="combo-subgroup" role="presentation">${esc(it.heading)}</div>`;
+        continue;
+      }
+      const index = options.push(it) - 1;
+      html += option(index, it, picked(it));
+    }
     if (g.more) html += '<div class="combo-more">Search to see more</div>';
   }
+  return html;
+}
+
+function render() {
+  const typed = $("#combo-input").value.trim(), q = typed.toLowerCase();
+  const chosen = source.multi ? new Set(source.current) : null;
+  const picked = (it) => {
+    if (!chosen) return it.value === source.current;
+    return it.all ? chosen.size === 0 : chosen.has(it.value);
+  };
+  options = [];
+  let html = listRows(source.groups(q), picked);
   // Why the list could not be read stays above what can still be chosen. With nothing to list, nothing typed, a picker
   // that has words for it says them alone
   const nothing = !html && !q && !failure && !!source.empty;
   // A list with badges keeps them in one column, whether an option has one or not
   $("#combo-list").classList.toggle("has-badges", options.some((it) => it.badges?.length));
-  $("#combo-list").innerHTML = (failure ? say(`<span class="err-text">${esc(failure)}</span>`) : "")
-    + (html || (failure ? "" : say(nothing ? esc(source.empty) : emptyHtml())));
+  const error = failure ? say(`<span class="err-text">${esc(failure)}</span>`) : "";
+  if (!html && !failure) html = say(nothing ? esc(source.empty) : emptyHtml());
+  $("#combo-list").innerHTML = error + html;
   $("#combo-bar").innerHTML = nothing ? "" : bar();
   // The keyboard starts on the value in use; typed in full, a value is the one Enter takes
   if (!chosen) active = Math.max(0, options.findIndex(picked));
@@ -320,8 +337,12 @@ export function CategoryFilter(button, list, onChange, name = (category) => cate
   order = (entries) => entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) } = {}) {
   let chosen = [];
   // The button says the choice, from the start: a list may take a while to load
-  const paint = () => setHTML($(".value", button), esc(!chosen.length ? label.none
-    : chosen.length <= label.few ? chosen.map(name).join(", ") : label.many(chosen.length)));
+  const caption = () => {
+    if (chosen.length === 0) return label.none;
+    if (chosen.length <= label.few) return chosen.map(name).join(", ");
+    return label.many(chosen.length);
+  };
+  const paint = () => setHTML($(".value", button), esc(caption()));
   paint();
   const counted = () => {
     const counts = new Map();

@@ -51,6 +51,11 @@ from .common import (Gone, HttpError, SeedError, adopted, contains, created, exc
                      reason, record, recorded, seed_file, slugify, unmade, wait_until)
 from .gamma import CATALOG, LISTS, Gamma
 
+SCHEMA_PATH = "/schema"
+POLICIES_PATH = "/policies"
+ENTITIES_PATH = "/entities"
+ACCESS_SCHEMAS_LABEL = "access schemas"
+
 SECTION = "authz"
 # The folder of the seed it owns
 FOLDERS = ("authz",)
@@ -77,7 +82,7 @@ POLICY_STATUSES = ("DEPLOYED", "DRAFT")
 # the console makes of each. The tools of an MCP server come with it
 IMPORTS = {"mcp-servers": ("mcp-server", "MCPServer"), "models": ("model", "Model"), "agents": ("agent", "Agent")}
 IMPORTED = "gravitee-catalog"   # the source the console gives what it imports from the catalog
-PATHS = {"policy": "/policies/{}", "entity": "/entities/{}", "schema": "/schemas/{}", "schema-document": "/schema"}
+PATHS = {"policy": "/policies/{}", "entity": "/entities/{}", "schema": "/schemas/{}", "schema-document": SCHEMA_PATH}
 
 ENTITIES = "seed/authz/entities.yaml"
 SOURCE = "lab"          # where the platform says the entities of a file come from, when the file does not say
@@ -96,7 +101,7 @@ def seed():
     spec = load(entities_file) if entities_file else {}
     gamma = Gamma()
     api = gamma.authz
-    gamma.connect(SECTION, lambda: api.get("/policies", params={"page": 1, "perPage": 1}), "Authorization Management")
+    gamma.connect(SECTION, lambda: api.get(POLICIES_PATH, params={"page": 1, "perPage": 1}), "Authorization Management")
     slug = None
     if spec.get("server"):
         slug = server_slug(gamma, spec["server"])
@@ -114,7 +119,7 @@ def seed():
     import_catalog(gamma, api, spec)   # before the entities of the file, which may name what it imports as parents
     put_entities(api, spec)
     groups = synced_groups(api, spec.get("sync"))
-    policies = {p["entityId"]: p for p in api.rows("/policies", LISTS)}
+    policies = {p["entityId"]: p for p in api.rows(POLICIES_PATH, LISTS)}
     for path in files("authz", "policies"):
         policy(api, load(path), slug, policies, groups)
 
@@ -142,7 +147,7 @@ def synced_groups(api, directory):
     def keep():
         """Records the principals of what seed/am made that Authorization Management holds, a group before its members,
         which a removal deletes first: also when the sync ended in an error after it upserted some."""
-        held = {x["entityId"]: x for x in api.rows("/entities", LISTS, kind="PRINCIPAL", source=SYNCED)}
+        held = {x["entityId"]: x for x in api.rows(ENTITIES_PATH, LISTS, kind="PRINCIPAL", source=SYNCED)}
         brought = sorted((held[entity_id] for entity_id in mine if entity_id in held), key=lambda x: x["entityType"] != "Group")
         if brought:
             remember(SYNCED, brought)
@@ -159,17 +164,34 @@ def synced_groups(api, directory):
     missed = [entity_id for entity_id in mine if entity_id not in held]
     log(SECTION, f"✓ Access Management synced: {len(brought)} principals of this playground"
                  + (f", {len(missed)} not synced: {', '.join(missed)}" if missed else ""))
+    return _synced_group_ids(held)
+
+
+def _synced_group_ids(held):
     # A group of the domain this seed made is known by the id Access Management gave it; another by its name, when one group has it
     groups, twice = {}, set()
     for found in held.values():
         name = (found.get("attributes") or {}).get("name")
-        if found["entityType"] == "Group" and name:
-            if name in groups:
-                twice.add(name)
-            groups[name] = found["entityId"]
+        if not (found["entityType"] == "Group" and name):
+            continue
+        if name in groups:
+            twice.add(name)
+        groups[name] = found["entityId"]
     groups = {name: entity_id for name, entity_id in groups.items() if name not in twice}
     groups.update({x["name"]: x["id"] for x in created() if (x["product"], x["kind"]) == ("am", "group") and x["id"] in held})
     return groups
+
+
+def _sync_ended(api, job, started):
+    said = api.get("/users/sync").json()
+    if job and said.get("jobId") not in (None, job):   # the status of an earlier sync, until this one is listed
+        raise SeedError("the sync has not started")
+    status = said.get("status")
+    if status in SYNC_FAILED and started:
+        raise Gone(f"The sync of Access Management into Authorization Management ended as {status}: "
+                   f"{excerpt(said.get('error') or 'no reason given')}")
+    if status != "SUCCESS" and status not in SYNC_FAILED:   # another sync that ended, well or not, lets this one start
+        raise SeedError(f"the sync is {status or 'not started'}")
 
 
 def sync(api):
@@ -183,17 +205,9 @@ def sync(api):
                             "domain")
         job = (answer.json() or {}).get("jobId") if answer.status_code == 202 else None
 
-        def ended():
-            said = api.get("/users/sync").json()
-            if job and said.get("jobId") not in (None, job):   # the status of an earlier sync, until this one is listed
-                raise SeedError("the sync has not started")
-            status = said.get("status")
-            if status in SYNC_FAILED and answer.status_code == 202:
-                raise Gone(f"The sync of Access Management into Authorization Management ended as {status}: "
-                           f"{excerpt(said.get('error') or 'no reason given')}")
-            if status != "SUCCESS" and status not in SYNC_FAILED:   # another sync that ended, well or not, lets this one start
-                raise SeedError(f"the sync is {status or 'not started'}")
-        wait_until(SECTION, "the sync of Access Management", ended, timeout=SYNC_WAIT)
+        started = answer.status_code == 202
+        wait_until(SECTION, "the sync of Access Management", lambda job=job, started=started: _sync_ended(api, job, started),
+                   timeout=SYNC_WAIT)
         if answer.status_code == 202:
             return
     raise SeedError("The sync of Access Management into Authorization Management: another one kept running")
@@ -292,7 +306,7 @@ def entity(api, wanted):
         return
     with (nullcontext() if current else making(SECTION, "entity", "access subjects", entity_id, missing=True,
                                                type=wanted["entityType"])):
-        api.post("/entities", json=wanted)
+        api.post(ENTITIES_PATH, json=wanted)
         if not current:
             record(SECTION, "entity", "access subjects", entity_id, entity_id, type=wanted["entityType"])
     log(SECTION, f"✓ {wanted['entityType']} '{entity_id}' {'updated' if current else 'created'}")
@@ -340,6 +354,32 @@ def pointed_at(value):
             yield from pointed_at(v)
 
 
+def _entity_from_spec(item, number, source, bodies):
+    where = f"{ENTITIES}: entity {number}"
+    if not isinstance(item, dict):
+        raise SeedError(f"{where}: expected a type, an id and attributes")
+    entity_type, entity_id = as_text(item.get("type")), as_text(item.get("id"))
+    if not (entity_type and entity_id):
+        raise SeedError(f"{where}: type and id are needed")
+    where += f" ({entity_type} '{entity_id}')"
+    if len(entity_type) > 255 or not ENTITY_TYPE.fullmatch(entity_type):
+        raise SeedError(f"{where}: the type is made of letters, digits, _ and -")
+    if len(entity_id) > 255 or not ENTITY_ID.fullmatch(entity_id):
+        raise SeedError(f"{where}: the id is made of letters, digits, _, : and - with dots between parts")
+    if entity_id in bodies:
+        raise SeedError(f"{where}: the id is used twice")
+    attributes = item.get("attributes") or {}
+    if not isinstance(attributes, dict):
+        raise SeedError(f"{where}: attributes are a mapping")
+    kind = item.get("kind") or ("PRINCIPAL" if entity_type in PRINCIPALS else "RESOURCE")
+    if kind not in KINDS:
+        raise SeedError(f"{where}: kind is {' or '.join(KINDS)}")
+    parents = [pair(parent, f"{where}, parent") for parent in item.get("parents") or []]
+    attributes = reference(attributes, where)
+    body = {**entity_body(entity_id, entity_type, kind, attributes, parents), "source": source}
+    return body, [*parents, *pointed_at(attributes)]
+
+
 def data_entities(spec):
     """The source of the entities of `entities:`, and the entities as the bulk API takes them, in dependency order: an entity
     comes after its parents and after what its attributes point at."""
@@ -348,29 +388,9 @@ def data_entities(spec):
         raise SeedError(f"{ENTITIES}: source is a name of at most 64 characters")
     bodies, points = {}, {}
     for number, item in enumerate(spec.get("entities") or [], 1):
-        where = f"{ENTITIES}: entity {number}"
-        if not isinstance(item, dict):
-            raise SeedError(f"{where}: expected a type, an id and attributes")
-        entity_type, entity_id = as_text(item.get("type")), as_text(item.get("id"))
-        if not (entity_type and entity_id):
-            raise SeedError(f"{where}: type and id are needed")
-        where += f" ({entity_type} '{entity_id}')"
-        if len(entity_type) > 255 or not ENTITY_TYPE.fullmatch(entity_type):
-            raise SeedError(f"{where}: the type is made of letters, digits, _ and -")
-        if len(entity_id) > 255 or not ENTITY_ID.fullmatch(entity_id):
-            raise SeedError(f"{where}: the id is made of letters, digits, _, : and - with dots between parts")
-        if entity_id in bodies:
-            raise SeedError(f"{where}: the id is used twice")
-        attributes = item.get("attributes") or {}
-        if not isinstance(attributes, dict):
-            raise SeedError(f"{where}: attributes are a mapping")
-        kind = item.get("kind") or ("PRINCIPAL" if entity_type in PRINCIPALS else "RESOURCE")
-        if kind not in KINDS:
-            raise SeedError(f"{where}: kind is {' or '.join(KINDS)}")
-        parents = [pair(parent, f"{where}, parent") for parent in item.get("parents") or []]
-        attributes = reference(attributes, where)
-        bodies[entity_id] = {**entity_body(entity_id, entity_type, kind, attributes, parents), "source": source}
-        points[entity_id] = [*parents, *pointed_at(attributes)]
+        body, links = _entity_from_spec(item, number, source, bodies)
+        entity_id = body["entityId"]
+        bodies[entity_id], points[entity_id] = body, links
     return source, in_dependency_order(bodies, points)
 
 
@@ -420,7 +440,7 @@ def elsewhere(api, ids):
     """Among `ids`, the entities the platform holds whatever their source: those the list of a source did not show."""
     found = {}
     for start in range(0, len(ids), LOOKUP):
-        for held in api.rows("/entities", LISTS, entityId=ids[start:start + LOOKUP]):
+        for held in api.rows(ENTITIES_PATH, LISTS, entityId=ids[start:start + LOOKUP]):
             found[held["entityId"]] = held
     return found
 
@@ -437,14 +457,7 @@ def same_import(current, body):
             and (current.get("attributes") or {}).get("_catalogId") == body["attributes"].get("_catalogId"))
 
 
-def save_entities(api, source, bodies, each=False):
-    """Saves the entities of a source that are missing or differ: in one request, or `each` in a request of its own, as
-    the console's import does. What an earlier run saved and lost the answer of is the seed's first."""
-    mine = made_entities()
-    own = [x for x in notes(SECTION, "entities") if x["name"] == source]   # another source's note is that source's to settle
-    noted = {entity_id for x in own for entity_id in x.get("ids", [])}
-    present = {held["entityId"]: held for held in api.rows("/entities", LISTS, source=source)} if bodies else {}
-    present.update(elsewhere(api, [body["entityId"] for body in bodies if body["entityId"] not in present]))
+def _entity_changes(bodies, present, mine, noted):
     changed, lost, theirs = [], [], []
     for body in bodies:
         entity_id = body["entityId"]
@@ -459,6 +472,18 @@ def save_entities(api, source, bodies, each=False):
             lost.append(body)
         if not current or not entity_is_as_wanted(current, body):
             changed.append(body)
+    return changed, lost, theirs
+
+
+def save_entities(api, source, bodies, each=False):
+    """Saves the entities of a source that are missing or differ: in one request, or `each` in a request of its own, as
+    the console's import does. What an earlier run saved and lost the answer of is the seed's first."""
+    mine = made_entities()
+    own = [x for x in notes(SECTION, "entities") if x["name"] == source]   # another source's note is that source's to settle
+    noted = {entity_id for x in own for entity_id in x.get("ids", [])}
+    present = {held["entityId"]: held for held in api.rows(ENTITIES_PATH, LISTS, source=source)} if bodies else {}
+    present.update(elsewhere(api, [body["entityId"] for body in bodies if body["entityId"] not in present]))
+    changed, lost, theirs = _entity_changes(bodies, present, mine, noted)
     if theirs:
         log(SECTION, f"{len(theirs)} entities of '{source}' imported in the console already, left as they are")
     if lost:   # recorded before the old notes go
@@ -498,7 +523,7 @@ def send_each(api, source, changed):
     try:
         with making(SECTION, "entities", "entities", source, missing=True, ids=[body["entityId"] for body in changed]):
             for body in changed:
-                api.post("/entities", json={**body, "attributes": {**body["attributes"], "_importedAt": stamp}})
+                api.post(ENTITIES_PATH, json={**body, "attributes": {**body["attributes"], "_importedAt": stamp}})
                 saved.append(body)
     except HttpError as e:
         if e.status < 500 and saved:
@@ -512,7 +537,7 @@ def send_each(api, source, changed):
 
 def catalog_id(text):
     """What the console makes of a name to give an entity an id when a catalog entry has no slug."""
-    return re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9._-]+", "-", str(text).lower())) if text else ""
+    return re.sub(r"[^a-z0-9._-]+", "-", str(text).lower()).strip("-") if text else ""
 
 
 def first(*values):
@@ -551,6 +576,27 @@ def imported(entity_id, entity_type, name, item_id, description=None, parents=()
             "parents": [{"entityType": t, "entityId": i} for t, i in parents], "source": IMPORTED}
 
 
+def _catalog_match(listed, key, kind, name):
+    found = [item for item in listed if name in called(item, kind)]
+    if len(found) != 1:
+        raise SeedError(f"{ENTITIES}: catalog, {key}: '{name}' is " + ("not in the AI catalog" if not found else
+                        f"the name of {len(found)} entries of the AI catalog: name it by its slug"))
+    return found[0]
+
+
+def _imported_entries(gamma, item, kind, entity_type):
+    definition = item.get("definition") or {}
+    description = (item.get("extensions") or {}).get("description") if kind == "mcp-server" else definition.get("description")
+    entity_id = entry_id(item, kind)
+    yield imported(entity_id, entity_type, entry_name(item, kind), item["id"], description)
+    if kind != "mcp-server":
+        return
+    for tool in gamma.aim.rows("/catalog/mcp-tools", CATALOG, parentId=item["id"]):
+        said = tool.get("definition") or {}
+        yield imported(tool.get("slug") or catalog_id(said.get("name")) or tool["id"], "MCPTool",
+                               said.get("name"), tool["id"], said.get("description"), [(entity_type, entity_id)])
+
+
 def catalog_entities(gamma, wanted):
     """The entities of what `catalog` names, as the console's import makes them: an entry, then the tools of an MCP server
     under it. An entry is named by its slug or by a name the catalog gives it."""
@@ -563,20 +609,8 @@ def catalog_entities(gamma, wanted):
             raise SeedError(f"{ENTITIES}: catalog, {key}: a list of names")
         listed = gamma.aim.rows("/catalog/items", CATALOG, kind=kind) if names else []
         for name in names:
-            found = [item for item in listed if name in called(item, kind)]
-            if len(found) != 1:
-                raise SeedError(f"{ENTITIES}: catalog, {key}: '{name}' is " + ("not in the AI catalog" if not found else
-                                f"the name of {len(found)} entries of the AI catalog: name it by its slug"))
-            item = found[0]
-            definition = item.get("definition") or {}
-            description = (item.get("extensions") or {}).get("description") if kind == "mcp-server" else definition.get("description")
-            entity_id = entry_id(item, kind)
-            bodies.append(imported(entity_id, entity_type, entry_name(item, kind), item["id"], description))
-            if kind == "mcp-server":
-                for tool in gamma.aim.rows("/catalog/mcp-tools", CATALOG, parentId=item["id"]):
-                    said = tool.get("definition") or {}
-                    bodies.append(imported(tool.get("slug") or catalog_id(said.get("name")) or tool["id"], "MCPTool",
-                                           said.get("name"), tool["id"], said.get("description"), [(entity_type, entity_id)]))
+            item = _catalog_match(listed, key, kind, name)
+            bodies.extend(_imported_entries(gamma, item, kind, entity_type))
     return bodies
 
 
@@ -610,8 +644,7 @@ def remember(source, saved):
 # --- Policies -------------------------------------------------------------------------------
 
 
-def policy(api, spec, slug, policies, groups=None):
-    name = spec["name"]
+def _policy_identity(spec, name):
     kind = spec.get("kind", "RESOURCE")
     if kind not in POLICY_KINDS:
         raise SeedError(f"Policy '{name}': kind is {' or '.join(POLICY_KINDS)}, not '{kind}'")
@@ -621,6 +654,24 @@ def policy(api, spec, slug, policies, groups=None):
     status = spec.get("status", "DEPLOYED")
     if status not in POLICY_STATUSES:
         raise SeedError(f"Policy '{name}': status is {' or '.join(POLICY_STATUSES)}, not '{status}'")
+    return kind, policy_type, status
+
+
+def _set_policy_status(api, current, status):
+    # An enforced policy can be disabled. The platform has no way to return it to a draft.
+    if status == "DEPLOYED" and current["status"] != "DEPLOYED":
+        api.post(f"/policies/{current['id']}/deploy")
+        controls.touched()
+        log(SECTION, "  ✓ Deployed")
+    elif status != "DEPLOYED" and current["status"] == "DEPLOYED":
+        api.post(f"/policies/{current['id']}/disable")
+        controls.touched()
+        log(SECTION, "  ✓ Taken out of service: the console shows it Disabled")
+
+
+def policy(api, spec, slug, policies, groups=None):
+    name = spec["name"]
+    kind, policy_type, status = _policy_identity(spec, name)
     text = fill(spec["policy"], slug, f"Policy '{name}'", groups)
     found = controls.of("policy", name)
     status = controls.status(found, status)
@@ -639,7 +690,7 @@ def policy(api, spec, slug, policies, groups=None):
     if not current:
         try:
             with making(SECTION, "policy", "access rules", name, missing=True):
-                current = api.post("/policies", json={"name": name, "kind": kind, "policyType": policy_type,
+                current = api.post(POLICIES_PATH, json={"name": name, "kind": kind, "policyType": policy_type,
                                                       "policyText": text, "targets": []}).json()
                 record(SECTION, "policy", "access rules", name, current["id"])
         except HttpError as e:
@@ -654,16 +705,7 @@ def policy(api, spec, slug, policies, groups=None):
         log(SECTION, f"✓ Policy '{name}' put back")
     else:
         log(SECTION, f"Policy '{name}' exists")
-    # A draft is not enforced: one that was deployed is taken out of service again, and the console then shows it Disabled:
-    # there is no way back to a draft
-    if status == "DEPLOYED" and current["status"] != "DEPLOYED":
-        api.post(f"/policies/{current['id']}/deploy")
-        controls.touched()
-        log(SECTION, "  ✓ Deployed")
-    elif status != "DEPLOYED" and current["status"] == "DEPLOYED":
-        api.post(f"/policies/{current['id']}/disable")
-        controls.touched()
-        log(SECTION, "  ✓ Taken out of service: the console shows it Disabled")
+    _set_policy_status(api, current, status)
 
 
 # --- Schemas --------------------------------------------------------------------------------
@@ -685,7 +727,7 @@ def schema_document(api, slug):
         raise SeedError("seed/authz/schema.yaml: schema is the text of the schema")
     wanted = fill(spec["schema"], slug, "The schema")
     try:
-        held = api.get("/schema", expect=(200, 404))
+        held = api.get(SCHEMA_PATH, expect=(200, 404))
         current = held.json().get("schema") if held.status_code == 200 else None
         if current and same_text(current, wanted):
             log(SECTION, "Schema exists")
@@ -698,11 +740,11 @@ def schema_document(api, slug):
             verdict = checked.json() if checked.status_code == 200 else {}
             if isinstance(verdict, dict) and verdict.get("valid") is False:
                 raise SeedError(why_invalid(verdict.get("errors")))
-            api.put("/schema", json={"schema": wanted})
+            api.put(SCHEMA_PATH, json={"schema": wanted})
         except HttpError as e:
             raise explain("The schema", e) from e
         if not current:
-            record(SECTION, "schema-document", "access schemas", "schema", "schema")
+            record(SECTION, "schema-document", ACCESS_SCHEMAS_LABEL, "schema", "schema")
         log(SECTION, f"✓ Schema {'put back' if current else 'created'}")
     except SeedError as e:
         log(SECTION, f"! Schema skipped: {e}")
@@ -725,9 +767,9 @@ def schema(api, spec, slug):
         if current and not recorded(SECTION, "schema", current["id"]) and not adopted(SECTION, "schema", name, current["id"]):
             raise SeedError("one of that name exists and the seed did not create it")
         if not current:
-            with making(SECTION, "schema", "access schemas", name, missing=True):
+            with making(SECTION, "schema", ACCESS_SCHEMAS_LABEL, name, missing=True):
                 made = api.post("/schemas", json={"name": name, "schema": text, "targets": []}).json()
-                record(SECTION, "schema", "access schemas", name, made["id"])
+                record(SECTION, "schema", ACCESS_SCHEMAS_LABEL, name, made["id"])
             log(SECTION, f"✓ Schema '{name}' created")
         elif current["schema"].strip() != text.strip():
             api.put(f"/schemas/{current['id']}", json={"name": name, "schema": text, "targets": []})
@@ -742,7 +784,7 @@ def remove(records):
         return
     gamma = Gamma()
     api = gamma.authz
-    gamma.connect(SECTION, lambda: api.get("/policies", params={"page": 1, "perPage": 1}), "Authorization Management")
+    gamma.connect(SECTION, lambda: api.get(POLICIES_PATH, params={"page": 1, "perPage": 1}), "Authorization Management")
     for x in mine:
         if x["kind"] == "entities":
             ids = x.get("ids", [])

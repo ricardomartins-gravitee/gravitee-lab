@@ -94,7 +94,7 @@ class Asking(Case):
             [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (private[name], port))]
         self.registry = Registry()
 
-    def ask(self):
+    def _ask(self):
         return functools.partial(self.script.exists, opener=self.registry)
 
 
@@ -151,7 +151,7 @@ class Answers(Asking):
     def stage(self, table, default=404, images=("graviteeio/apim-gateway:9.9.9",)):
         self.registry = Registry(table, default)
         unit = loaded(config={"services": {f"s{n}": {"image": image} for n, image in enumerate(images)}})
-        return manifests.run([unit], self.ask(), module=self.script)
+        return manifests.run([unit], self._ask(), module=self.script)
 
     def test_an_answered_no_such_tag_is_mf01(self):
         problems, results, _ = self.stage({})
@@ -209,13 +209,13 @@ class Answers(Asking):
     def test_each_image_is_asked_once_whoever_pulls_it(self):
         self.registry = Registry({"https://registry-1.docker.io/v2/library/busybox/manifests/1.36": 200})
         one, two = loaded("addon", "one"), loaded("playground", "two")
-        manifests.run([one, two], self.ask(), module=self.script)
+        manifests.run([one, two], self._ask(), module=self.script)
         busybox = [url for _, url, _ in self.registry.asked if "library/busybox" in url]
         self.assertEqual(len(busybox), 1)
 
     def test_a_missing_tag_is_said_at_the_first_unit_that_pulls_it_only(self):
         config = {"services": {"s": {"image": "graviteeio/apim-gateway:9.9.9"}}}
-        problems, _, _ = manifests.run([loaded("addon", "one", config), loaded("playground", "two", config)], self.ask(),
+        problems, _, _ = manifests.run([loaded("addon", "one", config), loaded("playground", "two", config)], self._ask(),
                                        module=self.script)
         self.assertEqual([(each.code, each.path) for each in problems], [("MF01", "addons/one/compose.yml")])
 
@@ -223,7 +223,7 @@ class Answers(Asking):
         digest = "sha256:" + "ab" * 32
         image = f"busybox:1.36@{digest}"
         self.registry = Registry({f"https://registry-1.docker.io/v2/library/busybox/manifests/{digest}": 404})
-        problems, _, _ = manifests.run([loaded(config={"services": {"b": {"image": image}}})], self.ask(), module=self.script)
+        problems, _, _ = manifests.run([loaded(config={"services": {"b": {"image": image}}})], self._ask(), module=self.script)
         self.assertEqual(problems[0].message, f"{image}: the registry has no tag {digest}. Fix: use a tag that exists, or an "
                                               "earlier version.")
 
@@ -254,7 +254,7 @@ class Stage(Asking):
     def run_stage(self, *argv, units='["addon:mock"]'):
         loader = mock.Mock(return_value=ci.Loading(self.units, self.refused))
         with mock.patch.object(ci, "LOADER", loader):
-            code = manifests.main([".", "--units", units, *argv], self.out, self.err, ask=self.ask(), module=self.script)
+            code = manifests.main([".", "--units", units, *argv], self.out, self.err, ask=self._ask(), module=self.script)
         return code, loader
 
     def test_a_missing_tag_ends_the_stage_with_1(self):

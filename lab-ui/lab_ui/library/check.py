@@ -25,6 +25,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -64,10 +65,10 @@ ACTION_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")   # as split.js reads it
 # An account link of a guide, [text](account:username), with the title that chooses among accounts of one username
 ACCOUNT = re.compile(r'\]\(account:([^)"]*?)' + TITLE)
 # A copy field of a guide, [the text to copy](copy:): its text (a bracket pair in it too), and what follows `copy:`, which is nothing
-COPY = re.compile(r'(?<!!)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(copy:([^)"]*?)' + TITLE)
+COPY = re.compile(r'(?<!!)\[(?P<copy_text>(?:[^\[\]]|\[[^\[\]]*\])*)\]\(copy:(?P<copy_target>[^)"]*?)' + TITLE)
 # A fenced block or a code span: it shows a syntax, it is no link
-CODE = re.compile(r"^(```|~~~).*?^\1|`[^`\n]*`", re.M | re.S)
-SEEDER_IMAGE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+")   # host/path, no tag
+CODE = re.compile(r"(?P<fence>^(?P<marker>```|~~~).*?^(?P=marker))|`[^`\n]*`", re.M | re.S)
+SEEDER_IMAGE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::\d{1,5})?(?:/[a-z0-9][a-z0-9._-]*)+", flags=re.ASCII)   # host/path, no tag
 LOCK_FILE = understood.LOCK_FILE   # what the engine promises units, with the level each item appeared at
 KEYWORD = re.compile(r"""(?<![\w.$-])["']?(include|extends|env_file|label_file)["']?[ \t]*:""")   # the words the text screen reads
 RUN_BLOCK = re.compile(r"^(?:```|~~~)[ \t]*run\b", re.M)   # a guide's block that the terminal pane runs
@@ -300,6 +301,10 @@ def _gateway(addon, project):
         yield f"x-gravitee.gateway.token: {token} must be a setting of this add-on without a default: ${{{token}}}"
     for uid, what in _apart(_brings(addon), project):
         yield f"x-gravitee.gateway: a deploy brings {uid}, {what}"
+    yield from _gateway_providers(addon, project, kind)
+
+
+def _gateway_providers(addon, project, kind):
     # One add-on of a catalog says it. Another catalog's second provider is not an error: the Lab uses one, and
     # the author is told which
     same = [other for other in project["addons"].values()
@@ -381,7 +386,7 @@ def _guide(folder, accounts=()):
             yield f"guide.md: action:{found} is no action, an id is lowercase letters, digits and hyphens"
     yield from dict.fromkeys(_account_links(CODE.sub("", text), accounts))
     # A code span in the text to copy is text too; one that holds a whole copy field shows its syntax
-    yield from dict.fromkeys(_copy_fields(CODE.sub(lambda m: "" if m[1] else "code", text)))
+    yield from dict.fromkeys(_copy_fields(CODE.sub(lambda m: "" if m["fence"] else "code", text)))
 
 
 def _account_links(text, accounts):
@@ -426,11 +431,15 @@ def _consoles(playground, project):
     consoles = playground["consoles"]   # names and personas' entries: the project says one written otherwise (project._lists)
     entries = frames.entries(consoles)
     users = {account.get("username") for account in playground.get("accounts") or [] if isinstance(account, dict)}
-    for name, user in dict.fromkeys(entries):
-        if entries.count((name, user)) > 1:
+    for (name, user), count in Counter(entries).items():
+        if count > 1:
             yield f"x-gravitee.consoles: {name} is listed twice" + (f" as {user}" if user else "")
         if user is not None and user not in users:
             yield f"x-gravitee.consoles: {name} is shown as {user}, which is no username of its accounts"
+    yield from _console_services(playground, project, consoles)
+
+
+def _console_services(playground, project, consoles):
     if not project["core_loaded"]:   # without the core, no service is known: its problem is the one to fix
         return
     mine = {("playground", playground["id"]), *(("addon", aid) for aid in playground["addons"])}
@@ -576,16 +585,20 @@ def _ports(project, raw, sharing=None, only=None, order=None):
     rows = list(_publishers(project, raw, sharing, order))
     belongs = {unit["file"]: unit.get("catalog") for unit in [*project["addons"].values(), *project["playgrounds"].values()]}
     for i, (file, kind, brings, ports) in enumerate(rows):
-        for other, other_kind, other_brings, other_ports in rows[i + 1:]:
-            common = ports & other_ports
-            if not common or kind == other_kind == "playground":
-                continue
-            if only is not None and belongs.get(other) != only:
-                continue
-            if layers.conflicts(project, layers.closure(project, [*brings, *other_brings])):
-                continue
-            for port in sorted(common, key=lambda p: (len(p), p)):
-                yield other, f"publishes port {port}, like {file}"
+        yield from _port_collisions(project, belongs, only, file, kind, brings, ports, rows[i + 1:])
+
+
+def _port_collisions(project, belongs, only, file, kind, brings, ports, later):
+    for other, other_kind, other_brings, other_ports in later:
+        common = ports & other_ports
+        if not common or kind == other_kind == "playground":
+            continue
+        if only is not None and belongs.get(other) != only:
+            continue
+        if layers.conflicts(project, layers.closure(project, [*brings, *other_brings])):
+            continue
+        for port in sorted(common, key=lambda p: (len(p), p)):
+            yield other, f"publishes port {port}, like {file}"
 
 
 def _noticed(project, raw, found, only):
@@ -612,10 +625,10 @@ def _skill(file):
         return None
     fields, key = {}, None
     for line in found.group(1).split("\n"):
-        start = re.match(r"([A-Za-z][\w-]*):\s*(.*)$", line)
-        if start:
-            key = start.group(1)
-            fields[key] = start.group(2)
+        name, colon, value = line.partition(":")
+        if colon and re.fullmatch(r"[A-Za-z][\w-]*", name):
+            key = name
+            fields[key] = value.lstrip()
         elif key and line.strip():
             fields[key] += " " + line.strip()
     fields = {key: re.sub(r"^[>|][+-]?\s*", "", value).strip().strip("\"'") for key, value in fields.items()}
@@ -680,21 +693,38 @@ def _geometry(names, config, folder, declared, anchors):
         service = ((config or {}).get("services") or {}).get(name) or {}
         if name in declared:
             continue
-        build = service.get("build")
-        context = build if isinstance(build, str) else build.get("context") if isinstance(build, dict) else None
-        found = [("build context", context, False)] if isinstance(context, str) else []
-        found += [("bind", volume.get("source"), True) for volume in service.get("volumes") or []
-                  if isinstance(volume, dict) and volume.get("type") == "bind" and isinstance(volume.get("source"), str)]
-        for what, source, bind in found:
-            if "://" in source or source.startswith("git@"):   # a source of git: the policy pins it (T18), no folder is meant
-                continue
-            real = os.path.realpath(source)
-            if paths.under(real, unit_root) or paths.under(real, anchors["seeder"]) \
-                    or any(paths.under(real, root) for root in anchors["plugins"] + (anchors["closure"] if bind else [])):
-                continue
-            fix = _fix(real, anchors)
-            if fix:
-                yield f"{name}: {what} {_relative(source, os.fspath(folder))} is outside the folder of this unit: {fix}"
+        for what, source, bind in _service_paths(service):
+            problem = _path_geometry(name, what, source, bind, folder, unit_root, anchors)
+            if problem:
+                yield problem
+
+
+def _service_paths(service):
+    """Collect build contexts and bind sources for host path validation."""
+    build = service.get("build")
+    if isinstance(build, str):
+        context = build
+    elif isinstance(build, dict):
+        context = build.get("context")
+    else:
+        context = None
+    found = [("build context", context, False)] if isinstance(context, str) else []
+    found += [("bind", volume.get("source"), True) for volume in service.get("volumes") or []
+              if isinstance(volume, dict) and volume.get("type") == "bind" and isinstance(volume.get("source"), str)]
+    return found
+
+
+def _path_geometry(name, what, source, bind, folder, unit_root, anchors):
+    if "://" in source or source.startswith("git@"):   # a source of git: the policy pins it (T18), no folder is meant
+        return None
+    real = os.path.realpath(source)
+    if paths.under(real, unit_root) or paths.under(real, anchors["seeder"]) \
+            or any(paths.under(real, root) for root in anchors["plugins"] + (anchors["closure"] if bind else [])):
+        return None
+    fix = _fix(real, anchors)
+    if fix:
+        return f"{name}: {what} {_relative(source, os.fspath(folder))} is outside the folder of this unit: {fix}"
+    return None
 
 
 def _fix(real, anchors):
@@ -739,6 +769,11 @@ def _not_read(folder, shown):
     if os.path.islink(base):
         yield f"{shown} is a link: the Lab does not follow links, so the unit is refused"
         return
+    yield from _unit_file_notes(base, shown)
+    yield from _seed_file_notes(base, shown)
+
+
+def _unit_file_notes(base, shown):
     for rel in ("compose.yml", ".env", "guide.md"):
         try:
             info = os.lstat(base / rel)
@@ -748,6 +783,9 @@ def _not_read(folder, shown):
             yield f"{shown}/{rel} is a link or a pipe, not a plain file: the Lab does not read it, so the unit is refused"
         elif info.st_size > TEXT_LIMIT:
             yield f"{shown}/{rel} is over 1 MB: the Lab does not read more than that of a file, so the unit is refused"
+
+
+def _seed_file_notes(base, shown):
     seed, count = base / "seed", 0
     if os.path.islink(seed):
         yield f"{shown}/seed is a link: the Lab does not follow links, so the unit is refused"
@@ -760,17 +798,22 @@ def _not_read(folder, shown):
             count += 1
             where = os.path.join(top, name)
             rel = f"{shown}/seed/{os.path.relpath(where, seed)}"
-            try:
-                info = os.lstat(where)
-            except OSError:
-                continue
-            if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-                yield f"{rel} is a link or a pipe: the Lab does not follow it, so the unit is refused"
-            elif stat.S_ISREG(info.st_mode) and info.st_size > TEXT_LIMIT:
-                yield f"{rel} is over 1 MB: the Lab does not read more than that of a file, so the unit is refused"
+            yield from _seed_path_note(where, rel)
         if count > SEED_ENTRIES:
             yield f"{shown}/seed holds more than {SEED_ENTRIES} entries: the Lab does not read more, so the unit is refused"
             return
+
+
+
+def _seed_path_note(where, rel):
+    try:
+        info = os.lstat(where)
+    except OSError:
+        return
+    if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+        yield f"{rel} is a link or a pipe: the Lab does not follow it, so the unit is refused"
+    elif stat.S_ISREG(info.st_mode) and info.st_size > TEXT_LIMIT:
+        yield f"{rel} is over 1 MB: the Lab does not read more than that of a file, so the unit is refused"
 
 
 def _screen_notes(text, file):
@@ -1000,14 +1043,22 @@ def _read_yml(ns, listed):
     try:
         meta = manifest.read_catalog(file, borrowed=borrowed)
     except CatalogError as error:
-        if compose.missing(str((error.detail or {}).get("output") or "")):
-            raise ComposeGone(NO_COMPOSE) from None
-        said = [f"{problem}" for problem in error.detail.get("problems") or ()] or [_unprefixed(error.message)]
-        text = _read(ROOT / file) or ""
-        if error.code == "catalog_invalid" and re.search(r"^[ \t]*include[ \t]*:", text, re.M):
-            said.append("an include, a service or any key beside x-gravitee-catalog is refused: the file is data for the "
-                        "Lab, not a Compose project")
-        return None, said
+        return None, _manifest_refusal(error, file)
+    return meta, _manifest_notes(meta, ns, listed)
+
+
+def _manifest_refusal(error, file):
+    if compose.missing(str((error.detail or {}).get("output") or "")):
+        raise ComposeGone(NO_COMPOSE) from None
+    said = [f"{problem}" for problem in error.detail.get("problems") or ()] or [_unprefixed(error.message)]
+    text = _read(ROOT / file) or ""
+    if error.code == "catalog_invalid" and re.search(r"^[ \t]*include[ \t]*:", text, re.M):
+        said.append("an include, a service or any key beside x-gravitee-catalog is refused: the file is data for the "
+                    "Lab, not a Compose project")
+    return said
+
+
+def _manifest_notes(meta, ns, listed):
     said = []
     if meta["id"] != ns:
         said.append(f"id is {meta['id']}, not {ns}, the name this catalog is installed or linked under: link it again")
@@ -1022,7 +1073,7 @@ def _read_yml(ns, listed):
             said.append(f"{key} is not a key of requires: {', '.join(manifest.REQUIRES_KEYS)}")
         else:
             said.append(f"{key} is not a key of x-gravitee-catalog: {', '.join(manifest.KEYS)}")
-    return meta, said
+    return said
 
 
 def _unprefixed(message):
@@ -1060,24 +1111,13 @@ def _history(ns):
     of it (an install), never from the network."""
     folder = os.path.realpath(paths.ROOT / paths.CATALOGS_DIR / ns)
     store = registry.store_dir(ns)
-    def git(*args):
-        try:
-            return gitx.run(list(args), timeout=20)
-        except CatalogError:   # no usable git: the history is not read, and nothing is said of it
-            return None
-
-    def said(found):
-        return found.out.decode("utf-8", "replace").strip() if found is not None and found.code == 0 else ""
-    top, _, found = said(git("-C", folder, "rev-parse", "--show-toplevel", "--absolute-git-dir")).partition("\n")
-    if found and os.path.realpath(top) == folder:   # its own repository, not one it lies in (the Lab's own clone)
-        where, tip, git_dir, prefix = ["-C", folder], "HEAD", found, "refs/tags/"
-    elif store.is_dir():
-        where, tip, git_dir, prefix = ["--git-dir", str(store)], (registry.lock_of(ns).get("pin") or ""), str(store), bare.RELEASES
-    else:
+    source = _history_source(ns, folder, store)
+    if source is None:
         return lambda path, also=None: None
+    where, tip, git_dir, prefix = source
 
     def show(at, path):
-        shown = git(*where, "show", f"{at}:{path}") if at and path else None
+        shown = _history_git(*where, "show", f"{at}:{path}") if at and path else None
         return shown.out.decode("utf-8", "replace") if shown is not None and shown.code == 0 else None
 
     def releases(commit):
@@ -1087,14 +1127,42 @@ def _history(ns):
             return []
 
     def read(path, also=None):
-        commit = said(git(*where, "log", "-1", "--format=%H", "--no-renames", "--diff-filter=D", tip, "--", path))
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            return None
-        parent = said(git(*where, "rev-parse", "--verify", "--quiet", f"{commit}^"))
-        before = releases(parent)
-        release = before[0][2] if before else None if releases(said(git(*where, "rev-parse", tip))) else parent
-        return show(parent, path), show(release, also), show(commit, also)
+        return _read_history(where, tip, releases, show, path, also)
     return read
+
+
+def _history_git(*args):
+    try:
+        return gitx.run(list(args), timeout=20)
+    except CatalogError:   # no usable git: the history is not read, and nothing is said of it
+        return None
+
+def _history_text(found):
+    return found.out.decode("utf-8", "replace").strip() if found is not None and found.code == 0 else ""
+
+
+def _history_source(ns, folder, store):
+    top, _, found = _history_text(_history_git("-C", folder, "rev-parse", "--show-toplevel", "--absolute-git-dir")).partition("\n")
+    if found and os.path.realpath(top) == folder:   # its own repository, not one it lies in (the Lab's own clone)
+        return ["-C", folder], "HEAD", found, "refs/tags/"
+    if store.is_dir():
+        return ["--git-dir", str(store)], (registry.lock_of(ns).get("pin") or ""), str(store), bare.RELEASES
+    return None
+
+
+def _read_history(where, tip, releases, show, path, also):
+    commit = _history_text(_history_git(*where, "log", "-1", "--format=%H", "--no-renames", "--diff-filter=D", tip, "--", path))
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return None
+    parent = _history_text(_history_git(*where, "rev-parse", "--verify", "--quiet", f"{commit}^"))
+    before = releases(parent)
+    if before:
+        release = before[0][2]
+    elif releases(_history_text(_history_git(*where, "rev-parse", tip))):
+        release = None
+    else:
+        release = parent
+    return show(parent, path), show(release, also), show(commit, also)
 
 
 def _renamed_lines(meta, units, reads=None, history=None, outside=()):
@@ -1117,6 +1185,15 @@ def _renamed_lines(meta, units, reads=None, history=None, outside=()):
         if new not in have:
             yield f"renamed.items: {new} is not an item of this catalog"
     settings = renamed.get("settings") or {}
+    yield from _renamed_settings_notes(settings, units, reads, outside)
+    for old, new in sorted(pairs.items()):
+        if history is None or new not in have:
+            continue
+        kind, _, away = old.partition(":")
+        yield from _rename_history_notes(old, new, kind, away, history, settings, outside)
+
+
+def _renamed_settings_notes(settings, units, reads, outside):
     for name in sorted({*settings, *settings.values()} & set(outside)):
         yield (f"renamed.settings: {name} is a setting of the Lab's own .env (the core's, or shared by the catalog's items): "
                "the Lab renames only the settings of each item's .env")
@@ -1125,29 +1202,29 @@ def _renamed_lines(meta, units, reads=None, history=None, outside=()):
         if readers:
             yield (f"renamed.settings: {old} is still read by {', '.join(readers)}: the Lab renames it in the .env of every item "
                    f"of the catalog, so read {settings[old]} there")
-    for old, new in sorted(pairs.items()):
-        if history is None or new not in have:
-            continue
-        kind, _, away = old.partition(":")
-        if history(paths.in_catalog(kind, new.partition(":")[2])) is not None:
-            yield (f"{WARNING_MARK}renamed.items: {new} is a name an earlier release gave another item: who updates from that "
-                   f"release has both, so {old} is removed there, not renamed")
-        found = history(paths.in_catalog(kind, away), paths.in_catalog(kind, new.partition(":")[2]))
-        if found is None:
-            continue
-        before, there, now = found
-        if there is not None:
-            yield (f"renamed.items: {new} was an item already when {old} was renamed into it: the Lab keeps the two apart, so "
-                   f"{old} is removed, not renamed. Fix: rename it into a name that is new")
-        if before is None or now is None:
-            continue
-        for volume in sorted(compose.top_keys(before, "volumes") - compose.top_keys(now, "volumes")):
-            yield (f"renamed.items: {old} had the volume {volume}, which {new} does not: keep the name, or the people who have "
-                   "it lose its data")
-        dropped = {name for name, _, _ in compose.references(before)} - {name for name, _, _ in compose.references(now)}
-        for name in sorted(dropped - set(settings) - set(outside)):
-            yield (f"renamed.settings: {old} read {name}, which {new} no longer reads: map it to the name {new} reads, or the "
-                   "value people set is left behind")
+
+
+def _rename_history_notes(old, new, kind, away, history, settings, outside):
+    """Compare the last release, the rename commit, and the new unit."""
+    if history(paths.in_catalog(kind, new.partition(":")[2])) is not None:
+        yield (f"{WARNING_MARK}renamed.items: {new} is a name an earlier release gave another item: who updates from that "
+               f"release has both, so {old} is removed there, not renamed")
+    found = history(paths.in_catalog(kind, away), paths.in_catalog(kind, new.partition(":")[2]))
+    if found is None:
+        return
+    before, there, now = found
+    if there is not None:
+        yield (f"renamed.items: {new} was an item already when {old} was renamed into it: the Lab keeps the two apart, so "
+               f"{old} is removed, not renamed. Fix: rename it into a name that is new")
+    if before is None or now is None:
+        return
+    for volume in sorted(compose.top_keys(before, "volumes") - compose.top_keys(now, "volumes")):
+        yield (f"renamed.items: {old} had the volume {volume}, which {new} does not: keep the name, or the people who have "
+               "it lose its data")
+    dropped = {name for name, _, _ in compose.references(before)} - {name for name, _, _ in compose.references(now)}
+    for name in sorted(dropped - set(settings) - set(outside)):
+        yield (f"renamed.settings: {old} read {name}, which {new} no longer reads: map it to the name {new} reads, or the "
+               "value people set is left behind")
 
 
 def catalog_units(ns, project):
@@ -1172,56 +1249,86 @@ def catalog_problems(ns, project=None, inputs=None):
     if project is None or inputs is None:
         project, inputs = loaded()
     available(ns, inputs["catalogs"])
-    gone = f"Cannot be read: {compose.NO_COMPOSE}"
-    if any(compose.missing(problem.get("message")) for problem in (project.get("catalog_problems") or {}).get(ns, ())) \
-            or any(gone in ((unit.get("blocked") or {}).get("reasons") or ()) for _, _, unit in catalog_units(ns, project)):
+    units = catalog_units(ns, project)
+    project_problems = (project.get("catalog_problems") or {}).get(ns, ())
+    if _catalog_compose_gone(project_problems, units):
         raise ComposeGone(NO_COMPOSE)
     raw, found = inputs["raw"], []
-    products = inputs.get("products") or ()
 
     def shown(path):
         return _shown(path, ns)
     meta, said = _read_yml(ns, [one["id"] for one in defaults.read()])
     found += [(manifest.FILE, line) for line in said]
-    units = catalog_units(ns, project)
     declared = sorted(((meta or {}).get("requires") or {}).get("catalogs") or {})
     context = {"catalog": ns, "declared": declared}
     stubs = {*(inputs.get("screened") or {}), *(inputs.get("unreadable") or {})}
     for kind, uid, unit in units:
-        file, where = unit["file"], shown(unit["file"])
-        here = []
-        if unit.get("blocked"):
-            here += [f"Blocked: {reason}" for reason in unit["blocked"]["reasons"]]
-        here += _screen_notes(_read(ROOT / file), file)
-        here += _unsafe_notes(file, (inputs.get("reach") or {}).get(file), shown)
-        if kind != "setup":
-            here += _not_read(ROOT / paths.unit_folder(kind, uid), shown(paths.unit_folder(kind, uid)))
+        file = unit["file"]
+        here = _catalog_unit_source(kind, uid, unit, inputs, shown)
         if file not in stubs:
-            try:
-                here += list(_unit(kind, uid, project, raw, context))
-                here += list(_not_understood(kind, uid, raw.get(file),
-                                             bool(((inputs.get("reach") or {}).get(file) or {}).get("missing"))))
-            except RecursionError:   # a file nested deeper than anyone writes one: it is said, not left to stop the check
-                here.append("is nested too deep to be checked")
-            if kind != "setup":
-                roots = _roots(file, _included(unit), products)
-                said_why = _meta(raw.get(file)).get("host_access")
-                here += _geometry(_own_services(unit, raw), (inputs.get("configs") or {}).get(file),
-                                  ROOT / paths.unit_folder(kind, uid), said_why if isinstance(said_why, dict) else {},
-                                  {**_anchors(products), "closure": roots["closure"]})
-        found += [(where, line) for line in here]
-    for problem in (project.get("catalog_problems") or {}).get(ns, ()):
+            here += _catalog_unit_rules(kind, uid, unit, project, inputs, context)
+        found.extend((shown(file), line) for line in here)
+    for problem in project_problems:
         found.append((problem.get("display") or shown(problem["file"]), problem["message"]))
     found += [(shown(file), line) for file, line in _ports(project, raw, None, ns, list(inputs["catalogs"]))]
     if meta is not None:
-        found += [(manifest.FILE, line) for line in _dependencies(meta, units, inputs, ns)]
-        found += [(manifest.FILE, line) for line in _canary(meta, units)]
-        outside = {*(one["key"] for one in (inputs.get("variables") or {}).get(CORE_FILE, ())), *(meta.get("shared_settings") or ())}
-        history = _history(ns) if (meta.get("renamed") or {}).get("items") else None
-        found += [(manifest.FILE, line) for line in _renamed_lines(meta, units, inputs.get("references") or {}, history,
-                                                                    outside)]
-        found += [(manifest.FILE, line) for line in _lab_lines(meta, units, raw, inputs)]
+        found.extend((manifest.FILE, line) for line in _catalog_manifest_problems(meta, units, inputs, ns))
     return found
+
+
+def _catalog_compose_gone(problems, units):
+    if any(compose.missing(problem.get("message")) for problem in problems):
+        return True
+    gone = f"Cannot be read: {compose.NO_COMPOSE}"
+    return any(gone in ((unit.get("blocked") or {}).get("reasons") or ()) for _, _, unit in units)
+
+
+def _catalog_unit_source(kind, uid, unit, inputs, shown):
+    """Report blocked paths and unreadable source files even for a screened unit."""
+    file = unit["file"]
+    here = []
+    if unit.get("blocked"):
+        here += [f"Blocked: {reason}" for reason in unit["blocked"]["reasons"]]
+    here += _screen_notes(_read(ROOT / file), file)
+    here += _unsafe_notes(file, (inputs.get("reach") or {}).get(file), shown)
+    if kind != "setup":
+        here += _not_read(ROOT / paths.unit_folder(kind, uid), shown(paths.unit_folder(kind, uid)))
+    return here
+
+
+def _catalog_unit_rules(kind, uid, unit, project, inputs, context):
+    """Check the resolved unit’s rules and host access constraints."""
+    raw, file = inputs["raw"], unit["file"]
+    here = []
+    try:
+        here += list(_unit(kind, uid, project, raw, context))
+        here += list(_not_understood(kind, uid, raw.get(file),
+                                     bool(((inputs.get("reach") or {}).get(file) or {}).get("missing"))))
+    except RecursionError:   # a file nested deeper than anyone writes one: it is said, not left to stop the check
+        here.append("is nested too deep to be checked")
+    if kind != "setup":
+        here += _catalog_unit_geometry(unit, ROOT / paths.unit_folder(kind, uid), inputs)
+    return here
+
+
+def _catalog_unit_geometry(unit, folder, inputs):
+    raw, file = inputs["raw"], unit["file"]
+    products = inputs.get("products") or ()
+    roots = _roots(file, _included(unit), products)
+    said_why = _meta(raw.get(file)).get("host_access")
+    return _geometry(_own_services(unit, raw), (inputs.get("configs") or {}).get(file),
+                     folder, said_why if isinstance(said_why, dict) else {},
+                     {**_anchors(products), "closure": roots["closure"]})
+
+
+def _catalog_manifest_problems(meta, units, inputs, ns):
+    """Check what catalog.yml declares against the resolved units and release history."""
+    yield from _dependencies(meta, units, inputs, ns)
+    yield from _canary(meta, units)
+    outside = {*(one["key"] for one in (inputs.get("variables") or {}).get(CORE_FILE, ())), *(meta.get("shared_settings") or ())}
+    history = _history(ns) if (meta.get("renamed") or {}).get("items") else None
+    yield from _renamed_lines(meta, units, inputs.get("references") or {}, history, outside)
+    yield from _lab_lines(meta, units, inputs["raw"], inputs)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1272,7 +1379,7 @@ def _root_is(new):
     old = paths.ROOT
 
     def holders(folder):
-        return [module for name, module in list(sys.modules.items())
+        return [module for name, module in sys.modules.copy().items()
                 if (name == "lab_ui" or name.startswith("lab_ui.")) and getattr(module, "ROOT", None) == folder]
     try:
         for module in holders(old):
@@ -1381,7 +1488,12 @@ def _spelled(service, folder):
     filesystem root, and the rules compare what the author wrote (`../../../../../seeder`), so a local context is given back as
     the path from the folder of the unit. A remote context, and one that is not a path, stay."""
     build = service.get("build")
-    context = build if isinstance(build, str) else build.get("context") if isinstance(build, dict) else None
+    if isinstance(build, str):
+        context = build
+    elif isinstance(build, dict):
+        context = build.get("context")
+    else:
+        context = None
     if not (isinstance(context, str) and os.path.isabs(context)):
         return service
     here = context[len(folder) + 1:] if context.startswith(folder + "/") else os.path.relpath(context, folder)

@@ -26,6 +26,10 @@ from ..catalogs.registry import CatalogError
 from ..docker import compose
 from . import project
 
+GOOGLE_DRIVE = "Google Drive"
+DOCKER_DESKTOP = "Docker Desktop"
+COPY_COMMAND = "Copy the command"
+
 DISK_MIN_GB = 15.0
 DOCKER_DESKTOP_MAC = {"arm64": "https://desktop.docker.com/mac/main/arm64/Docker.dmg",
                       "x86_64": "https://desktop.docker.com/mac/main/amd64/Docker.dmg"}
@@ -52,7 +56,7 @@ LINK_COMPOSE = f"mkdir -p ~/.docker/cli-plugins && ln -sfn {BREW_COMPOSE} ~/.doc
 # folder, and a sync client can lock or rewrite what they write. On a Mac they are under Library/CloudStorage ("GoogleDrive-me@x",
 # "OneDrive-Contoso", "Box-Box"), iCloud's is Library/Mobile Documents; older ones are in the home ("Google Drive",
 # "OneDrive - Contoso", "Dropbox (Acme)"). Box's "Box" is a common word: it counts only where a sync client puts it.
-SYNCED = (("Mobile Documents", "iCloud Drive"), ("GoogleDrive", "Google Drive"), ("Google Drive", "Google Drive"),
+SYNCED = (("Mobile Documents", "iCloud Drive"), ("GoogleDrive", GOOGLE_DRIVE), (GOOGLE_DRIVE, GOOGLE_DRIVE),
           ("OneDrive", "OneDrive"), ("Dropbox", "Dropbox"))
 CLONE = "git clone https://github.com/gravitee-io-labs/gravitee-lab.git ~/gravitee-lab"
 FRESH = 3   # seconds a report is reused: the page asks every few seconds, and so may two tabs
@@ -108,7 +112,7 @@ def docker_app():
     """The app that runs Docker on a Mac, by its path and the name people know; None elsewhere or without one"""
     if system() != "mac":
         return None
-    for name, said in (("Docker.app", "Docker Desktop"), ("OrbStack.app", "OrbStack")):
+    for name, said in (("Docker.app", DOCKER_DESKTOP), ("OrbStack.app", "OrbStack")):
         found = bundle(name)
         if found:
             return found, said
@@ -193,47 +197,62 @@ def _docker():
     """The Docker row, and what Docker says of itself when it answers"""
     title = "Docker"
     if _windows_docker() or compose.run(["docker", "--version"], timeout=10)[0] == 127:
-        if system() == "wsl":
-            return _desktop(title), None
-        app = docker_app()
-        if app:
-            if _opening(app):
-                return _check("docker", "working", title, f"{app[1]} is starting"), None
-            return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
-                          [_action("open-docker", f"Open {app[1]}", True)]), None
-        return _check("docker", "error", title, "Docker is not installed", _install_docker()), None
+        return _docker_missing(title), None
     info = _info()
     if info is None and desktop_cli():
         return _desktop(title), None
     if info is None:
-        app = docker_app()
-        name = app[1] if app else "Docker"
-        if app and _opening(app):
-            return _check("docker", "working", title, f"{name} is starting"), None
-        if app:
-            actions = [_action("open-docker", f"Open {name}", True)]
-        elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
-            actions = [_action("start-docker", "Copy the command", True, copy="sudo systemctl start docker")]
-        else:
-            actions = []
-        return _check("docker", "error", title, f"{name} is not running", actions), None
+        return _docker_stopped(title), None
+    return _docker_ready(title, info), info
+
+
+def _docker_missing(title):
+    if system() == "wsl":
+        return _desktop(title)
+    app = docker_app()
+    if app:
+        if _opening(app):
+            return _check("docker", "working", title, f"{app[1]} is starting")
+        return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
+                      [_action("open-docker", f"Open {app[1]}", True)])
+    return _check("docker", "error", title, "Docker is not installed", _install_docker())
+
+
+def _docker_stopped(title):
+    app = docker_app()
+    name = app[1] if app else "Docker"
+    if app and _opening(app):
+        return _check("docker", "working", title, f"{name} is starting")
+    if app:
+        actions = [_action("open-docker", f"Open {name}", True)]
+    elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
+        actions = [_action("start-docker", COPY_COMMAND, True, copy="sudo systemctl start docker")]
+    else:
+        actions = []
+    return _check("docker", "error", title, f"{name} is not running", actions)
+
+
+def _docker_ready(title, info):
     try:
         text = compose.compose_version()
     except compose.ComposeError:
         text = ""
     found = _version(text)
-    engine = ("Docker Desktop" if "Docker Desktop" in (info["os"] or "") else "OrbStack" if info["os"] == "OrbStack"
-              else "Docker Engine")
+    engine = "Docker Engine"
+    if DOCKER_DESKTOP in (info["os"] or ""):
+        engine = DOCKER_DESKTOP
+    elif info["os"] == "OrbStack":
+        engine = "OrbStack"
     if found is None and Path(BREW_COMPOSE).is_file():
         return _check("docker", "error", title, "Compose is installed, and Docker does not find it",
-                      [_action("link-compose", "Copy the command", True, copy=LINK_COMPOSE)]), info
+                      [_action("link-compose", COPY_COMMAND, True, copy=LINK_COMPOSE)])
     if found is None or compose.too_old(text):
         app = docker_app()
         said = f"Compose {_dotted(found)} is too old" if found else "Compose is missing"
         actions = [_action("open-docker", f"Open {app[1]}", True)] if app else \
             [_action("docker-engine", "Update Docker", True, href=DOCKER_ENGINE)]
-        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions), info
-    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}"), info
+        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions)
+    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}")
 
 
 def _memory(info):
@@ -354,7 +373,7 @@ def _folder():
     to read is one too many otherwise"""
     if system() == "wsl" and WINDOWS_DRIVE.match(paths.ROOT.resolve().as_posix()):
         return _check("folder", "warn", "Lab folder", "On a disk of Windows, which the containers read slowly",
-                      [_action("clone-outside", "Copy the command", True, copy=CLONE)])
+                      [_action("clone-outside", COPY_COMMAND, True, copy=CLONE)])
     parts = paths.ROOT.resolve().parts
     for at, part in enumerate(parts):
         name = next((name for start, name in SYNCED if part.startswith(start)), None)
@@ -362,7 +381,7 @@ def _folder():
             name = "Box"
         if name:
             return _check("folder", "warn", "Lab folder", f"In {name}, whose sync can lock the files the containers write",
-                          [_action("clone-outside", "Copy the command", True, copy=CLONE)])
+                          [_action("clone-outside", COPY_COMMAND, True, copy=CLONE)])
     return None
 
 
@@ -381,7 +400,7 @@ def _git():
         return _check("git", "error", title, "Git is missing: the catalogs cannot be downloaded",
                       [_action("install-clt", "Install", True)])
     return _check("git", "error", title, "Git is missing: the catalogs cannot be downloaded",
-                  [_action("install-git", "Copy the command", True, copy="sudo apt install git")])
+                  [_action("install-git", COPY_COMMAND, True, copy="sudo apt install git")])
 
 
 def report(fresh=False):
@@ -426,22 +445,28 @@ def start_docker():
     app, cli = docker_app(), desktop_cli()
     if not (app or cli) or os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
         return
-    if not _windows_docker():
-        try:
-            compose.docker_info()
-            return
-        except compose.ComposeError as error:
-            if "permission denied" in str(error).lower():
-                return
-        rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
-        local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
-        # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
-        if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
-            return
+    if not _windows_docker() and not _local_engine_down(app):
+        return
     if app and not _opening(app):
         _docker_action("open-docker", cli, app)
     elif cli and not _waiting("docker") and _desktop_status(cli) == "stopped":
         _docker_action("start-desktop", cli, app)
+
+
+
+def _local_engine_down(app):
+    try:
+        compose.docker_info()
+        return False
+    except compose.ComposeError as error:
+        if "permission denied" in str(error).lower():
+            return False
+    rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
+    local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
+    # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
+    if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
+        return False
+    return True
 
 
 def start_docker_background():

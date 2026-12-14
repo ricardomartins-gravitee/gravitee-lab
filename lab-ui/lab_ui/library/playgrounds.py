@@ -23,6 +23,8 @@ from ..docker.compose import COMPOSE
 from ..docker.jobs import JOBS, JobFailed, awaited
 from ..paths import ENV_FILE, ROOT
 
+STARTED_AT_START = "Started at start"
+
 CREATED_FILE = f"{platforms.STATE}/{places.RECORD}"   # where the seed records what it created (docs/playgrounds.md)
 APPS, WITH_PLATFORM = "Apps and services", "Platform, apps and services"   # the phase of a start that runs them
 GATEWAY = "Gateway"   # the phase of a deploy to a place in which its gateway connects
@@ -168,7 +170,7 @@ def _platform_lines(project, plan, up):
                  if starting & set(group["services"])]
     else:
         units = [(project["name"], _of_platform(project, {"kind": "platform"}))]
-    return [_line(name, "auto", "Started at start" if set(names) & up["created"] else "Created at start")
+    return [_line(name, "auto", STARTED_AT_START if set(names) & up["created"] else "Created at start")
             for name, names in units]
 
 
@@ -190,7 +192,7 @@ def _addon_lines(project, playground, state, up):
                   {"kind": "playground", "id": playground["id"]}, playground["env_file"])] if own else []
     return (mine + [line(aid, "warn", "Needs settings", project["addons"][aid]["env_file"]) for aid in sorted(lacking)]
             + [line(aid, "auto", "Turned on at start") for aid in sorted(set(names) - on - lacking)]
-            + [line(aid, "ok" if running(aid) else "auto", "Running" if running(aid) else "Started at start")
+            + [line(aid, "ok" if running(aid) else "auto", "Running" if running(aid) else STARTED_AT_START)
                for aid in sorted((set(names) & on) - lacking)])
 
 
@@ -242,19 +244,21 @@ def _plugin_checks(project, requires, up=None, fresh=True):
             checks += [_line(name, "warn", "Could not be checked") for name in names]
             continue
         for name in names:
-            if name in present["bundled"] or name in present["ext"]:
-                checks.append(dict(_line(name, "ok", "Installed"), plugin=name))
-                continue
-            if not fresh:
-                checks.append(dict(_line(name, "warn", present["bundled_error"] or "Not installed"), plugin=name))
-                continue
-            if present["bundled_error"]:   # what the images bring is not known: the start pulls them, then sees
-                checks.append(dict(_line(name, "auto", "Checked at start"), plugin=name))
-            else:
-                checks.append(dict(_line(name, "auto", "Installed at start"), plugin=name))
-            loading = (project["products"].get(product) or {}).get("services") or {}
-            restarts |= set(loading) & (up or {}).get("services", set())
+            state, detail = _plugin_status(name, present, fresh)
+            checks.append(dict(_line(name, state, detail), plugin=name))
+            if state == "auto":
+                loading = (project["products"].get(product) or {}).get("services") or {}
+                restarts |= set(loading) & (up or {}).get("services", set())
     return checks, restarts
+
+
+def _plugin_status(name, present, fresh):
+    if name in present["bundled"] or name in present["ext"]:
+        return "ok", "Installed"
+    if not fresh:
+        return "warn", present["bundled_error"] or "Not installed"
+    # A start pulls the images before checking again if their bundled plugins are unknown.
+    return "auto", "Checked at start" if present["bundled_error"] else "Installed at start"
 
 
 def _features(project, playground):
@@ -273,13 +277,20 @@ def _features(project, playground):
             continue
         api = definition.get("api")
         name = api["name"] if isinstance(api, dict) and isinstance(api.get("name"), str) else path.stem
-        for plugin_id in sorted(set().union(*projects.plugins_used(definition).values())):
-            if by_id.get(plugin_id):
-                users = needed.setdefault(by_id[plugin_id], [])
-                # An API published in several environments is one user: its name is said once
-                if f"{name}: {plugin_id}" not in users:
-                    users.append(f"{name}: {plugin_id}")
+        _add_api_features(needed, definition, name, by_id)
     return needed, unread
+
+
+def _add_api_features(needed, definition, name, by_id):
+    for plugin_id in sorted(set().union(*projects.plugins_used(definition).values())):
+        feature = by_id.get(plugin_id)
+        if not feature:
+            continue
+        users = needed.setdefault(feature, [])
+        use = f"{name}: {plugin_id}"
+        # An API published in several environments is one user.
+        if use not in users:
+            users.append(use)
 
 
 def _license_checks(project, playground, containers=None):
@@ -292,8 +303,7 @@ def _license_checks(project, playground, containers=None):
     return [*(_line(file, "warn", UNREAD) for file in unread), *_license_lines(project, containers, license.info(project), needed)]
 
 
-def _license_lines(project, containers, result, needed):
-    """The lines of _license_checks, from what info() read (`result`) and what the playground needs (_features)."""
+def _missing_license_features(result, needed):
     usable = result.get("present") and result.get("readable") and result.get("valid")
     # The parts of its guide that need it, when it is not the whole playground: "Needs a license for Step 4"
     parts = sorted({user for users in needed.values() for user in users if ":" not in user})
@@ -313,6 +323,14 @@ def _license_lines(project, containers, result, needed):
         return [_line(", ".join(license.named([feature])), "warn",
                       "Not in the license" + (": " + ", ".join(users) if users else ""), file=ENV_FILE)
                 for feature, users in lacking]
+    return []
+
+
+def _license_lines(project, containers, result, needed):
+    """The lines of _license_checks, from what info() read (`result`) and what the playground needs (_features)."""
+    missing = _missing_license_features(result, needed)
+    if missing:
+        return missing
     found = license.status(project)
     unapplied = license.unapplied(project, containers, found["digest"]) if found and containers is not None else []
     if unapplied:
@@ -348,6 +366,10 @@ def _image_checks(project, playground):
             yield dict(_line(name, "warn", f"Not tested: {tag}"), help=_tested_help(untested.pop(key)), variable=key)
         else:
             yield dict(_line(name, "ok", tag), variable=key)
+    yield from _untested_images(untested, found)
+
+
+def _untested_images(untested, found):
     for key, one in untested.items():   # an image it was tested with that it does not ask for a minimum of
         component = found.get(key)
         if component:
@@ -386,7 +408,7 @@ def _host_check(spec):
         with opener.open(spec["check"], timeout=3) as response:
             body = response.read(200_000).decode(errors="replace")
     # ValueError: a character that a request line cannot hold, such as a non-ASCII one
-    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
+    except (OSError, http.client.HTTPException, ValueError) as error:
         return False, f"Not reachable ({getattr(error, 'reason', error)})"
     if spec.get("expect") and spec["expect"] not in body:
         return False, f"Reachable, but {spec['expect']} is missing"
@@ -568,7 +590,7 @@ def _gateway_line(found, addon, plan, state):
     if any(row["id"] == addon["id"] for row in plan["restarts"]):
         return _line(addon["name"], "auto", f"Switches to {found['environment']['name']}", target)
     if any(row["id"] == addon["id"] for row in plan["starts"]):
-        return _line(addon["name"], "auto", "Started at start" if addon["id"] in state["effective"]
+        return _line(addon["name"], "auto", STARTED_AT_START if addon["id"] in state["effective"]
                      else "Turned on at start", target)
     if gateway["connection"] != "CONNECTED":
         return _line(addon["name"], "warn", "Not connected", target)

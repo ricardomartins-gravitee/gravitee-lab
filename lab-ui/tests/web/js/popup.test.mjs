@@ -273,7 +273,7 @@ test("a picker whose field is out of the window closes as it opens, and what kep
   el.getBoundingClientRect = () => ({ top: -80, bottom: -48, left: 0, right: 190, width: 190, height: 32 });   // scrolled away
   CategoryFilter(el, () => THINGS, () => {});
   await opened(el);
-  assert.deepEqual([page.doc.querySelector("#combo-pop").hidden, el.getAttribute("aria-expanded")], [true, "false"]);
+  assert.deepEqual([page.doc.querySelector("#combo-pop").open, el.getAttribute("aria-expanded")], [false, "false"]);
   let away = 0;
   const pop = page.doc.createElement("div");
   Popup.attach(pop, el, { away: () => { away += 1; } });

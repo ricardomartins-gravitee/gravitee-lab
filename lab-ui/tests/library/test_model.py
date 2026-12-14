@@ -1139,7 +1139,7 @@ class State(Built):
         # What does not run says so, in its state's words
         stopped_app = self.item("playground", "welcome", playground="welcome", containers=CORE)["tabs"]
         self.assertEqual([tab["up"] for tab in stopped_app], [False, True])
-        self.assertEqual(stopped_app[0]["state"]["running"], False)
+        self.assertIs(stopped_app[0]["state"]["running"], False)
         self.assertEqual(stopped_app[1]["state"], healthy_state)
         # Without a list there is no tab, whatever the playground runs
         welcome.update(consoles=[])
@@ -1509,7 +1509,7 @@ class Behind(Built):
                          (["kazoo"], [KAZOO]))
         # While nothing of what is on runs, it does nothing: what was saved applies at the next start; no Apply
         body = self.build(explicit=["kazoo"], containers={"kazoo": exited(143)}, saved=SAVED)
-        self.assertEqual(body["platform"]["apply"]["needed"], False)
+        self.assertIs(body["platform"]["apply"]["needed"], False)
         # It waits like any action
         busy = job("Start Jade", start=[["addon", "jade"]], key="addon:jade")
         apply = self.build(containers={**AS_SAVED, "apim-gateway": made("old")}, saved=SAVED, job=busy)
@@ -1851,8 +1851,8 @@ class Trouble(Built):
         # Docker down says it first
         self.assertEqual(self.build(docker_error="down")["wait"], "Docker is not reachable")
         self.project["core_loaded"] = True
-        self.assertEqual(self.build()["blind"], False)
-        self.assertEqual(self.build(docker_error="down")["blind"], True)
+        self.assertIs(self.build()["blind"], False)
+        self.assertIs(self.build(docker_error="down")["blind"], True)
 
     def test_a_registry_that_refused_the_pull(self):
         # Said in plain words; the row's menu offers Log in to that registry
@@ -1884,7 +1884,7 @@ class Platforms(Built):
         welcome = next(item for item in body["playgrounds"] if item["id"] == "welcome")
         self.assertEqual((welcome["deploys_to"], welcome["deployed"]), ([], []))
         self.assertNotIn("cannot", welcome, "each place says why a playground cannot go there")
-        self.assertEqual(next(item for item in body["addons"] if item["id"] == "kazoo")["gateway"], None)
+        self.assertIsNone(next(item for item in body["addons"] if item["id"] == "kazoo")["gateway"])
         self.assertEqual(next(item for item in body["addons"] if item["id"] == "hyssop")["gateway"]["service"], "apim-hyssop-gateway")
         self.assertEqual(body["services"]["kazoo"]["targets"], {})
         # A state asked with the new keys left out is the state as it always was

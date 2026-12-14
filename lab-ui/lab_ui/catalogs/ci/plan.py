@@ -154,7 +154,7 @@ def matrix_of(tree, platforms: Optional[Sequence[str]] = None) -> Tuple[Optional
             return bad("the file is over 4 KB")
         try:
             document = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError):
+        except (ValueError, RecursionError):
             return bad("the file is not JSON")
         wanted = document.get("platforms") if isinstance(document, dict) else None
     if not isinstance(wanted, (list, tuple)) or not wanted or not all(isinstance(each, str) for each in wanted) \

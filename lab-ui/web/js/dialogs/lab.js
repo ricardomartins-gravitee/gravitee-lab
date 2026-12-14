@@ -33,17 +33,21 @@ const dated = (versions, version) => day(versions.find((v) => v.version === vers
 
 // What this Lab is: its version, the day it came out and how many changes it is past it; or a development version by its commit
 function currentHtml(lab, versions) {
-  if (!lab.version) return `<span>Development version</span>${lab.commit ? `<code class="chip">${esc(lab.commit)}</code>` : ""}`;
+  if (!lab.version) return `<span>Development version</span>${lab.commit ? '<code class="chip">' + esc(lab.commit) + "</code>" : ""}`;
   const when = dated(versions, lab.version);
-  return `<span class="lab-number">${esc(lab.version)}</span>${when ? `<span class="muted">${esc(when)}</span>` : ""}${
-    lab.ahead ? `<span class="muted">${lab.ahead} newer change${lab.ahead === 1 ? "" : "s"}</span>` : ""}`;
+  const changes = lab.ahead === 1 ? "newer change" : "newer changes";
+  const ahead = lab.ahead ? `<span class="muted">${lab.ahead} ${changes}</span>` : "";
+  return `<span class="lab-number">${esc(lab.version)}</span>${when ? '<span class="muted">' + esc(when) + "</span>" : ""}${ahead}`;
 }
 
 // The one card that says where this Lab stands, with the one thing to do about it: an update waits, the check runs or failed, it is the newest
 function statusHtml(lab, versions) {
-  const card = (tone, mark, title, line, action = "") => `<div class="lab-status-card" data-tone="${tone}">
+  const card = (tone, mark, title, line, action = "") => {
+    const detail = line ? `<span>${line}</span>` : "";
+    return `<div class="lab-status-card" data-tone="${tone}">
       <span class="lab-mark">${mark}</span>
-      <span class="lab-status-text"><strong>${title}</strong>${line ? `<span>${line}</span>` : ""}</span>${action}</div>`;
+      <span class="lab-status-text"><strong>${title}</strong>${detail}</span>${action}</div>`;
+  };
   const check = (label) => actionButton({ key: "lab", verb: "check", label, icon: "restart", attrs: "data-check" });
   const when = lab.checked ? `Checked ${esc(ago(lab.checked))}` : "";
   if (shown.since) return card("ok", icon("check"), "Updated", `From ${esc(shown.since)}`);
@@ -52,8 +56,8 @@ function statusHtml(lab, versions) {
   if (lab.update) {
     const released = dated(versions, lab.latest);
     const action = lab.blocked ? "" : actionButton({ key: "lab", verb: "update", label: "Update now", icon: "download", cls: "primary", attrs: "data-update" });
-    return card("update", icon("download"), `Gravitee Lab ${esc(lab.latest)} is available`,
-      lab.blocked ? esc(lab.blocked) : released ? `Released ${esc(released)}` : "", action);
+    const date = released ? `Released ${esc(released)}` : "";
+    return card("update", icon("download"), `Gravitee Lab ${esc(lab.latest)} is available`, lab.blocked ? esc(lab.blocked) : date, action);
   }
   if (lab.checking) return card("working", '<span class="spinner" aria-hidden="true"></span>', "Checking for updates", when);
   if (lab.error) return card("error", icon("alert"), "Could not check for updates", [esc(lab.error), when].filter(Boolean).join(". "), check("Try again"));
@@ -63,12 +67,16 @@ function statusHtml(lab, versions) {
 
 // What each version changed: those newer than `since` (what an update brings, or what one brought), else the one this Lab is
 function picked(versions, lab, since) {
-  return since ? versions.filter((v) => newer(v.version, since) && !newer(v.version, lab.version))
-    : lab.update ? versions.filter((v) => v.newer) : versions.filter((v) => v.current);
+  if (since) return versions.filter((v) => newer(v.version, since) && !newer(v.version, lab.version));
+  if (lab.update) return versions.filter((v) => v.newer);
+  return versions.filter((v) => v.current);
 }
 
 function notesHtml(list) {
-  const change = (c) => `<li><span>${esc(c.text)}</span>${c.url ? `<a class="text-link" href="${esc(c.url)}" target="_blank" rel="noopener">#${c.number}</a>` : ""}</li>`;
+  const change = (c) => {
+    const link = c.url ? `<a class="text-link" href="${esc(c.url)}" target="_blank" rel="noopener">#${c.number}</a>` : "";
+    return `<li><span>${esc(c.text)}</span>${link}</li>`;
+  };
   return list.map((v) => `<section class="lab-version">
       <div class="lab-version-head"><span class="lab-number">${esc(v.version)}</span><span class="muted">${esc(day(v.date))}</span>${
         v.url ? `<a class="icon-btn" href="${esc(v.url)}" target="_blank" rel="noopener" data-tip="Release ${esc(v.version)}" aria-label="Release ${esc(v.version)}">${icon("external")}</a>` : ""}</div>
@@ -88,7 +96,14 @@ function draw() {
   if (setHTML($("#lab-status", dialog), statusHtml(lab, versions))) paintActions(dialog);
   const list = from ? picked(versions, { ...lab, version: going }, from) : picked(versions, lab, shown.since);
   const all = releases.url ? `<a class="text-link" href="${esc(releases.url)}" target="_blank" rel="noopener">All releases${icon("external")}</a>` : "";
-  const title = !list.length ? "" : shown.since || from || lab.update ? "What's new" : "In this version";
+  let title = "";
+  if (list.length) {
+    if (shown.since || from || lab.update) {
+      title = "What's new";
+    } else {
+      title = "In this version";
+    }
+  }
   // What the versions change, under the card when there is some; where every release is listed, in the foot, beside Close
   $("#lab-whatsnew", dialog).hidden = !title;
   $("#lab-notes-head", dialog).textContent = title;
@@ -199,8 +214,14 @@ export function paintLab() {
   button.hidden = !lab;
   setHTML(button, waiting ? `${icon("download")}<span>Update</span>` : `<span>${esc(version)}</span>`);
   button.classList.toggle("update", waiting);
-  const tip = waiting ? `Gravitee Lab ${lab.latest} is available` : lab?.version ? `Gravitee Lab ${lab.version}`
-    : lab?.commit ? `Development version ${lab.commit}` : "Gravitee Lab";
+  let tip = "Gravitee Lab";
+  if (waiting) {
+    tip = `Gravitee Lab ${lab.latest} is available`;
+  } else if (lab?.version) {
+    tip = `Gravitee Lab ${lab.version}`;
+  } else if (lab?.commit) {
+    tip = `Development version ${lab.commit}`;
+  }
   button.dataset.tip = tip;
   button.setAttribute("aria-label", tip);
   dot.hidden = !waiting;

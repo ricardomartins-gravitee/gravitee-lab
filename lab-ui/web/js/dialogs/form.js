@@ -10,8 +10,11 @@ import { busy } from "../activity/jobs.js";
 import { selectField } from "../components/combo.js";
 
 // The steps of a wizard, in the head of its dialog: a number each, a check once it is done, the current one marked (aria-current)
-const stepper = (names) => `<ol class="wizard-steps" aria-label="Steps">${names.map((name, i) =>
-  `<li><span class="wizard-num" aria-hidden="true">${i + 1}</span><span class="sr-only" hidden>Done: </span>${esc(name)}</li>`).join("")}</ol>`;
+function stepper(names) {
+  const entries = names.map((name, i) =>
+    `<li><span class="wizard-num" aria-hidden="true">${i + 1}</span><span class="sr-only" hidden>Done: </span>${esc(name)}</li>`).join("");
+  return `<ol class="wizard-steps" aria-label="Steps">${entries}</ol>`;
+}
 
 // A secret field shown or hidden by its eye, which says what a click on it does
 function showSecret(eye, shown) {
@@ -37,12 +40,17 @@ export function dialogOf(id, panels, { large = false, steps = [], closed = () =>
   const actions = ({ action }) => `<div class="dialog-actions"><button class="btn" type="button" data-cancel>Cancel</button>
     ${actionButton({ ...action, cls: "primary" })}</div>`;
   const title = `<h2 id="${id}-title"></h2>`;
-  dialog.innerHTML = large
-    ? `<div class="dialog-head">${title}${steps.length ? stepper(steps) : ""}
+  if (large) {
+    const stepsHtml = steps.length ? stepper(steps) : "";
+    const forms = panels.map((panel) =>
+      `<form autocomplete="off">${panel.fields}<div class="dialog-foot">${problem}${actions(panel)}</div></form>`).join("");
+    dialog.innerHTML = `<div class="dialog-head">${title}${stepsHtml}
         <button class="icon-btn" type="button" data-close aria-label="Close" data-tip="Close">${icon("close")}</button></div>
       <p class="sr-only" id="${id}-said" role="status"></p>
-      ${panels.map((panel) => `<form autocomplete="off">${panel.fields}<div class="dialog-foot">${problem}${actions(panel)}</div></form>`).join("")}`
-    : `<form autocomplete="off">${title}${panels[0].fields}${problem}${actions(panels[0])}</form>`;
+      ${forms}`;
+  } else {
+    dialog.innerHTML = `<form autocomplete="off">${title}${panels[0].fields}${problem}${actions(panels[0])}</form>`;
+  }
   document.body.append(dialog);
   $$("select", dialog).forEach(selectField);   // chosen with the picker, as every list that opens
   const parts = $$("form", dialog).map((form, i) => ({ lacks: () => "", ...panels[i], form, problem: $(".create-problem", form),
@@ -132,7 +140,8 @@ export function dialogOf(id, panels, { large = false, steps = [], closed = () =>
     // The next step of a wizard, in the same dialog, which a screen reader hears after what led to it (`done`)
     next(at, done = "") {
       show(at);
-      $(`#${id}-said`).textContent = `${done ? `${done}. ` : ""}Step ${at + 1} of ${steps.length}, ${steps[at]}`;
+      const prefix = done ? `${done}. ` : "";
+      $(`#${id}-said`).textContent = `${prefix}Step ${at + 1} of ${steps.length}, ${steps[at]}`;
     },
     close: () => dialog.close(),
   };
@@ -147,8 +156,11 @@ export function formDialog(id, fields, action, submit, after, lacks = () => "") 
 
 // A field: its label, with the information mark of its term when it has one (what it is, where it is made), then its control
 // The information mark of a label says what its term means: its sentence, titled with the term only when the label says another word
-export const field = (id, label, control, term = null) => `<div class="field"><span class="field-label"><label for="${id}">${label}</label>${
-  term ? tipHtml(icon("info"), term[0] === label ? term.slice(1) : term, "plat-info", label) : ""}</span>${control}</div>`;
+export function field(id, label, control, term = null) {
+  const explanation = term && term[0] === label ? term.slice(1) : term;
+  const info = term ? tipHtml(icon("info"), explanation, "plat-info", label) : "";
+  return `<div class="field"><span class="field-label"><label for="${id}">${label}</label>${info}</span>${control}</div>`;
+}
 
 // A line under the fields: where a value comes from, or what the action does to what runs. Hidden while it has nothing to say.
 export const note = (id) => `<p class="field-note" id="${id}" hidden></p>`;

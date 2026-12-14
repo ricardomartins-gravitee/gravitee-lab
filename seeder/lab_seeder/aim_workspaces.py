@@ -28,6 +28,9 @@ from .apim import find_user
 from .common import (Api, HttpError, SeedError, adopted, contains, excerpt, files, forget, gateway_timeout, has_seed, load, log, making,
                      owned, record, recorded, wait_until, waits_for_gateway)
 
+AI_WORKSPACES_LABEL = "AI workspaces"
+AI_WORKSPACES_PATH = "/ai-workspaces"
+
 SECTION = "aim-workspaces"
 # The folder of the seed it owns
 FOLDERS = ("aim/workspaces",)
@@ -70,7 +73,7 @@ class AiWorkspaces:
         self.aim = self.g.aim
 
     def connect(self):
-        self.g.connect(SECTION, lambda: self.aim.get("/ai-workspaces", params={"perPage": 1}), "AI workspaces")
+        self.g.connect(SECTION, lambda: self.aim.get(AI_WORKSPACES_PATH, params={"perPage": 1}), AI_WORKSPACES_LABEL)
 
     # --- A workspace from its file ------------------------------------------------------------
 
@@ -95,14 +98,14 @@ class AiWorkspaces:
         when it is created and never changes."""
         name, version, description = spec["name"], str(spec.get("version", "1.0")), spec.get("description")
         described = {"description": description} if description else {}
-        found = next((w for w in self.aim.rows("/ai-workspaces", gamma.WORKSPACES, q=name) if w["name"] == name), None)
+        found = next((w for w in self.aim.rows(AI_WORKSPACES_PATH, gamma.WORKSPACES, q=name) if w["name"] == name), None)
         if found and not recorded(SECTION, "workspace", found["id"]) and not adopted(SECTION, "workspace", name, found["id"]):
             raise SeedError(f"AI workspace {name} exists and the seed did not create it")
         if found is None:
             body = {"name": name, "version": version, "defaultBudget": budget_body(spec["budgets"][0]), **described}
-            with making(SECTION, "workspace", "AI workspaces", name, missing=True):
-                found = self.aim.post("/ai-workspaces", json=body).json()
-                record(SECTION, "workspace", "AI workspaces", name, found["id"])
+            with making(SECTION, "workspace", AI_WORKSPACES_LABEL, name, missing=True):
+                found = self.aim.post(AI_WORKSPACES_PATH, json=body).json()
+                record(SECTION, "workspace", AI_WORKSPACES_LABEL, name, found["id"])
             controls.touched()
             log(SECTION, f"✓ AI workspace created: {name}")
         elif (found.get("version"), found.get("description")) != (version, description):

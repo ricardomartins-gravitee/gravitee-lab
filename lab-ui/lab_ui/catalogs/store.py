@@ -22,6 +22,8 @@ from . import gitx
 from .gitx import CatalogError, fail
 from .registry import shown
 
+CATALOG_MANIFEST = "catalog.yml"
+
 MIB = 1024 * 1024
 # A store over this size is removed and the catalog refused (the fetch is stopped as soon as it is known)
 STORE_LIMIT = 300 * MIB
@@ -61,7 +63,7 @@ _REF = re.compile(r"refs/lab/[a-z][a-z0-9-]*")
 _PATHSPEC = re.compile(r"[A-Za-z0-9._+/-]+")
 # Where a fetch keeps the remote's tags that may be releases (`v*`), and the name of a release tag: three numbers, no sign
 RELEASES = "refs/lab/releases/"
-_RELEASE = re.compile(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})")
+_RELEASE = re.compile(r"v(\d{1,9})\.(\d{1,9})\.(\d{1,9})", flags=re.ASCII)
 _RECORD = re.compile(rb"(\d{6}) (?:blob|commit|tree) ([0-9a-f]{40}) +(-|\d+)\t(.*)", re.S)
 _PROGRESS = re.compile(r"(?:Receiving|Unpacking) objects:\s+(\d+)%")
 _RECEIVED = re.compile(r"\),\s+(\d+(?:\.\d+)?)\s+(bytes|KiB|MiB|GiB|TiB)")
@@ -211,6 +213,26 @@ class _Download:
                     self.progress(fraction)
 
 
+def _wait_for_fetch_lock(descriptor, deadline, address):
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise fail("timeout", address) from None
+            time.sleep(0.05)
+        except OSError:
+            return False  # a file system without locks: a conflicting fetch fails and is tried again
+
+
+def _lock_file_unchanged(path, descriptor):
+    try:
+        return os.stat(path).st_ino == os.fstat(descriptor).st_ino
+    except OSError:
+        return False
+
+
 def _flock(store, deadline, address):
     """The descriptor of the lock file of a store, with the lock on it (`flock`: released when the descriptor is closed,
     or when this process dies), or None when this file system has no such lock. Waits for the process that holds it until
@@ -222,20 +244,9 @@ def _flock(store, deadline, address):
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         keep = False
         try:
-            while True:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise fail("timeout", address) from None
-                    time.sleep(0.05)
-                except OSError:
-                    return None   # a file system that cannot lock: a fetch that meets another fails, and is tried again
-            try:
-                keep = os.stat(path).st_ino == os.fstat(descriptor).st_ino
-            except OSError:
-                keep = False
+            if not _wait_for_fetch_lock(descriptor, deadline, address):
+                return None
+            keep = _lock_file_unchanged(path, descriptor)
             if keep:
                 return descriptor
         finally:
@@ -403,21 +414,33 @@ def _why(entry, parts):
         return "ST04"
     last = len(parts) - 1
     for index, segment in enumerate(parts):
-        low = segment.lower()
-        if not _SEGMENT.fullmatch(segment) or segment in (".", ".."):
-            return "ST03"
-        if low in MACHINE_DIRS:
-            return "ST06"
-        if low in AGENT_DIRS or low.startswith(RESERVED_PREFIXES):
-            return "ST07"
-        if low == ".env" or (low.startswith(".env.") and not (index == last and low == ".env.example")):
-            return "ST05"
+        reason = _segment_refusal(segment, index == last)
+        if reason:
+            return reason
+    return _filename_refusal(entry.size, parts)
+
+
+def _segment_refusal(segment, last):
+    low = segment.lower()
+    if not _SEGMENT.fullmatch(segment) or segment in (".", ".."):
+        return "ST03"
+    if low in MACHINE_DIRS:
+        return "ST06"
+    if low in AGENT_DIRS or low.startswith(RESERVED_PREFIXES):
+        return "ST07"
+    if low == ".env" or (low.startswith(".env.") and not (last and low == ".env.example")):
+        return "ST05"
+    return None
+
+
+def _filename_refusal(size, parts):
     base = parts[-1].lower()
     if base.endswith(KEY_SUFFIXES):
         return "ST06"
     if base in AGENT_FILES or (base == COPILOT and len(parts) > 1 and parts[-2].lower() == ".github"):
         return "ST07"
-    return "ST09" if entry.size > (TEXT_FILE if base.endswith(TEXT_SUFFIXES) else OTHER_FILE) else None
+    limit = TEXT_FILE if base.endswith(TEXT_SUFFIXES) else OTHER_FILE
+    return "ST09" if size > limit else None
 
 
 def refusal(entry: Entry) -> Optional[str]:
@@ -437,23 +460,52 @@ def _judge(entries):
     order of the rules; `kept`: [(position, unit)] of the files that are installed; `over`: the limits the listing
     passes (Overflow). A listing over a limit has the code ST10 in `codes` for the files that count against it, and
     `kept` is what the other rules left."""
+    codes, pending = _eligible_entries(entries)
+    distinct = _without_case_twins(entries, pending, codes)
+    kept = _with_unit_heads(entries, distinct, codes)
+    over = _overflows(entries, kept)
+    _mark_overflows(codes, kept, over)
+    return codes, [(position, unit) for position, unit in kept if codes.get(position) != "ST10"], over
+
+
+def _eligible_entries(entries):
+    """Filter installable paths, preserving the first refusal of each entry."""
     codes, pending = {}, []   # [(position, unit)] of the files that the rules about one file let through
     for position, entry in enumerate(entries):
         parts = entry.path.split("/")
-        if entry.path != "catalog.yml" and parts[0] not in AREAS:
-            if parts[0] in ("", ".", "..") or not _SEGMENT.fullmatch(parts[0]):
-                codes[position] = "ST03"   # a top-level name that is not a name
-            continue   # README.md, Makefile, .github/, tests/: not installed, not counted
-        if entry.path in LISTINGS and entry.mode in REGULAR:
-            continue   # a guide of a kind folder: not a unit's file
-        unit = None if entry.path == "catalog.yml" else _unit_of(parts)
-        code = _why(entry, parts)
-        if code is None and entry.path != "catalog.yml":
-            code = "ST15" if unit is None else None if _NAME.fullmatch(unit[1]) else "ST14"
+        unit, code, install = _installation_entry(entry, parts)
+        if not install:
+            if code:
+                codes[position] = code
+            continue
         if code:
             codes[position] = code
         else:
             pending.append((position, unit))
+    return codes, pending
+
+
+def _installation_entry(entry, parts):
+    if entry.path != CATALOG_MANIFEST and parts[0] not in AREAS:
+        root = parts[0]
+        code = "ST03" if root in ("", ".", "..") or not _SEGMENT.fullmatch(root) else None
+        return None, code, False   # documentation and metadata outside the installable areas
+    if entry.path in LISTINGS and entry.mode in REGULAR:
+        return None, None, False   # a kind guide, outside its units
+    unit = None if entry.path == CATALOG_MANIFEST else _unit_of(parts)
+    code = _why(entry, parts)
+    if code is None and entry.path != CATALOG_MANIFEST:
+        code = _unit_refusal(unit)
+    return unit, code, True
+
+
+def _unit_refusal(unit):
+    if unit is None:
+        return "ST15"
+    return None if _NAME.fullmatch(unit[1]) else "ST14"
+
+
+def _without_case_twins(entries, pending, codes):
     twins = _case_twins([entries[position] for position, _ in pending])
     distinct = []
     for slot, (position, unit) in enumerate(pending):
@@ -461,6 +513,11 @@ def _judge(entries):
             codes[position] = "ST13"
         else:
             distinct.append((position, unit))
+    return distinct
+
+
+def _with_unit_heads(entries, distinct, codes):
+    """Only install a unit when its Compose file survived the path checks."""
     heads = {in_catalog(*unit) for position, unit in distinct
              if unit is not None and entries[position].path == in_catalog(*unit)}
     kept = []
@@ -469,14 +526,16 @@ def _judge(entries):
             codes[position] = "ST15"   # a unit without its compose.yml
         else:
             kept.append((position, unit))
-    over = _overflows(entries, kept)
+    return kept
+
+
+def _mark_overflows(codes, kept, over):
     if over:
         whole = any(not found.scope for found in over)
         scopes = {found.scope for found in over}
         for position, unit in kept:
             if whole or (unit is not None and f"{unit[0]}:{unit[1]}" in scopes):
                 codes[position] = "ST10"
-    return codes, [(position, unit) for position, unit in kept if codes.get(position) != "ST10"], over
 
 
 def _overflows(entries, kept):
@@ -564,9 +623,13 @@ def changed_parts(changed: Iterable[str]) -> Dict[str, List[str]]:
     found = {}
     for path in changed:
         parts, key = path.split("/"), unit_key(path)
-        if key is not None:
-            part = parts[1] if key.startswith("setup:") else parts[2] + ("/" if len(parts) > 3 else "")
-            found.setdefault(key, set()).add(part)
+        if key is None:
+            continue
+        if key.startswith("setup:"):
+            part = parts[1]
+        else:
+            part = parts[2] + ("/" if len(parts) > 3 else "")
+        found.setdefault(key, set()).add(part)
     return {key: sorted(parts) for key, parts in found.items()}
 
 
@@ -587,7 +650,7 @@ def unit_digests(kept: Iterable[Entry]) -> Dict[str, str]:
         lines = sorted(f"{e.mode} {e.oid} {e.path}\n" for e in files)
         digests[unit] = "sha256:" + hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
     for entry in kept:
-        if entry.path == "catalog.yml":
+        if entry.path == CATALOG_MANIFEST:
             digests["@catalog"] = entry.oid
     return digests
 
@@ -610,21 +673,26 @@ def _blobs(store, wanted):
         except gitx.OutputLimit:
             raise fail("too_large") from None
         gitx.require_ok(result)
-        data, at = result.out, 0
-        for oid in batch:
-            end = data.find(b"\n", at)
-            header = data[at:end].split() if end >= 0 else []
-            if len(header) == 2 and header[0].decode("ascii", "replace") == oid and header[1] == b"missing":
-                raise MissingObject(oid)
-            if len(header) != 3 or header[0].decode("ascii", "replace") != oid or header[1] != b"blob" \
-                    or not header[2].isdigit():
-                raise fail("fsck", output="unreadable object")
-            length = int(header[2])
-            body = data[end + 1:end + 1 + length]
-            if len(body) != length or data[end + 1 + length:end + 2 + length] != b"\n":
-                raise fail("fsck", output="unreadable object")
-            at = end + 2 + length
-            yield oid, body
+        yield from _blob_frames(result.out, batch)
+
+
+def _blob_frames(data, batch):
+    """Read Git’s framed byte output in the same order as the requested IDs."""
+    at = 0
+    for oid in batch:
+        end = data.find(b"\n", at)
+        header = data[at:end].split() if end >= 0 else []
+        if len(header) == 2 and header[0].decode("ascii", "replace") == oid and header[1] == b"missing":
+            raise MissingObject(oid)
+        if len(header) != 3 or header[0].decode("ascii", "replace") != oid or header[1] != b"blob" \
+                or not header[2].isdigit():
+            raise fail("fsck", output="unreadable object")
+        length = int(header[2])
+        body = data[end + 1:end + 1 + length]
+        if len(body) != length or data[end + 1 + length:end + 2 + length] != b"\n":
+            raise fail("fsck", output="unreadable object")
+        at = end + 2 + length
+        yield oid, body
 
 
 def release_tags(store, tip: str, prefix: str = RELEASES) -> List[Tuple[Tuple[int, int, int], str, str]]:
@@ -641,7 +709,12 @@ def release_tags(store, tip: str, prefix: str = RELEASES) -> List[Tuple[Tuple[in
             continue
         name = parts[0][len(prefix):]
         number = _RELEASE.fullmatch(name)
-        commit = parts[2] if parts[1] == "commit" else parts[4] if parts[3] == "commit" else None
+        if parts[1] == "commit":
+            commit = parts[2]
+        elif parts[3] == "commit":
+            commit = parts[4]
+        else:
+            commit = None
         if number and commit and _SHA.fullmatch(commit):
             found.append((tuple(int(one) for one in number.groups()), name, commit))
     return sorted(found, key=lambda one: one[0], reverse=True)
@@ -700,7 +773,7 @@ def log(store, old: Optional[str], new: str, folders: List[str], limit: int = 5)
     out = _git(store, "log", "--no-merges", "--max-count=200", "--format=%s", span, "--", *paths).out
     subjects = []
     for line in out.decode("utf-8", "replace").splitlines():
-        text = shown(re.sub(r"\s*\(#\d+\)\s*$", "", line), 160)
+        text = shown(re.sub(r"\(#\d+\)\s*$", "", line), 160)
         if text and not re.match(r"(Bump|Merge|Revert) ", text):
             subjects.append(text)
         if len(subjects) >= limit:

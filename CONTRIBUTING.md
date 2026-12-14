@@ -123,6 +123,13 @@ Maintainers review on a best-effort basis.
 
 Every pull request, from any fork, gets these jobs with no secret and no wait: **Lint and seeder tests**, **Compose files** (`make check` with the Compose release the lab pins and with the newest one, which is what a Linux user gets from Docker's repository), **Repository tests** (the tests of `.github/tests`), **Lab UI tests** (the whole suite on Python 3.15, in four parts that take about as long, from the seconds in `lab-ui/tests/durations.json`: `python3 lab-ui/tests/run.py --time` writes them again when the parts drift apart), and **Lab UI on Python 3.9**, the oldest Python the Lab UI supports and the one a Mac comes with: every module imports on it, `make check` passes, and the quicker tests run (`run.py --imports`, then `run.py --quick`). **CI result** passes when all of them did: it is the check a merge waits for. **Default catalog** checks the default catalog with your change, so that a change of the engine that breaks it shows on the pull request: it is not required, since the fix may belong to the catalog.
 
+**Security scans** uses Gitleaks on the commits in the change and Trivy on the seeder image built in CI. Fix reported secrets
+and critical vulnerabilities that have a fix. Trivy reports other critical and high vulnerabilities as warnings.
+
+Maintainers can enable SonarQube Community Build for the Lab with the same
+[GitHub Actions settings as a catalog](docs/writing-a-catalog.md#sonarqube-community-build). Analysis runs on `main` on a
+GitHub-hosted runner.
+
 The engine holds no item, so the **E2E** workflow tries the canary of the default catalog (`canary:` in its `catalog.yml`) on the engine as your change leaves it. A change that touches nothing every item shares (documentation, the page) runs nothing. Each catalog runs the same test for its own changes.
 
 | Job | What it proves | Who can run it |

@@ -62,8 +62,8 @@ ENTRY_KEYS = ("id", "kind", "url", "path", "branch", "auto", "host", "added", "s
 _NS = re.compile(paths.NS)
 _NAME = re.compile(paths.NAME)
 _SHA = re.compile(r"[0-9a-f]{40}")
-_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+_VERSION = re.compile(r"\d+\.\d+\.\d+", flags=re.ASCII)
+_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", flags=re.ASCII)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 # The state of a catalog that its last failure names, by the code of the catalogue of errors
@@ -335,22 +335,13 @@ def _entry(raw, listed):
         return None, "an entry has no valid id", False
     if ns == LOCAL or (ns in paths.RESERVED_NS and ns not in listed):
         return None, f"{ns} is a reserved name", False
-    kind = raw.get("kind")
-    if kind not in ("git", "folder"):
-        kind = "folder" if "path" in raw and "url" not in raw else "git" if "url" in raw else None
+    kind = _entry_kind(raw)
     if kind is None:
         return None, f"{ns} has no address", False
-    entry, cleaned = {"id": ns, "kind": kind}, False
-    if kind == "git":
-        url = _clean_url(raw["url"]) if _plain(raw.get("url")) else None   # cleaned first: the secret is named as one
-        if not _address(url):
-            return None, f"{ns} has no valid address", False
-        entry["url"] = url
-        cleaned = url != raw["url"]
-    else:
-        if not (_plain(raw.get("path")) and os.path.isabs(raw["path"])):
-            return None, f"{ns} has no valid folder", False
-        entry["path"] = raw["path"]
+    entry = {"id": ns, "kind": kind}
+    reason, cleaned = _entry_address(entry, raw, ns, kind)
+    if reason:
+        return None, reason, False
     if _plain(raw.get("branch"), 200):
         entry["branch"] = raw["branch"]
     if isinstance(raw.get("auto"), bool):
@@ -359,16 +350,46 @@ def _entry(raw, listed):
         entry["host"] = True
     if _plain(raw.get("added"), 40):
         entry["added"] = raw["added"]
-    shadows = raw.get("shadows")
-    if kind == "folder" and isinstance(shadows, dict) and _plain(shadows.get("url")) \
-            and _address(_clean_url(shadows["url"])):
-        entry["shadows"] = {"url": _clean_url(shadows["url"])}
-        cleaned = cleaned or entry["shadows"]["url"] != shadows["url"]
-        for key in ("branch", "added"):
-            if _plain(shadows.get(key), 200):
-                entry["shadows"][key] = shadows[key]
+    shadow, shadow_cleaned = _entry_shadow(raw.get("shadows")) if kind == "folder" else (None, False)
+    if shadow is not None:
+        entry["shadows"] = shadow
     entry.update((key, value) for key, value in raw.items() if key not in ENTRY_KEYS)
-    return entry, None, cleaned
+    return entry, None, cleaned or shadow_cleaned
+
+
+def _entry_kind(raw):
+    kind = raw.get("kind")
+    if kind not in ("git", "folder"):
+        if "path" in raw and "url" not in raw:
+            kind = "folder"
+        elif "url" in raw:
+            kind = "git"
+        else:
+            kind = None
+    return kind
+
+
+def _entry_address(entry, raw, ns, kind):
+    if kind == "git":
+        url = _clean_url(raw["url"]) if _plain(raw.get("url")) else None   # cleaned first: the secret is named as one
+        if not _address(url):
+            return f"{ns} has no valid address", False
+        entry["url"] = url
+        return None, url != raw["url"]
+    if not (_plain(raw.get("path")) and os.path.isabs(raw["path"])):
+        return f"{ns} has no valid folder", False
+    entry["path"] = raw["path"]
+    return None, False
+
+
+def _entry_shadow(shadow):
+    if not isinstance(shadow, dict) or not _plain(shadow.get("url")):
+        return None, False
+    url = _clean_url(shadow["url"])
+    if not _address(url):
+        return None, False
+    fields = {key: shadow[key] for key in ("branch", "added") if _plain(shadow.get(key), 200)}
+    return {"url": url, **fields}, url != shadow["url"]
 
 
 def _schema_problem(value):
@@ -387,6 +408,20 @@ def _header(value, catalogs):
             "catalogs": catalogs}
 
 
+def _config_document(data):
+    value, why = _json(data)
+    if why is not None:
+        return None, why
+    if not isinstance(value, dict):
+        return None, "it is not a JSON object"
+    why = _schema_problem(value)
+    if why is not None:
+        return None, why
+    if not isinstance(value.get("catalogs"), list):
+        return None, "it has no list of catalogs"
+    return value, None
+
+
 def _load_config():
     """(config, problems): the parsed catalogs.json and what could not be read of it, each problem as (the line of the
     Catalogs page, what is wrong in words that follow the file's name). The config is None for a file that does not
@@ -396,13 +431,7 @@ def _load_config():
     if why is _MISSING:
         return None, []
     if why is None:
-        value, why = _json(data)
-    if why is None and not isinstance(value, dict):
-        why = "it is not a JSON object"
-    if why is None:
-        why = _schema_problem(value)
-    if why is None and not isinstance(value.get("catalogs"), list):
-        why = "it has no list of catalogs"
+        value, why = _config_document(data)
     if why is not None:
         return blank, [(LISTING_PROBLEM.format(why=why), f"could not be read ({why})")]
     config = _header(value, [])
@@ -417,10 +446,12 @@ def _load_config():
         else:
             seen.add(entry["id"])
             config["catalogs"].append(entry)
-    problems = [(ENTRIES_PROBLEM.format(count=len(dropped), why=dropped[0], are="is" if len(dropped) == 1 else "are"),
-                 f"lists {len(dropped)} {'catalog that' if len(dropped) == 1 else 'catalogs that'} could not be read "
-                 f"({dropped[0]})")] if dropped else []
-    return config, problems
+    if not dropped:
+        return config, []
+    count, reason = len(dropped), dropped[0]
+    verb, noun = ("is", "catalog") if count == 1 else ("are", "catalogs")
+    return config, [(ENTRIES_PROBLEM.format(count=count, why=reason, are=verb),
+                     f"lists {count} {noun} that could not be read ({reason})")]
 
 
 def read_config() -> Optional[dict]:
@@ -453,10 +484,11 @@ def _load_lock():
             lock["catalogs"][ns] = _lock_entry(raw, strict=False)
         else:
             dropped.append(ns)
-    problems = [(RECORDS_PROBLEM.format(count=len(dropped), are="is" if len(dropped) == 1 else "are"),
-                 f"has {len(dropped)} {'record that' if len(dropped) == 1 else 'records that'} could not be read")] \
-        if dropped else []
-    return lock, problems
+    if not dropped:
+        return lock, []
+    count = len(dropped)
+    verb, noun = ("is", "record") if count == 1 else ("are", "records")
+    return lock, [(RECORDS_PROBLEM.format(count=count, are=verb), f"has {count} {noun} that could not be read")]
 
 
 def config_problem() -> Optional[str]:
@@ -610,6 +642,15 @@ def _lock_entry(raw, strict):
         if strict:
             raise ValueError(f"lock field {field}: {why}")
 
+    _read_pin_fields(raw, found, refuse)
+    _read_state_fields(raw, found, refuse)
+    ordered = {field: found[field] for field in _ORDER if field in found}
+    ordered.update((key, value) for key, value in raw.items() if key not in ordered and key not in _ORDER)
+    return ordered
+
+
+
+def _read_pin_fields(raw, found, refuse):
     for field in _SHAS:
         value = raw.get(field)
         if value is None or (isinstance(value, str) and _SHA.fullmatch(value)):
@@ -627,6 +668,10 @@ def _lock_entry(raw, strict):
         found["audience"] = audience
     elif audience is not None:
         refuse("audience", "public or private")
+    _read_release_fields(raw, found, refuse)
+
+
+def _read_release_fields(raw, found, refuse):
     for field, pattern, limit in (("version", _VERSION, 20), ("release", _VERSION, 20), ("installed", _STAMP, 40),
                                   ("checked", _STAMP, 40), ("error", _CODE, 64)):
         value = raw.get(field)
@@ -634,6 +679,9 @@ def _lock_entry(raw, strict):
             found[field] = value
         else:
             refuse(field, "text of the form it has")
+
+
+def _read_state_fields(raw, found, refuse):
     name = raw.get("name")
     if isinstance(name, str) and name.strip():
         found["name"] = shown(name, 40)
@@ -653,9 +701,6 @@ def _lock_entry(raw, strict):
         found["shadowed"] = raw["shadowed"]
     elif raw.get("shadowed") is not None:
         refuse("shadowed", "true or false")
-    ordered = {field: found[field] for field in _ORDER if field in found}
-    ordered.update((key, value) for key, value in raw.items() if key not in ordered and key not in _ORDER)
-    return ordered
 
 
 def read_lock() -> dict:
@@ -974,7 +1019,15 @@ def _flow(text, depth=0):
 # A key of the block: plain, or in quotes, of the characters a key of the Lab has
 _NAME_OF_KEY = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _KEY = re.compile(rf"(?:({_NAME_OF_KEY})|\"({_NAME_OF_KEY})\"|'({_NAME_OF_KEY})'):(?:[ \t]+(.*))?")
-_TOP = re.compile(r"(?:x-gravitee-catalog|\"x-gravitee-catalog\"|'x-gravitee-catalog'):(?:[ \t]+(.*))?")
+_TOP = frozenset(("x-gravitee-catalog", '"x-gravitee-catalog"', "'x-gravitee-catalog'"))
+
+
+def _catalog_line(text):
+    """The inline value of a top-level catalog key, or None for another line."""
+    key, colon, value = text.partition(":")
+    if key in _TOP and colon and (not value or value[0] in " \t"):
+        return value.strip()
+    return None
 
 
 def _block(lines, at, indent, depth=0):
@@ -991,19 +1044,30 @@ def _block(lines, at, indent, depth=0):
         if not found:
             continue
         name, value = next(one for one in found.groups()[:3] if one), (found.group(4) or "").strip()
-        below = False
         if not value and at < len(lines) and lines[at][0] > indent and not lines[at][1].startswith("- ") and depth < 8:
             result[name], at = _block(lines, at, lines[at][0], depth + 1)
             continue
-        while at < len(lines) and lines[at][0] > indent:
-            at, below = at + 1, True
-        if below:   # a list in block form below the key, or a scalar that goes on over several lines
-            continue
-        if value[:1] in ("{", "[") and _closed(value):
-            result[name] = _flow(value)
-        elif value and value[0] not in "|>&*!{[":
-            result[name] = _scalar(value)
+        at = _inline_block_value(lines, at, indent, name, value, result)
     return result, at
+
+
+def _inline_block_value(lines, at, indent, name, value, result):
+    end = at
+    while end < len(lines) and lines[end][0] > indent:
+        end += 1
+    if end == at:
+        parsed = _inline_value(value)
+        if parsed is not None:
+            result[name] = parsed
+    return end
+
+
+def _inline_value(value):
+    if value[:1] in ("{", "[") and _closed(value):
+        return _flow(value)
+    if value and value[0] not in "|>&*!{[":
+        return _scalar(value)
+    return None
 
 
 def _git_url(text):
@@ -1030,29 +1094,54 @@ def scan(data):
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return {}
+    lines = _catalog_lines(text)
+    if lines is None:
+        return {}
+    block = _catalog_block(lines)
+    if block is None:
+        return {}
+    found = _summary_fields(block)
+    found["requires_catalogs"] = _required_catalogs(block)
+    return found
+
+
+def _catalog_lines(text):
     lines = []
     for line in text.splitlines()[:4000]:
         stripped = _uncomment(line).rstrip()
-        if stripped.strip():
-            content = stripped.lstrip(" \t")
-            lead = stripped[:len(stripped) - len(content)]
-            if "\t" in lead:
-                return {}   # a tab in an indent is not YAML
-            lines.append((len(lead), content))
-    start = next((at for at, (indent, content) in enumerate(lines) if indent == 0 and _TOP.fullmatch(content)), None)
-    if start is None:
-        return {}
-    inline = (_TOP.fullmatch(lines[start][1]).group(1) or "").strip()
+        if not stripped.strip():
+            continue
+        content = stripped.lstrip(" \t")
+        lead = stripped[:len(stripped) - len(content)]
+        if "\t" in lead:
+            return None   # a tab in an indent is not YAML
+        lines.append((len(lead), content))
+    return lines
+
+
+def _catalog_block(lines):
+    for start, (indent, content) in enumerate(lines):
+        if indent != 0:
+            continue
+        inline = _catalog_line(content)
+        if inline is not None:
+            break
+    else:
+        return None
     if inline:   # the block on the line of its key: a flow mapping, else something this does not read
         if not (inline.startswith("{") and _closed(inline)):
-            return {}
+            return None
         block = _flow(inline)
     else:
         end = next((at for at in range(start + 1, len(lines)) if lines[at][0] == 0), len(lines))
         inside = lines[start + 1:end]
         if not inside or inside[0][0] == 0:
-            return {}
+            return None
         block = _block(inside, 0, inside[0][0])[0]
+    return block
+
+
+def _summary_fields(block):
     found = {}
     if isinstance(block.get("id"), str) and _namespace(block["id"]):
         found["id"] = block["id"]
@@ -1062,21 +1151,25 @@ def scan(data):
         found["description"] = shown(block["description"], 90)
     if isinstance(block.get("version"), str) and _VERSION.fullmatch(block["version"]):
         found["version"] = block["version"]
-    if isinstance(block.get("lab"), str) and re.fullmatch(r"[0-9]{1,6}", block["lab"]):
+    if isinstance(block.get("lab"), str) and re.fullmatch(r"\d{1,6}", block["lab"], flags=re.ASCII):
         found["lab"] = int(block["lab"])
     if block.get("host_access") == "true":
         found["host_access"] = True
+    return found
+
+
+def _required_catalogs(block):
     needs = {}
     requires = block.get("requires")
     declared = requires.get("catalogs") if isinstance(requires, dict) else None
     for ns, want in (declared.items() if isinstance(declared, dict) else ()):
-        if _namespace(ns) and isinstance(want, dict):
-            floor = want.get("min")
-            needs[ns] = {"name": shown(want["name"], 40) if isinstance(want.get("name"), str) else None,
-                         "url": _git_url(want.get("url")),
-                         "min": floor if isinstance(floor, str) and _VERSION.fullmatch(floor) else None}
-    found["requires_catalogs"] = needs
-    return found
+        if not (_namespace(ns) and isinstance(want, dict)):
+            continue
+        floor = want.get("min")
+        needs[ns] = {"name": shown(want["name"], 40) if isinstance(want.get("name"), str) else None,
+                     "url": _git_url(want.get("url")),
+                     "min": floor if isinstance(floor, str) and _VERSION.fullmatch(floor) else None}
+    return needs
 
 
 def _summary(ns):
@@ -1220,7 +1313,11 @@ def _state(kind, held, found, folder_here):
     (FAILURES, `failed` for a code that has none), `downloading` when it has no pin and no failure yet, else `uptodate`.
     Whether the newest version differs and which Lab it needs are the check's to say (describe), not the disk's."""
     if kind != "git":
-        return "machine" if kind == "machine" else "linked" if folder_here else "missing_folder"
+        if kind == "machine":
+            return "machine"
+        if folder_here:
+            return "linked"
+        return "missing_folder"
     pending = held.get("pending")
     if pending and held.get("error") != "damaged":
         return "downloading" if pending["op"] == "add" and not held.get("pin") else "updating"
@@ -1240,12 +1337,11 @@ def _row(ns, one, held, tracked, listed_ids):
     sources = [summary, held] if kind == "folder" else [held, summary]
     listed_row = tracked.get(ns) or {}
     named = next((one_of["name"] for one_of in sources if one_of.get("name")), None)
-    version = next((one_of["version"] for one_of in sources if one_of.get("version")), None) if has_copy else None
-    lab = next((one_of["lab"] for one_of in sources if isinstance(one_of.get("lab"), int)), None) if has_copy else None
+    version, lab = _installed_versions(sources, has_copy)
     # The listed name and description are shown until the catalog.yml of the install is read, and no longer
     description = summary.get("description", "") if summary else shown(listed_row.get("description") or "", 90)
     listed = kind != "machine" and ns in listed_ids
-    host = "listed" if listed else "allowed" if kind != "machine" and one.get("host") is True else "no"
+    host = _host_policy(kind, one, listed)
     return {"name": "Personal" if kind == "machine" else named or shown(listed_row.get("name") or ns, 40),
             "description": "" if kind == "machine" else description, "version": version, "lab": lab,
             "audience": held["audience"] if kind != "machine" else "private", "kind": kind,
@@ -1253,6 +1349,22 @@ def _row(ns, one, held, tracked, listed_ids):
             "state": _state(kind, held, found, folder_here), "units": _units(ns, one, held),
             "ignored": found["ignored"] if found else 0, "error": held.get("error"),
             "pending": copy.deepcopy(held.get("pending")), "listed": listed, "host": host}
+
+
+def _installed_versions(sources, has_copy):
+    if not has_copy:
+        return None, None
+    version = next((one_of["version"] for one_of in sources if one_of.get("version")), None)
+    lab = next((one_of["lab"] for one_of in sources if isinstance(one_of.get("lab"), int)), None)
+    return version, lab
+
+
+def _host_policy(kind, entry, listed):
+    if listed:
+        return "listed"
+    if kind != "machine" and entry.get("host") is True:
+        return "allowed"
+    return "no"
 
 
 def _catalogs():

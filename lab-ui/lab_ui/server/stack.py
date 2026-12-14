@@ -11,6 +11,8 @@ from .. import paths
 from ..docker.compose import COMPOSE
 from ..docker.jobs import JOBS, JobFailed, awaited
 
+NOT_RUNNING = "Nothing runs"
+
 # The images of what is on, but those built here. One refused does not stop the others: the job fails on it once they
 # are pulled (jobs.Job._spawn)
 PULL = [*COMPOSE, "pull", "--ignore-buildable", "--ignore-pull-failures"]
@@ -76,7 +78,7 @@ def _restart(project):
     names = [name for name in _running_on(project, state)
              if model.service_state(containers.get(name), False, False)["running"]]
     if not names:   # Compose reads an empty list as every service
-        raise RuntimeError("Nothing runs")
+        raise RuntimeError(NOT_RUNNING)
     return JOBS.start("Restart the stack", [[*COMPOSE, "restart", *names]], key="platform", verb="restart",
                       changes={"start": [["service", name] for name in names]}, waits=[_awaited_start(project, names)])
 
@@ -133,7 +135,7 @@ def _update(project):
     on = _running_on(project, state)
     found = layers.applies(project, on, _states(project, on, containers), None)
     if not found["runs"]:
-        raise RuntimeError("Nothing runs")
+        raise RuntimeError(NOT_RUNNING)
     units, names = _units(state), found["names"]
     return JOBS.start("Update the stack", [PULL, [*COMPOSE, "up", "-d", "--no-deps", *names]],
                       key="platform", verb="update", changes={"start": [["service", n] for n in names]},
@@ -238,7 +240,7 @@ def _core_stop(project):
     Management on this machine as it is. What stays on starts again with the next Start all."""
     names = core.stopping(project, layers.current(project), compose.ps())
     if not names:   # Compose reads an empty list as every service
-        raise RuntimeError("Nothing runs")
+        raise RuntimeError(NOT_RUNNING)
     return JOBS.start(f"Stop all for {core.name(project)}", [[*compose.by_name(), "stop", *names]], key="platform", verb="stop",
                       changes={"stop": [["service", service] for service in names]},
                       waits=[awaited(project["services"], stop=names)])

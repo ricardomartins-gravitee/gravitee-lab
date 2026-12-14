@@ -63,6 +63,13 @@ class Block(Case):
         self.assertEqual(meta.drop(text, "copy_of"), "x-gravitee: {kind: addon, note: a:'b, name: X}\n")
         self.assertEqual(meta.value('x-gravitee: {"kind":\'addon\', name: X}\n', "kind"), "addon", "after a quoted key, it opens")
 
+    def test_doubled_single_quotes_keep_flow_fields_together(self):
+        text = "x-gravitee: {'baker''s note': 'bread, jam', name: 'Baker''s bread, jam', private_from: Kitchen}\n"
+        self.assertEqual(meta.keys(text), ["baker's note", "name", "private_from"])
+        self.assertEqual(meta.value(text, "baker's note"), "bread, jam")
+        self.assertEqual(meta.drop(text, "private_from"),
+                         "x-gravitee: {'baker''s note': 'bread, jam', name: 'Baker''s bread, jam'}\n")
+
     def test_a_quoted_value_ends_at_its_closing_quote_and_a_quote_in_a_comment_after_it_is_no_part_of_it(self):
         cases = {"x-gravitee:\n  name: 'Shop' # don't touch\n  description: x\n": "Shop",
                  'x-gravitee:\n  name: "Shop"\n  # the "best" one\n  description: x\n': "Shop",

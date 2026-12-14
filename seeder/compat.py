@@ -24,6 +24,7 @@ import contextlib
 import io
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -124,7 +125,7 @@ class Client:
                 return answer.status, parsed(answer.read())
         except urllib.error.HTTPError as e:
             return e.code, parsed(e.read())
-        except (urllib.error.URLError, OSError) as e:
+        except OSError as e:
             return 0, str(e)
 
 
@@ -328,6 +329,18 @@ LISTS = [f"{AIM}{path}" for path in ("/approval-rules", "/catalog/agents", "/cat
                                                                f"{GAMMA}/observability/dashboards"]
 
 
+def list_shape(answer):
+    status, body = answer
+    if status != 200 or not isinstance(body, dict):
+        return None
+    key = next((k for k in gamma.SHAPES if k in body), None)
+    if key is None:
+        return None
+    total = next((k for k in ("totalElements", "total") if k in body), None) or \
+        ("pagination.totalCount" if "totalCount" in (body.get("pagination") or {}) else "no total")
+    return f"{key} with {total}"
+
+
 @probe(versions.APIM, "gamma-lists", reads={"each read"})
 def gamma_lists(api):
     """Each Gamma list the seeder reads, from page 0 and, when it refuses it, from page 1: the shape must be one gamma.page_of
@@ -341,14 +354,11 @@ def gamma_lists(api):
             continue   # a list this version does not serve: the row of what needs it says so
         if first[0] == 400:
             refuse.append(name)
-        body = answer[1]
-        key = next((k for k in gamma.SHAPES if isinstance(body, dict) and k in body), None)
-        if answer[0] != 200 or key is None:
+        shape = list_shape(answer)
+        if shape is None:
             unread.append(f"{name} ({refusal(answer)})")
             continue
-        total = next((k for k in ("totalElements", "total") if k in body), None) or \
-            ("pagination.totalCount" if "totalCount" in (body.get("pagination") or {}) else "no total")
-        shapes.setdefault(f"{key} with {total}", []).append(name)
+        shapes.setdefault(shape, []).append(name)
     notes = "; ".join(f"{shape}: {', '.join(names)}" for shape, names in shapes.items())
     notes += f"; page 0 refused by {', '.join(refuse)}" if refuse else ""
     return Found("unread: " + ", ".join(unread) if unread else "each read", notes)
@@ -496,7 +506,7 @@ def am_group_member(api):
     """The seed adds a member to a group with the user in the path (am.py); the notes give what a body on /members gets."""
     domain = am_domain(api, "compat-groups")
     try:
-        _, user = api.call("POST", f"{domain}/users", {"username": "compat", "password": "Compat-probe-1", "firstName": "C",
+        _, user = api.call("POST", f"{domain}/users", {"username": "compat", "password": secrets.token_urlsafe(24) + "aA1!", "firstName": "C",
                                                         "lastName": "P", "email": "compat@example.test", "preRegistration": False})
         _, group = api.call("POST", f"{domain}/groups", {"name": "compat", "description": "compat"})
         body = api.call("POST", f"{domain}/groups/{group['id']}/members", {"members": [user["id"]]})[0]
@@ -607,6 +617,14 @@ def measure(image, keep=False):
             stack.stop()
 
 
+def print_measurement(image, found, keep):
+    print(f"{image}: {found['product']} {found['version']}" + (f" at {found['address']}" if keep else ""))
+    for name, p in found["probes"].items():
+        line = f"  {'ok' if p['holds'] else 'DIFFERS':7} {name}: {p['measured']}"
+        line += "" if p["holds"] else f" (the seeder expects {' or '.join(p['expected'])})"
+        print(line + (f"\n            {p['notes']}" if p["notes"] else ""), flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("images", nargs="+")
@@ -624,12 +642,8 @@ def main(argv=None):
         worst = max(worst, 0 if all(p["holds"] for p in found["probes"].values()) else 1)
         if args.json:
             print(json.dumps(found), flush=True)
-            continue
-        print(f"{image}: {found['product']} {found['version']}" + (f" at {found['address']}" if args.keep else ""))
-        for name, p in found["probes"].items():
-            line = f"  {'ok' if p['holds'] else 'DIFFERS':7} {name}: {p['measured']}"
-            line += "" if p["holds"] else f" (the seeder expects {' or '.join(p['expected'])})"
-            print(line + (f"\n            {p['notes']}" if p["notes"] else ""), flush=True)
+        else:
+            print_measurement(image, found, args.keep)
     return worst
 
 

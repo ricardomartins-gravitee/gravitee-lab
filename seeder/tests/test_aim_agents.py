@@ -228,12 +228,12 @@ class Agents(Seed):
     def records(self, kind=None):
         return [x for x in common.created() if x["product"] == aim_agents.SECTION and kind in (None, x["kind"])]
 
-    def made(self):
+    def _made(self):
         """What a first run leaves, and a platform that has not been asked anything since."""
         aim_agents.seed()
         self.platform.calls.clear()
 
-    def changed(self):
+    def _changed(self):
         """What was written, which is not signing in to Access Management."""
         return [change for change in self.platform.changes() if change != ("POST", "/management/auth/token")]
 
@@ -246,7 +246,7 @@ class Agents(Seed):
 class FirstRun(Agents):
     def test_it_makes_the_application_attaches_the_identity_and_subscribes_in_that_order(self):
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS)])
 
     def test_it_sends_what_the_platform_reads(self):
         aim_agents.seed()
@@ -297,27 +297,27 @@ class FirstRun(Agents):
     def test_a_plan_that_asks_for_a_person_is_accepted_by_the_seed(self):
         self.world.validation = "MANUAL"
         aim_agents.seed()
-        self.assertEqual(self.changed()[-2:], [("POST", SUBSCRIPTIONS), ("POST", SUBSCRIPTIONS + "/sub-1/_accept")])
+        self.assertEqual(self._changed()[-2:], [("POST", SUBSCRIPTIONS), ("POST", SUBSCRIPTIONS + "/sub-1/_accept")])
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED")
 
     def test_an_agent_without_identity_gets_its_application_and_access_and_asks_nothing_of_access_management(self):
         self.seed_files({"aim/agents/desk-copilot.yaml": AGENT.replace("identity:\n  clientId: desk-copilot\n", "")})
         (common.SEED_DIR / "am" / "gamma-link.yaml").unlink()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("POST", SUBSCRIPTIONS)])
         self.assertEqual([call for call in self.platform.calls if call.url.startswith("http://am")], [])
 
     def test_an_agent_without_access_gets_its_application_and_identity(self):
         without_access = AGENT.replace("access:\n  - {studio: Customer desk, plan: Agents}\n", "")
         self.seed_files({"aim/agents/desk-copilot.yaml": without_access})
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("PUT", IDENTITY)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("PUT", IDENTITY)])
 
     def test_every_agent_of_the_folder_that_asks_is_served(self):
         self.seed_files({"aim/agents/second-agent.yaml": SECOND})
         aim_agents.seed()
         second = AGENTS + "/agent-2/application"
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS),
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS),
                                           ("POST", second), ("PUT", second + "/identity"), ("POST", SUBSCRIPTIONS)])
         self.assertEqual(self.world.applications["agent-2"]["identityId"], "am-app-2")
         self.assertEqual([s["applicationId"] for s in self.world.subscriptions], [APPLICATION_ID, "app-2"])
@@ -325,14 +325,14 @@ class FirstRun(Agents):
         self.assertEqual(len(self.platform.sent("POST", "http://am/management/auth/token")), 1, "one login for all the agents")
         self.platform.calls.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
 
 class SecondRun(Agents):
     def test_it_changes_nothing(self):
-        self.made()
+        self._made()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(len(self.records()), 2)
 
     def test_it_says_that_everything_is_in_place(self):
@@ -343,71 +343,71 @@ class SecondRun(Agents):
         self.assertIn("[aim-agents]   Subscription exists: Desk copilot → Customer desk (Agents)", self.output())
 
     def test_a_subscription_that_was_paused_by_hand_on_an_agent_in_service_stays_paused(self):
-        self.made()
+        self._made()
         self.world.subscriptions[0]["status"] = "PAUSED"
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(self.world.subscriptions[0]["status"], "PAUSED")
 
     def test_a_subscription_that_was_closed_or_rejected_is_made_again(self):
         for status in ("CLOSED", "REJECTED"):
             with self.subTest(status=status):
                 self.world.subscriptions.clear()
-                self.made()
+                self._made()
                 self.world.subscriptions[0]["status"] = status
                 aim_agents.seed()
-                self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS)])
+                self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS)])
                 self.assertEqual([s["status"] for s in self.world.subscriptions], [status, "ACCEPTED"])
 
     def test_a_subscription_the_seed_made_and_left_pending_is_accepted(self):
         self.world.validation = "MANUAL"
-        self.made()
+        self._made()
         self.world.subscriptions[0]["status"] = "PENDING"   # the run stopped before it accepted it
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_accept")])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_accept")])
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED")
 
     def test_a_pending_subscription_that_a_person_made_is_left_to_the_person(self):
-        self.made()
+        self._made()
         common.save_created([x for x in common.created() if x["kind"] != "subscription"])
         self.world.subscriptions[0]["status"] = "PENDING"
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(self.world.subscriptions[0]["status"], "PENDING")
 
     def test_the_subscription_of_another_application_or_to_another_plan_is_none_of_the_agents(self):
-        self.made()
+        self._made()
         self.world.subscriptions[0]["status"] = "CLOSED"
         self.world.subscriptions += [
             {"id": "sub-x", "applicationId": "somebody", "planId": "apim-agents", "status": "ACCEPTED"},
             {"id": "sub-y", "applicationId": APPLICATION_ID, "planId": "apim-registration", "status": "ACCEPTED"}]
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS)])
 
     def test_a_subscription_may_carry_the_id_of_the_plan_of_the_studio_as_well_as_the_apim_id_behind_it(self):
-        self.made()
+        self._made()
         self.world.subscriptions[0]["planId"] = "plan-agents"
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_missing_subscription_is_made_without_redoing_the_other_steps(self):
-        self.made()
+        self._made()
         self.world.subscriptions.clear()
         common.save_created([x for x in common.created() if x["kind"] != "subscription"])
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS)])
 
     def test_an_identity_that_was_detached_is_attached_again(self):
-        self.made()
+        self._made()
         self.world.applications["agent-1"].pop("identityId")
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("PUT", IDENTITY)])
+        self.assertEqual(self._changed(), [("PUT", IDENTITY)])
 
     def test_an_application_that_is_gone_is_made_again_and_the_record_follows_it(self):
-        self.made()
+        self._made()
         self.world.applications.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("PUT", IDENTITY)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("PUT", IDENTITY)])
         self.assertEqual(len(self.records("agent-application")), 1)
 
 
@@ -417,24 +417,24 @@ class KillSwitch(Agents):
     RESTORE = AGENTS + "/agent-1/access/_restore"
 
     def test_an_agent_in_service_is_looked_at_and_not_restored(self):
-        self.made()
+        self._made()
         aim_agents.seed()
         self.assertEqual(len(self.platform.sent("GET", AGENTS + "/agent-1/access")), 1)
         self.assertEqual(self.platform.sent("POST", self.RESTORE), [])
 
     def test_an_agent_whose_access_was_revoked_is_restored_with_what_revoking_paused(self):
-        self.made()
+        self._made()
         self.world.revoke()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", self.RESTORE)])
+        self.assertEqual(self._changed(), [("POST", self.RESTORE)])
         self.assertEqual((self.world.agents[0]["state"], self.world.subscriptions[0]["status"]), ("ACTIVE", "ACCEPTED"))
         self.assertIn("[aim-agents]   ✓ Access restored: Desk copilot", self.output())
         self.platform.calls.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_an_agent_whose_access_cannot_be_restored_stops_the_seed_with_the_reason_the_platform_gives(self):
-        self.made()
+        self._made()
         self.world.revoke()
         self.world.restore_error = "The subscription could not be resumed"
         self.fails("The access of the agent 'Desk copilot' could not be restored: The "
@@ -443,10 +443,10 @@ class KillSwitch(Agents):
 
     def test_the_restore_is_for_the_agent_that_is_revoked_and_no_other(self):
         self.seed_files({"aim/agents/second-agent.yaml": SECOND})
-        self.made()
+        self._made()
         self.world.revoke("agent-2")
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", AGENTS + "/agent-2/access/_restore")])
+        self.assertEqual(self._changed(), [("POST", AGENTS + "/agent-2/access/_restore")])
         self.assertEqual([s["status"] for s in self.world.subscriptions], ["ACCEPTED", "ACCEPTED"])
 
     def controlled(self):
@@ -459,22 +459,22 @@ class KillSwitch(Agents):
         self.controlled()
         aim_agents.seed()
         self.assertEqual(self.world.subscriptions[0]["status"], "PAUSED", "the default mode is on")
-        self.assertIn(("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_pause"), self.changed())
+        self.assertIn(("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_pause"), self._changed())
         self.assertTrue(controls._changed, "the gateway has the pause to pick up")
         self.platform.calls.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [], "paused already")
+        self.assertEqual(self._changed(), [], "paused already")
         self.env(SEED_PROTECTIONS="off")
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_resume")])
+        self.assertEqual(self._changed(), [("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_resume")])
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED")
 
     def test_a_subscription_the_seed_did_not_make_is_left_as_it_is_by_its_control(self):
-        self.made()
+        self._made()
         common.save_created([x for x in common.created() if x["kind"] != "subscription"])
         self.controlled()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertIn("[aim-agents] ! Subscription Desk copilot → Customer desk (Agents) is not one the seed made: "
                       "control kill leaves it as it is", self.output())
 
@@ -484,7 +484,7 @@ class KillSwitch(Agents):
         with self.assertRaises(common.SeedError):
             aim_agents.seed()
         self.assertEqual(self.platform.sent("GET", AGENTS + "/agent-1/access"), [])
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
 
 class WhatItDidNotMake(Agents):
@@ -492,21 +492,21 @@ class WhatItDidNotMake(Agents):
         self.world.applications["agent-1"] = {"applicationId": "app-by-hand", "name": "Desk copilot"}
         self.fails("An application already acts for the agent 'Desk copilot' and was not created "
                    "by this playground: delete it, the seed leaves it alone")
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertEqual(self.records(), [])
 
     def test_an_application_made_by_someone_since_the_look_is_met_by_the_conflict_and_is_still_not_the_seeds(self):
         self.world.race = True
         with self.assertRaisesRegex(common.SeedError, "was not created by this playground"):
             aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION)])
         self.assertEqual(self.records(), [])
 
     def test_an_application_the_seed_made_is_read_when_the_platform_says_it_exists(self):
-        self.made()
+        self._made()
         self.world.blind = True   # the first look finds nothing, the creation is refused: it is there
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION)])   # refused, so written nowhere
+        self.assertEqual(self._changed(), [("POST", APPLICATION)])   # refused, so written nowhere
         self.assertEqual(len(self.world.applications), 1)
         self.assertIn("Agent application exists: Desk copilot", self.output())
         self.assertEqual([x["id"] for x in self.records("agent-application")], [APPLICATION_ID])
@@ -519,12 +519,12 @@ class WhatItDidNotMake(Agents):
         self.assertEqual(self.records(), [])
 
     def test_an_identity_of_another_client_id_attached_to_the_application_stops_it(self):
-        self.made()
+        self._made()
         self.world.applications["agent-1"]["identityId"] = "am-app-9"
         self.fails("The application of the agent 'Desk copilot' presents another identity "
                    "than the client id 'desk-copilot': detach it in Agent Identity, the "
                    "seed leaves it alone")
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_an_identity_that_a_person_attached_is_accepted_and_not_recorded(self):
         self.world.applications["agent-1"] = {"applicationId": "app-by-hand", "name": "Desk copilot",
@@ -532,7 +532,7 @@ class WhatItDidNotMake(Agents):
         common.save_created([{"product": "aim-agents", "kind": "agent-application", "label": "agent applications",
                               "name": "Desk copilot", "id": "app-by-hand", "agent": "agent-1"}])
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS)])
         self.assertNotIn("identity", self.records("agent-application")[0])
 
 
@@ -564,19 +564,19 @@ class WhatItNeeds(Agents):
         self.assertNotIn("\n", message)
         self.assertEqual(self.records(), [])
         self.assertEqual(common.notes(aim_agents.SECTION, "agent-application"), [], "nothing was made, so no note is left")
-        self.assertEqual([c for c in self.changed() if c[0] != "POST"], [])
+        self.assertEqual([c for c in self._changed() if c[0] != "POST"], [])
 
     def test_an_agent_that_is_not_in_the_catalog_stops_the_seed_before_it_writes(self):
         self.world.agents.clear()
         self.fails("The agent 'agent.desk-copilot' is not in the catalog: aim_catalog registers "
                    "it from the same file")
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_an_identity_that_access_management_does_not_have_stops_it_naming_the_domain(self):
         self.world.am_applications.clear()
         self.fails("No application of the AM domain 'orchid' has the client id 'desk-copilot': "
                    "seed/am/applications makes it before the agent takes it as its identity")
-        self.assertEqual(self.changed(), [("POST", APPLICATION)])   # the application is there for the next run
+        self.assertEqual(self._changed(), [("POST", APPLICATION)])   # the application is there for the next run
 
     def test_a_domain_that_is_not_there_stops_it(self):
         self.world.domains.clear()
@@ -606,7 +606,7 @@ class WhatItNeeds(Agents):
         self.world.studios[0]["mode"] = "PROXY"
         self.seed_files({"aim/agents/desk-copilot.yaml": AGENT.replace("{studio: Customer desk", "{mcpProxy: Customer desk")})
         aim_agents.seed()
-        self.assertEqual(self.changed()[-1], ("POST", SUBSCRIPTIONS))
+        self.assertEqual(self._changed()[-1], ("POST", SUBSCRIPTIONS))
         self.assertIn("[aim-agents]   ✓ Subscribed: Desk copilot → Customer desk (Agents)", self.output())
 
     def test_a_studio_of_that_name_is_not_an_mcp_proxy(self):
@@ -697,12 +697,12 @@ class AccessToAnApi(Agents):
         self.assertIn("[aim-agents]   ✓ Subscribed: Desk copilot → Orchid models (Agents)", self.output())
 
     def test_a_second_run_writes_nothing(self):
-        self.made()
+        self._made()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_subscription_that_was_closed_is_made_again(self):
-        self.made()
+        self._made()
         self.api_subscriptions[0]["status"] = "CLOSED"
         aim_agents.seed()
         self.assertEqual([s["status"] for s in self.api_subscriptions], ["CLOSED", "ACCEPTED"])
@@ -710,7 +710,7 @@ class AccessToAnApi(Agents):
     def test_a_control_pauses_the_access_to_the_api_through_api_management_by_the_id_of_the_api(self):
         self.seed_files({"controls.yaml": KILL.replace("api: Customer desk", "api: Orchid models")})
         aim_agents.seed()
-        self.assertIn(("POST", MODELS_SUBSCRIPTIONS + "/llm-sub-1/_pause"), self.changed())
+        self.assertIn(("POST", MODELS_SUBSCRIPTIONS + "/llm-sub-1/_pause"), self._changed())
         self.assertEqual(self.api_subscriptions[0]["status"], "PAUSED")
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED", "the control names the API's alone")
 
@@ -731,10 +731,10 @@ class AccessToAnApi(Agents):
             aim_agents.seed()
 
     def test_removal_closes_it_through_api_management_and_the_studio_one_through_agent_management(self):
-        self.made()
+        self._made()
         aim_agents.remove(common.created())
-        self.assertIn(("POST", MODELS_SUBSCRIPTIONS + "/llm-sub-1/_close"), self.changed())
-        self.assertIn(("POST", SUBSCRIPTIONS + "/sub-1/_close"), self.changed())
+        self.assertIn(("POST", MODELS_SUBSCRIPTIONS + "/llm-sub-1/_close"), self._changed())
+        self.assertIn(("POST", SUBSCRIPTIONS + "/sub-1/_close"), self._changed())
         self.assertEqual(self.api_subscriptions[0]["status"], "CLOSED")
 
 
@@ -750,7 +750,7 @@ class WhatItLeavesAlone(Agents):
     def test_the_agents_that_ask_are_served_beside_those_that_do_not(self):
         self.seed_files({"aim/agents/acme.yaml": self.CARD_ONLY})
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", APPLICATION), ("PUT", IDENTITY), ("POST", SUBSCRIPTIONS)])
 
 
 class Removal(Agents):
@@ -766,7 +766,7 @@ class Removal(Agents):
 
     def test_it_closes_the_subscription_detaches_the_identity_and_deletes_the_application_in_that_order(self):
         self.remove()
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", IDENTITY),
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", IDENTITY),
                                           ("DELETE", ENV + f"/applications/{APPLICATION_ID}")])
         self.assertEqual(self.world.subscriptions[0]["status"], "CLOSED")
         self.assertEqual(self.world.deleted_applications, [APPLICATION_ID])
@@ -775,7 +775,7 @@ class Removal(Agents):
 
     def test_an_identity_that_seed_am_did_not_make_is_not_detached_because_detaching_deletes_it(self):
         self.remove(with_am_agent=False)
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"),
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"),
                                           ("DELETE", ENV + f"/applications/{APPLICATION_ID}")])
         self.assertIn(AM_APPLICATION_ID, self.world.am_applications)
 
@@ -872,7 +872,7 @@ class LinkedIdentity(Agents):
     def test_it_links_the_identity_which_makes_the_application_then_subscribes_it(self):
         aim_agents.check()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", self.PATH + "/access-management/_link"), ("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", self.PATH + "/access-management/_link"), ("POST", SUBSCRIPTIONS)])
         self.assertEqual(self.platform.sent("POST", self.PATH + "/access-management/_link")[0].json,
                          {"identityId": AM_APPLICATION_ID})
         self.assertEqual(self.world.subscriptions[0]["applicationId"], APPLICATION_ID)
@@ -880,25 +880,25 @@ class LinkedIdentity(Agents):
         self.assertEqual(self.platform.sent("POST", APPLICATION), [])
 
     def test_a_second_run_writes_nothing(self):
-        self.made()
+        self._made()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_subscription_the_kill_switch_paused_is_resumed(self):
-        self.made()
+        self._made()
         self.world.subscriptions[0]["status"] = "PAUSED"
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_resume")])
+        self.assertEqual(self._changed(), [("POST", f"{V2}/apis/studio-1/subscriptions/sub-1/_resume")])
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED")
         self.assertIn("[aim-agents]   ✓ Subscription resumed: Desk copilot → Customer desk (Agents)", self.output())
         self.assertTrue(controls._changed, "the gateway has the resume to pick up")
 
     def test_a_paused_subscription_the_seed_did_not_make_is_left_as_it_is(self):
-        self.made()
+        self._made()
         common.save_created([x for x in common.created() if x["kind"] != "subscription"])
         self.world.subscriptions[0]["status"] = "PAUSED"
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
         self.assertIn("[aim-agents] ! Subscription Desk copilot → Customer desk (Agents) is not one the seed made: it is "
                       "left as it is", self.output())
 
@@ -914,7 +914,7 @@ class LinkedIdentity(Agents):
         self.assertEqual((application["id"], application.get("linked")), (APPLICATION_ID, True))
         self.platform.calls.clear()
         aim_agents.remove(common.created())
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH)])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH)])
         self.assertEqual(self.world.deleted_applications, [])
 
     def test_a_control_pauses_the_agents_subscription_while_on_and_resumes_it_while_off(self):
@@ -927,7 +927,7 @@ class LinkedIdentity(Agents):
                       self.output())
         self.platform.calls.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [], "paused already")
+        self.assertEqual(self._changed(), [], "paused already")
         self.env(SEED_PROTECTIONS="off")
         aim_agents.seed()
         self.assertEqual(self.world.subscriptions[0]["status"], "ACCEPTED")
@@ -950,10 +950,10 @@ class LinkedIdentity(Agents):
         self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_closes_the_subscription_then_deletes_the_identity_and_leaves_the_am_application(self):
-        self.made()
+        self._made()
         am_agent = {"label": "AM agents", "product": "am", "kind": "agent", "name": "Desk copilot", "id": AM_APPLICATION_ID}
         aim_agents.remove(common.created() + [am_agent])
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH)])
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH)])
         self.assertEqual(self.identities, {})
         self.assertIn(AM_APPLICATION_ID, self.world.am_applications)
         self.assertEqual([x for x in common.created() if x["product"] == aim_agents.SECTION], [])
@@ -1044,7 +1044,7 @@ class ExternalProvider(Agents):
     def test_it_registers_the_provider_then_associates_its_client_id_and_subscribes_the_application(self):
         aim_agents.check()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", PROVIDERS), ("POST", self.PATH), ("POST", SUBSCRIPTIONS)])
+        self.assertEqual(self._changed(), [("POST", PROVIDERS), ("POST", self.PATH), ("POST", SUBSCRIPTIONS)])
         self.assertEqual(self.platform.sent("POST", PROVIDERS)[0].json,
                          {"name": "Company SSO", "issuerUrl": "https://sso.orchid.test/oidc"})
         self.assertEqual(self.platform.sent("POST", self.PATH)[0].json, {"providerId": "idp-1", "clientId": "desk-copilot"})
@@ -1053,30 +1053,30 @@ class ExternalProvider(Agents):
         self.assertIn("[aim-agents] ✓ Identity linked: Desk copilot is the client desk-copilot of Company SSO", self.output())
 
     def test_a_second_run_writes_nothing(self):
-        self.made()
+        self._made()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [])
+        self.assertEqual(self._changed(), [])
 
     def test_a_provider_whose_issuer_changed_in_its_file_is_updated(self):
-        self.made()
+        self._made()
         self.seed_files({"aim/agent-identity-providers/company-sso.yaml": PROVIDER.replace("sso.orchid", "login.orchid")})
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("PUT", PROVIDERS + "/idp-1")])
+        self.assertEqual(self._changed(), [("PUT", PROVIDERS + "/idp-1")])
         self.assertEqual(self.providers[0]["issuerUrl"], "https://login.orchid.test/oidc")
 
     def test_a_provider_whose_name_changed_in_its_file_is_renamed_and_keeps_its_agents(self):
-        self.made()
+        self._made()
         self.seed_files({"aim/agent-identity-providers/company-sso.yaml": PROVIDER.replace("Company SSO", "Orchid SSO"),
                          "aim/agents/desk-copilot.yaml": FROM_A_PROVIDER.replace("Company SSO", "Orchid SSO")})
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("PUT", PROVIDERS + "/idp-1")])
+        self.assertEqual(self._changed(), [("PUT", PROVIDERS + "/idp-1")])
         self.assertEqual([p["name"] for p in self.providers], ["Orchid SSO"])
         self.assertEqual([(x["name"], x["id"]) for x in common.created() if x["kind"] == "identity-provider"],
                          [("Orchid SSO", "idp-1")])
         self.assertIn("[aim-agents] ✓ Agent Identity Provider renamed: Company SSO → Orchid SSO", self.output())
         self.platform.calls.clear()
         aim_agents.seed()
-        self.assertEqual(self.changed(), [], "a second run writes nothing")
+        self.assertEqual(self._changed(), [], "a second run writes nothing")
 
     def test_the_platform_holds_an_issuer_as_one_whatever_its_trailing_slash_or_the_case_of_its_host(self):
         self.assertTrue(aim_agents.same_issuer("https://SSO.orchid.test/oidc/", "HTTPS://sso.orchid.test/oidc"))
@@ -1108,7 +1108,7 @@ class ExternalProvider(Agents):
         common.record("aim-proxies", "subscription", "subscriptions", "Desk copilot app → Customer desk (Agents)", "old-sub")
         common.record("apim", "subscription", "subscriptions", "Desk copilot app → Orders (paused)", "paused-sub")
         aim_agents.seed()
-        self.assertEqual(self.changed(), [("POST", PROVIDERS), ("DELETE", ENV + "/applications/apim-old"), ("POST", self.PATH),
+        self.assertEqual(self._changed(), [("POST", PROVIDERS), ("DELETE", ENV + "/applications/apim-old"), ("POST", self.PATH),
                                           ("POST", SUBSCRIPTIONS)])
         self.assertEqual([x["id"] for x in common.created() if x["product"] in ("apim", "aim-proxies")], ["apim-other"])
         self.assertIn("[aim-agents] ✓ Application deleted: Desk copilot app, whose client id desk-copilot the agent "
@@ -1130,15 +1130,15 @@ class ExternalProvider(Agents):
         self.assertEqual(self.platform.calls, [])
 
     def test_a_removal_closes_the_subscription_deletes_the_identity_then_the_provider(self):
-        self.made()
+        self._made()
         aim_agents.remove(common.created())
-        self.assertEqual(self.changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH),
+        self.assertEqual(self._changed(), [("POST", SUBSCRIPTIONS + "/sub-1/_close"), ("DELETE", self.PATH),
                                           ("DELETE", PROVIDERS + "/idp-1")])
         self.assertEqual((self.identities, self.providers), ({}, []))
         self.assertEqual(self.records(), [])
 
     def test_a_provider_an_agent_still_takes_its_identity_from_is_kept_with_its_record(self):
-        self.made()
+        self._made()
         aim_agents.remove([x for x in common.created() if x["kind"] == "identity-provider"])
         self.assertEqual({x["kind"] for x in self.records()}, {"subscription", "agent-application", "identity-provider"})
         self.assertIn("[aim-agents] ! Agent Identity Provider 'Company SSO' kept: an agent's identity comes from it",

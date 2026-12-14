@@ -182,7 +182,12 @@ NOT_SECRET = re.compile(r"(?:URL|URI|PATH|FILE|TYPE|ENDPOINT|ENABLED|HOST|PORT|M
                         r"|TIMEOUT|TIMEOUTMS)$", re.I)
 TOKEN_NAME = "APIM_TOKEN"   # what a deploy to a place hands the seed
 SEED_MOUNTS = ("/seed", "/state")   # the only places a seed service mounts: its data, and what it records
-LOADER_VARIABLE = re.compile(r"PYTHON|LD_|DYLD_|OPENSSL_|GCONV_|(?:PATH|HOME|LOCPATH|NLSPATH)$")
+LOADER_PREFIXES = ("PYTHON", "LD_", "DYLD_", "OPENSSL_", "GCONV_")
+LOADER_NAMES = {"PATH", "HOME", "LOCPATH", "NLSPATH"}
+
+
+def _loader_variable(name):
+    return name.startswith(LOADER_PREFIXES) or name.removesuffix("\n") in LOADER_NAMES
 
 
 def _number(code):
@@ -236,8 +241,7 @@ def _scrubbed(text, root=None):
     text = str(text)
     if root:
         text = text.replace(root.rstrip("/") + "/", "")
-    text = re.sub(r"\.lab/catalogs/[a-z0-9-]+/", "", text)
-    return re.sub(r"(?<![\w.~:/-])(?:/[\w.@+~-]+)+/([\w.@+~-]+)", r"\1", text)
+    return paths.redact_compose_paths(text)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -343,7 +347,9 @@ _KEY = re.compile(r"""(?<![\w.$-])(["']?)(include|extends|env_file|label_file)\1
 _LOOSE = re.compile(r"""(["']?)(include|extends|env_file|label_file)\1[ \t]*:""")   # as _KEY, on a line that a fold has glued to another
 _NOT_TEXT = re.compile("[\x00\ufffd\ud800-\udfff]")   # what a file that is not UTF-8 (UTF-16 is read by Compose) leaves behind
 _DIRECTIVE = re.compile(r"^%TAG", re.M)   # a tag handle can spell !!binary without the word
-_EXPLICIT = re.compile(r"^[ \t]*(?:[-?][ \t]+)*\?(?=[ \t]|$)|[\[{,][ \t]*\?(?=[ \t]|$)", re.M)   # `? key`: the key may be anywhere
+# Explicit keys can appear at the start of a block entry or after a flow delimiter.
+_EXPLICIT_BLOCK = re.compile(r"^[ \t]*(?:[-?][ \t]+)*\?(?![^ \t\n])", re.M)
+_EXPLICIT_FLOW = re.compile(r"[\[{,][ \t]*\?(?![^ \t\n])")
 _ALIAS_KEY = re.compile(r"(?:^|(?<=[\s\[{,]))\*[^\s,\[\]{}:*]+[ \t]*:(?=[ \t]|$)", re.M)   # `*name : value`
 _TAG = re.compile(r"(?:^|(?<=[\s\[{,:?-]))![^\s,\[\]{}]*", re.M)
 _SPACE = re.compile(r"[ \t]*")
@@ -436,7 +442,7 @@ def _blind(text):
     """Whether a text holds a construct that can spell a key without its letters: a tag directive, an explicit key (`? name`,
     in a block or a flow), an alias used as a key, or a tag that decodes its scalar (`!!binary`, spelled any way). None of
     them is in a unit written by hand."""
-    if _DIRECTIVE.search(text) or _EXPLICIT.search(text) or _ALIAS_KEY.search(text):
+    if _DIRECTIVE.search(text) or _EXPLICIT_BLOCK.search(text) or _EXPLICIT_FLOW.search(text) or _ALIAS_KEY.search(text):
         return True
     return any("<" in tag or "%" in tag or "bin" in tag.lower() for tag in (found.group() for found in _TAG.finditer(text)))
 
@@ -483,39 +489,49 @@ class _Lex:
             char, json, self.json = line[i], self.json, False
             if char == "#" and (i == 0 or line[i - 1] in " \t"):
                 break
-            if char in "[{":
-                self.depth, i = self.depth + 1, i + 1
-                self.cut()
-            elif char in "]}":
-                self.depth, i = max(self.depth - 1, 0), i + 1
-                self.cut()
-            elif char == ",":
-                i += 1
-                self.cut()
-            elif char == ":" and (i + 1 >= n or line[i + 1] in " \t,[]{}" or json):
-                if self.last is not None:
-                    self.tokens[self.last] = ("k", self.tokens[self.last][1])
-                else:
-                    self.odd = True
-                self.last, i = None, i + 1
-            elif char in "-?" and (i + 1 >= n or line[i + 1] in " \t"):
-                i += 1
-                self.cut()
-            elif char in "\"'":
-                self.quote, self.pieces, i = char, [], i + 1
-            elif char in "|>":
-                self.bad = True
-                break
-            elif char in "&!*":
-                found = _PROPERTY.match(line, i)
-                if char == "*":
-                    self.tokens.append(("a", ""))
-                    self.last = None
-                elif not _SIMPLE_PROPERTY.fullmatch(found.group()):
-                    self.odd = True
-                i = found.end()
-            else:
-                i = self.plain(line, i)
+            i = self._next_token(line, i, n, char, json)
+
+    def _next_token(self, line, i, n, char, json):
+        if char in "[{":
+            return self._collection_edge(i, self.depth + 1)
+        if char in "]}":
+            return self._collection_edge(i, max(self.depth - 1, 0))
+        if char == "," or (char in "-?" and (i + 1 >= n or line[i + 1] in " \t")):
+            self.cut()
+            return i + 1
+        if char == ":" and (i + 1 >= n or line[i + 1] in " \t,[]{}" or json):
+            return self._mark_key(i)
+        if char in "\"'":
+            self.quote, self.pieces = char, []
+            return i + 1
+        if char in "|>":
+            self.bad = True
+            return n
+        if char in "&!*":
+            return self._property(line, i, char)
+        return self.plain(line, i)
+
+    def _collection_edge(self, i, depth):
+        self.depth = depth
+        self.cut()
+        return i + 1
+
+    def _mark_key(self, i):
+        if self.last is None:
+            self.odd = True
+        else:
+            self.tokens[self.last] = ("k", self.tokens[self.last][1])
+        self.last = None
+        return i + 1
+
+    def _property(self, line, i, char):
+        found = _PROPERTY.match(line, i)
+        if char == "*":
+            self.tokens.append(("a", ""))
+            self.last = None
+        elif not _SIMPLE_PROPERTY.fullmatch(found.group()):
+            self.odd = True
+        return found.end()
 
     def plain(self, line, i):
         found = (_STOP_FLOW if self.flow or self.depth else _STOP_BLOCK).search(line, i)
@@ -588,23 +604,30 @@ def _value(lines, number, start, end, spent, flow):
     while index < len(lines) and spent[0] <= SCREEN_CHARS:
         follow = lines[index]
         text = follow.lstrip(" \t")
-        if lex.depth or lex.quote:
-            if index - number > FLOW_LINES:
-                return lex, False
-        elif not text or text.startswith("#"):
+        open_value = lex.depth or lex.quote
+        if open_value and index - number > FLOW_LINES:
+            return lex, False
+        if not open_value and _yaml_gap(text):
             index += 1
             lex.end = index
             continue
-        else:
-            deeper = len(follow) - len(text)
-            if not (deeper > column or deeper == column and lead and re.match(r"-(?:[ \t]|$)", text)):
-                break
+        if not open_value and not _within_value(follow, text, column, lead):
+            break
         follow = follow[:SCREEN_CHARS + 1]
         spent[0] += len(follow)
         lex.feed(follow)
         index += 1
         lex.end = index
     return lex, lex.whole() and spent[0] <= SCREEN_CHARS
+
+
+def _yaml_gap(text):
+    return not text or text.startswith("#")
+
+
+def _within_value(line, text, column, lead):
+    indent = len(line) - len(text)
+    return indent > column or (indent == column and lead and re.match(r"-(?:[ \t]|$)", text))
 
 
 def _quoted_comment(line):
@@ -621,7 +644,7 @@ def _scan(text, file):
     """The T19 lines that hold. See prescreen. The text is read every way `_readings` says, and a file is held to each: on a
     line that an escape or a fold made, a word that is no key where it stands (a fold glued it to the line before) is refused,
     since nothing says where its value is."""
-    include, files = RULES["T19"]["lines"]
+    _, files = RULES["T19"]["lines"]
     text = text if isinstance(text, str) else ""
     name = str(file or "")
     if len(text.encode("utf-8", "replace")) > MAX_FILE:
@@ -634,28 +657,48 @@ def _scan(text, file):
     for read, made in _readings(text):
         if _blind("\n".join(read)):
             found.add(files)
-        for number, line in enumerate(read):
-            quoted = _quoted_comment(line)
-            at = {one.start() for one in _KEY.finditer(line)} if made[number] else ()
-            for match in (_LOOSE if made[number] else _KEY).finditer(line):
-                key = match.group(2)
-                wanted = include if key == "include" else files
-                if wanted in found or quoted is not None and match.start() < quoted:
-                    continue
-                if key in ("env_file", "label_file") or quoted is not None or made[number] and match.start() not in at:
-                    found.add(wanted)   # whatever it names: after a quote in a comment or a fold, nothing says where its value is
-                    continue
-                readings = [_value(read, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
-                if spent[0] > SCREEN_CHARS:
-                    found.add(files)
-                    return found
-                names = [value for lex, _ in readings for kind, value in lex.tokens if kind in ("s", "k")]
-                if not all(whole for _, whole in readings) or any(lex.alias() for lex, _ in readings) \
-                        or key == "extends" and any(("k", "file") in lex.tokens for lex, _ in readings):
-                    found.add(wanted)
-                elif key == "include" and any(_bad_place(value, folder) for value in names):
-                    found.add(include)
+        for number in range(len(read)):
+            if not _scan_line(read, number, made[number], spent, folder, found):
+                return found
     return found
+
+
+def _scan_line(read, number, folded, spent, folder, found):
+    include, files = RULES["T19"]["lines"]
+    for match, uncertain in _scan_candidates(read[number], folded):
+        key = match.group(2)
+        wanted = include if key == "include" else files
+        if wanted in found:
+            continue
+        if key in ("env_file", "label_file") or uncertain:
+            found.add(wanted)   # an escape, a fold or a closing quote can hide where the value starts
+            continue
+        readings = [_value(read, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
+        if spent[0] > SCREEN_CHARS:
+            found.add(files)
+            return False
+        if _forbidden_value(key, readings, folder):
+            found.add(wanted)
+    return True
+
+
+def _scan_candidates(line, folded):
+    quoted = _quoted_comment(line)
+    direct = {one.start() for one in _KEY.finditer(line)} if folded else ()
+    for match in (_LOOSE if folded else _KEY).finditer(line):
+        if quoted is not None and match.start() < quoted:
+            continue
+        yield match, quoted is not None or (folded and match.start() not in direct)
+
+
+def _forbidden_value(key, readings, folder):
+    if any(not whole or lex.alias() for lex, whole in readings):
+        return True
+    if key == "extends":
+        return any(("k", "file") in lex.tokens for lex, _ in readings)
+    if key == "include":
+        return any(_bad_place(value, folder) for lex, _ in readings for kind, value in lex.tokens if kind in ("s", "k"))
+    return False
 
 
 def prescreen(text, file):
@@ -688,6 +731,11 @@ def _block_list(lines, number, match, readings):
     rows = [row for row in lines[number + 1:max(block.end, flowing.end)] if row.strip() and not row.lstrip(" \t").startswith("#")]
     if any(kind != "|" for kind, _ in probe.tokens):   # `include: [a.yml]`: no row goes on after it
         return not rows
+    return _plain_block_rows(rows)
+
+
+def _plain_block_rows(rows):
+    """A continued line can only belong to a key at the previous indentation."""
     before = None   # (indent, whether it ends in a key) of the row before
     for row in rows:
         entry, indent = row.lstrip(" \t"), len(row) - len(row.lstrip(" \t"))
@@ -723,34 +771,56 @@ def include_targets(text, file):
     if len(text.encode("utf-8", "replace")) > MAX_FILE or not name.endswith((".yml", ".yaml")) or _NOT_TEXT.search(text):
         return None
     reads = _readings(text)
-    if any(_blind("\n".join(read)) for read, _ in reads):
+    if any(_blind("\n".join(read)) for read, _ in reads) or _folded_include(reads):
         return None
-    for read, made in reads:
-        for line, said in zip(read, made):   # a key that only an escape or a fold spells: nothing says what it names
-            after = _quoted_comment(line) or 0
-            if said and any(one.group(2) == "include" and one.start() >= after for one in _LOOSE.finditer(line)):
-                return None
     lines = _plain(text).split("\n")
     found, spent, folder = [], [0], posixpath.dirname(name)
-    for number, line in enumerate(lines):
-        quoted = _quoted_comment(line)
-        for match in _KEY.finditer(line):
-            if match.group(2) != "include" or quoted is not None and match.start() < quoted:
-                continue
-            if quoted is not None:   # after a quote that a line before opened: nothing says what it names
-                return None
-            if not _KEY_PLACE.search(line[:match.start()]):
-                continue
-            readings = [_value(lines, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
-            if not _block_list(lines, number, match, readings):
-                return None
-            for value in readings[0][0].paths():
-                if value and (not _NAME.fullmatch(value) or _bad_place(value, folder)):
-                    return None
-                target = posixpath.normpath(posixpath.join(folder or ".", value)) if value else None
-                if target and target not in found:
-                    found.append(target)
+    for number in range(len(lines)):
+        values = _include_values(lines, number, spent)
+        if values is None or not _add_include_targets(found, values, folder):
+            return None
     return found
+
+
+def _add_include_targets(found, values, folder):
+    for value in values:
+        if not value:
+            continue
+        if not _NAME.fullmatch(value) or _bad_place(value, folder):
+            return False
+        target = posixpath.normpath(posixpath.join(folder or ".", value))
+        if target not in found:
+            found.append(target)
+    return True
+
+
+def _folded_include(reads):
+    for read, made in reads:
+        for line, folded in zip(read, made):
+            if not folded:
+                continue
+            after = _quoted_comment(line) or 0
+            if any(one.group(2) == "include" and one.start() >= after for one in _LOOSE.finditer(line)):
+                return True
+    return False
+
+
+def _include_values(lines, number, spent):
+    line = lines[number]
+    quoted = _quoted_comment(line)
+    paths = []
+    for match in _KEY.finditer(line):
+        if match.group(2) != "include" or quoted is not None and match.start() < quoted:
+            continue
+        if quoted is not None:
+            return None   # after a quote an earlier line opened, the start of the value is uncertain
+        if not _KEY_PLACE.search(line[:match.start()]):
+            continue
+        readings = [_value(lines, number, match.start(), match.end(), spent, flow) for flow in (False, True)]
+        if not _block_list(lines, number, match, readings):
+            return None
+        paths.extend(readings[0][0].paths())
+    return paths
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -833,6 +903,32 @@ def elevations(service, roots=None, realpath=None, home=None, members=None):
     for code, words in (("T03", "runs privileged"), ("T04", "reaches Docker"), ("T05", "runs a program on this machine")):
         if code in codes:
             what.append(words)
+    what.extend(_shared_namespace_effects(service, members))
+    if "T07" in codes:
+        what.append("adds the capabilities " + ", ".join(str(cap) for cap in as_list(service.get("cap_add"))))
+    if "T08" in codes:
+        what.append("reaches the devices of this machine")
+    if "T09" in codes:
+        what.append("lowers its isolation")
+    resolve = _resolver(realpath)
+    home = resolve(home).rstrip("/") if home else ""
+    reach = _roots(roots, resolve) if roots else None
+    what.extend(line for volume in _volumes(service) if (line := _mount_elevation(volume, resolve, home, reach)))
+    return list(dict.fromkeys(what))
+
+
+def _mount_elevation(volume, resolve, home, reach):
+    source = volume.get("source")
+    if volume.get("type") == "npipe" or volume.get("type") == "bind" and _is_socket(source, resolve):
+        return "mounts the Docker socket"
+    if volume.get("type") == "bind" and source and reach and not _allowed(resolve(source), reach):
+        path = resolve(source) or str(source)
+        return f"mounts {'~' + path[len(home):] if home and paths.under(path, home) else path} of this machine"
+    return None
+
+
+def _shared_namespace_effects(service, members):
+    what = []
     if service.get("network_mode") == "host":
         what.append("shares the network of this machine")
     elif _namespace(service.get("network_mode")):
@@ -846,23 +942,7 @@ def elevations(service, roots=None, realpath=None, home=None, members=None):
             what.append(words.replace("this machine", "another container"))
     if service.get("cgroup_parent"):
         what.append("runs in a resource group of this machine")
-    if "T07" in codes:
-        what.append("adds the capabilities " + ", ".join(str(cap) for cap in as_list(service.get("cap_add"))))
-    if "T08" in codes:
-        what.append("reaches the devices of this machine")
-    if "T09" in codes:
-        what.append("lowers its isolation")
-    resolve = _resolver(realpath)
-    home = resolve(home).rstrip("/") if home else ""
-    reach = _roots(roots, resolve) if roots else None
-    for volume in _volumes(service):
-        source = volume.get("source")
-        if volume.get("type") == "npipe" or volume.get("type") == "bind" and _is_socket(source, resolve):
-            what.append("mounts the Docker socket")
-        elif volume.get("type") == "bind" and source and reach and not _allowed(resolve(source), reach):
-            path = resolve(source) or str(source)
-            what.append(f"mounts {'~' + path[len(home):] if home and paths.under(path, home) else path} of this machine")
-    return list(dict.fromkeys(what))
+    return what
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -889,6 +969,17 @@ def _delta(value, theirs):
     return value
 
 
+def _overlay_delta(definition, sources):
+    delta = {}
+    for key, value in definition.items():
+        if key == "networks" and value in ({"default": None}, ["default"]):
+            continue
+        above = [source[key] for source in sources if key in source]
+        if added(value, above):
+            delta[key] = _delta(value, above)
+    return delta
+
+
 def overlays(raw, core_names, included=()):
     """The `overlaid` of judge: {service: {key: what the unit's own file adds}} for the services of `raw` (the unit as
     written, compose.raw) that the core (`core_names`) or an included unit (`included`: their raw configurations) defines.
@@ -900,13 +991,7 @@ def overlays(raw, core_names, included=()):
         sources = [t[name] for t in theirs if isinstance(t.get(name), dict)]
         if not isinstance(definition, dict) or name not in core_names and not sources:
             continue
-        adds = {}
-        for key, value in definition.items():
-            if key == "networks" and value in ({"default": None}, ["default"]):
-                continue
-            above = [source[key] for source in sources if key in source]
-            if added(value, above):
-                adds[key] = _delta(value, above)
+        adds = _overlay_delta(definition, sources)
         if adds:
             found[name] = adds
     return found
@@ -915,7 +1000,10 @@ def overlays(raw, core_names, included=()):
 # What a text writes as the empty value of an environment variable, a line at a time: `NAME: ""`, `NAME: ''` and `- NAME=`,
 # with or without quotes round the name. Compose gives the container that empty string and reads nothing from the shell;
 # `- NAME` and `NAME:` have no value, so the shell and the .env files give it one.
-_EMPTY = re.compile(r"""[ \t]*(?:-[ \t]+)?(["']?)([A-Za-z_][\w.-]*)(?:\1[ \t]*:[ \t]*(?:""|'')|=\1)[ \t]*(?:(?<=[ \t])#.*)?""")
+_ENV_NAME = r"""[ \t]*(?:-[ \t]+)?(["']?)([A-Za-z_][\w.-]*)"""
+_ENV_COMMENT = r"[ \t]*(?:(?<=[ \t])#.*)?"
+_EMPTY_MAPPING = re.compile(_ENV_NAME + r"""\1[ \t]*:[ \t]*(?:""|'')""" + _ENV_COMMENT)
+_EMPTY_LIST = re.compile(_ENV_NAME + r"=\1" + _ENV_COMMENT)
 _WORD = re.compile(r"[\w.-]+")
 
 
@@ -929,7 +1017,7 @@ def _written_empty(texts):
         for line in unescaped(text).split("\n"):
             if line.lstrip(" \t").startswith("#"):
                 continue
-            found = _EMPTY.fullmatch(line)
+            found = _EMPTY_MAPPING.fullmatch(line) or _EMPTY_LIST.fullmatch(line)
             if found:
                 empty.add(found.group(2))
             else:
@@ -965,7 +1053,7 @@ def reads(texts, raw=None, merged=()):
 # What the seeder itself gives the seed files of an environment, with no value of the seed service's own: seeder/lab_seeder/common.py
 # PROVIDED, which a test keeps equal
 PROVIDED = ("ENV_ID", "ENV_NAME")
-SEED_VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")   # the seeder's own (seeder/lab_seeder/common.py)
+SEED_VARIABLE = re.compile(r"\$(\$)?\{([A-Za-z_]\w*)(?::-([^}]*))?\}", flags=re.ASCII)   # the seeder's own (seeder/lab_seeder/common.py)
 
 
 def seed_reads(texts):
@@ -1039,22 +1127,30 @@ def add_reason(verdict, code, line):
                 codes=list(dict.fromkeys([*verdict["codes"], code])))
 
 
+def _merge_core_surface(core, entries):
+    for entry in entries:
+        service = entry["service"]
+        if service in core:
+            seen = core[service]
+            seen["keys"] = sorted(set(seen["keys"]) | set(entry["keys"]))
+        else:
+            core[service] = dict(entry, keys=list(entry["keys"]))
+
+
 def sum_surfaces(surfaces):
     """The surface of several units as one: the preview of a catalog, the start of an item and the units it brings. Lists
     are united in a stable order; the seed is custom when any is."""
     total, seeds = empty_surface(), [s["seed"] for s in surfaces if s.get("seed")]
+    core = {}
     for surface in surfaces:
         for key in ("reads", "plugins", "ports"):
             total[key] = sorted(set(total[key]) | set(surface.get(key) or ()))
         total["builds"] += [b for b in surface.get("builds") or () if b not in total["builds"]]
         total["uses_machine"] += [u for u in surface.get("uses_machine") or () if u not in total["uses_machine"]]
-        for entry in surface.get("core") or ():
-            seen = next((c for c in total["core"] if c["service"] == entry["service"]), None)
-            if seen:
-                seen["keys"] = sorted(set(seen["keys"]) | set(entry["keys"]))
-            else:
-                total["core"].append(dict(entry, keys=list(entry["keys"])))
-    total["seed"] = "custom" if "custom" in seeds else ("official" if seeds else None)
+        _merge_core_surface(core, surface.get("core") or ())
+    total["core"] = list(core.values())
+    if seeds:
+        total["seed"] = "custom" if "custom" in seeds else "official"
     return total
 
 
@@ -1095,7 +1191,7 @@ def _runs_seeder(service, seeder, base, images, resolve):
             or service.get("configs") or service.get("secrets"):
         return False
     if any(volume.get("target") not in SEED_MOUNTS for volume in _volumes(service)) \
-            or any(LOADER_VARIABLE.match(name) for name in _seed_environment(service)):
+            or any(_loader_variable(name) for name in _seed_environment(service)):
         return False
     build = service.get("build")
     if build is None:
@@ -1242,28 +1338,43 @@ class _Run:
 
     def mounts(self, name, service):
         """T10 to T14 on what a service mounts."""
-        roots, core_volumes = self.roots, as_dict(self.core.get("volumes"))
+        core_volumes = as_dict(self.core.get("volumes"))
         if service.get("volumes_from"):
             self.say("T13")
         for volume in _volumes(service):
-            kind, source = volume.get("type"), volume.get("source")
-            if kind not in MOUNT_TYPES or kind == "bind" and not source:   # default-deny: a mount it cannot place is no mount
-                self.odd.append("volumes.type" if kind not in MOUNT_TYPES else "volumes.source")
-            elif kind == "npipe" or kind == "bind" and _is_socket(source, self.resolve):
+            self._mount(name, volume, core_volumes)
+
+    def _mount(self, name, volume, core_volumes):
+        kind, source = volume.get("type"), volume.get("source")
+        if kind not in MOUNT_TYPES:
+            self.odd.append("volumes.type")
+            return
+        if kind == "bind":
+            if not source:
+                self.odd.append("volumes.source")   # the policy must be able to locate a bind mount
+            elif _is_socket(source, self.resolve):
                 self.hit(name, "T10")
-            elif kind == "volume" and source in core_volumes:   # the core's data, mounted under a name of its own
-                self.say("T14")
-            elif kind == "bind" and source:
-                path = self.resolve(source)
-                if not _allowed(path, roots):
-                    if any(_beside(path, one) for one in roots["machine"]):
-                        self.say("T11")   # the Lab's own files, or a folder that holds them: no declaration allows it
-                    else:
-                        self.hit(name, "T11")
-                elif not _true(volume.get("read_only")) and (
-                        paths.under(path, roots["unit"]) and not (paths.under(path, roots["state"]) or paths.under(path, roots["secrets"]))
-                        or any(paths.under(path, folder) for folder in roots["closure"])):
-                    self.say("T12")
+            else:
+                self._bind_mount(name, volume, self.resolve(source))
+        elif kind == "npipe":
+            self.hit(name, "T10")
+        elif kind == "volume" and source in core_volumes:
+            self.say("T14")
+
+    def _bind_mount(self, name, volume, path):
+        roots = self.roots
+        if not _allowed(path, roots):
+            if any(_beside(path, one) for one in roots["machine"]):
+                self.say("T11")   # the Lab's own files, or a folder that holds them: no declaration allows it
+            else:
+                self.hit(name, "T11")
+            return
+        if _true(volume.get("read_only")):
+            return
+        in_unit = paths.under(path, roots["unit"])
+        in_writable = paths.under(path, roots["state"]) or paths.under(path, roots["secrets"])
+        if in_unit and not in_writable or any(paths.under(path, folder) for folder in roots["closure"]):
+            self.say("T12")
 
     def attachments(self, service):
         """T15 on the networks a service joins, and on the network of a service of the platform that it takes as its own."""
@@ -1290,25 +1401,28 @@ class _Run:
             self.say("T18", 2)
             return
         build = {"context": build} if isinstance(build, str) else build
-        context, roots = str(build.get("context") or ""), self.roots
-        seeder = roots["seeder"]
-        if context and not posixpath.isabs(context):   # Compose gives a local context as an absolute path
-            if not pinned(context):
-                self.say("T18", 1)
-        else:
-            path = self.resolve(context, roots["unit"]) if context else roots["unit"]
-            from_seeder = bool(seeder) and path == seeder
-            dockerfile = build.get("dockerfile")
-            if not (paths.under(path, roots["unit"]) or from_seeder):
-                self.say("T18", 0)
-            if isinstance(dockerfile, str) and dockerfile:
-                where = self.resolve(dockerfile, path)
-                if not (paths.under(where, roots["unit"]) or from_seeder and paths.under(where, seeder)):
-                    self.say("T18", 0)
+        self._build_location(build)
         image = _repository(service.get("image"))
         taken = {_repository(as_dict(other).get("image")) for other in as_dict(self.core.get("services")).values()}
         if build_extras(build) or image and image in taken:   # a built image must not take the core's name
             self.say("T18", 2)
+
+    def _build_location(self, build):
+        context = str(build.get("context") or "")
+        if context and not posixpath.isabs(context):   # Compose gives a local context as an absolute path
+            if not pinned(context):
+                self.say("T18", 1)
+            return
+        roots = self.roots
+        path = self.resolve(context, roots["unit"]) if context else roots["unit"]
+        from_seeder = bool(roots["seeder"]) and path == roots["seeder"]
+        if not (paths.under(path, roots["unit"]) or from_seeder):
+            self.say("T18", 0)
+        dockerfile = build.get("dockerfile")
+        if isinstance(dockerfile, str) and dockerfile:
+            where = self.resolve(dockerfile, path)
+            if not (paths.under(where, roots["unit"]) or from_seeder and paths.under(where, roots["seeder"])):
+                self.say("T18", 0)
 
     def top(self):
         """T14 to T16 on what the unit declares at the top of its file: what the core does not declare already."""
@@ -1493,35 +1607,44 @@ class _Run:
             service = self.services[name]
             if service.get("build") is not None:
                 found["builds"].append({"service": name, "source": _clean(_source(service["build"]), SOURCE_CUT)})
-            for port in as_list(service.get("ports")):
-                published = str(as_dict(port).get("published", ""))
-                if published.isdigit():
-                    ports.add(int(published))
-            for volume in _volumes(service):
-                path = self.resolve(volume.get("source")) if volume.get("type") == "bind" else ""
-                plugins.update(posixpath.basename(root) for root in self.roots["plugins"] if paths.under(path, root))
-            if self.hits.get(name):
-                found["uses_machine"].append({
-                    "service": name, "label": self.label(name),
-                    "what": elevations(service, self.roots, self.realpath, context.get("home"), self.members),
-                    "why": _clean(declared[name]) if isinstance(declared.get(name), str) else ""})
+            self._surface_resources(service, ports, plugins)
+            if not self.hits.get(name):
+                continue
+            found["uses_machine"].append({
+                "service": name, "label": self.label(name),
+                "what": elevations(service, self.roots, self.realpath, context.get("home"), self.members),
+                "why": _clean(declared[name]) if isinstance(declared.get(name), str) else ""})
         found["ports"], found["plugins"] = sorted(ports), sorted(plugins)
         found["core"] = [{"service": name, "label": self.label(name), "keys": sorted(added)}
                          for name, added in self.overlaid.items() if added]
+        found["reads"] = self._surface_reads()
+        if self.kind == "playground" and self.seeds():
+            found["seed"] = "official" if self.official() else "custom"
+        return found
+
+    def _surface_resources(self, service, ports, plugins):
+        for port in as_list(service.get("ports")):
+            published = str(as_dict(port).get("published", ""))
+            if published.isdigit():
+                ports.add(int(published))
+        for volume in _volumes(service):
+            path = self.resolve(volume.get("source")) if volume.get("type") == "bind" else ""
+            plugins.update(posixpath.basename(root) for root in self.roots["plugins"] if paths.under(path, root))
+
+    def _surface_reads(self):
+        context, reported = self.context, []
         names = {n for n in as_list(self.unit.get("references")) if isinstance(n, str)}
         if isinstance(context.get("license_variable"), str) and context["license_variable"] in names:
-            found["reads"].append("license")
+            reported.append("license")
         if self.gateway() and declared_ok(context):
-            found["reads"].append("gateway token")
+            reported.append("gateway token")
         if not context.get("listed"):   # a listed catalog's settings are implied by the configuration
             # the shared ones it declares, and a setting of this machine that only its namespace lets it read: T20 passes a name
             # that starts with the namespace, so a catalog named like what the person keeps in .env (openai, gemini) is shown
             mine = f"{env_name(context['ns'])}_" if context.get("ns") else None
-            found["reads"] += sorted(_clean(n, NAME_CUT + 20) for n in names if n in as_list(context.get("shared_settings"))
+            reported += sorted(_clean(n, NAME_CUT + 20) for n in names if n in as_list(context.get("shared_settings"))
                                      or mine and n.startswith(mine) and n in self.env)
-        if self.kind == "playground" and self.seeds():
-            found["seed"] = "official" if self.official() else "custom"
-        return found
+        return reported
 
     def run(self):
         """The verdict."""
@@ -1556,6 +1679,7 @@ def judge(unit, unit_config, core_config, own, overlaid, roots, env, context):
     cannot be read."""
     try:
         return _Run(unit, unit_config, core_config, own, overlaid, roots, env, context).run()
-    except Exception as error:   # noqa: BLE001 hostile input blocks one unit, it never breaks the project
+    # hostile input blocks one unit, it never breaks the project
+    except Exception as error:   # noqa: BLE001
         return verdict([line("T27", last=f"unexpected {type(error).__name__}")], (), None, ["T27"],
                         as_dict(unit).get("name") or "")

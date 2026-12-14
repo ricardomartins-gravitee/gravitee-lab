@@ -31,7 +31,7 @@ let license = "";    // the license saved, as the state last said it: what the r
 function typeWords(plugins) {
   const singular = (word) => word.replace(/ies$/, "y").replace(/s$/, "");
   const types = [...new Set(plugins.map((p) => p.category))];
-  return types.flatMap((c) => [...c.split("-"), c.replace(/-/g, "")]).map(singular);
+  return types.flatMap((c) => [...c.split("-"), c.replaceAll("-", "")]).map(singular);
 }
 
 // "gravitee-policy-rate-limit" shows as "rate-limit", over the full artifact name
@@ -58,11 +58,11 @@ function say(html) {
 // Why what the images of a product bundle is not known: "Bundled plugins unknown", then the server's reason. An image
 // not pulled, with what pulls it; Docker not answering; anything else in the error tone.
 function unknown(answer) {
-  const why = esc(/^Bundled plugins unknown/.test(answer.bundled_error) ? answer.bundled_error
+  const why = esc(String(answer.bundled_error).startsWith("Bundled plugins unknown") ? answer.bundled_error
     : `Bundled plugins unknown: ${answer.bundled_error}`);
   if (answer.pull) {
     return `${why} ${actionButton({ key: "platform", verb: "pull", label: "Pull images",
-      icon: "download", cls: "primary", attrs: `data-busy data-pull data-tip="Pull ${esc(answer.pull)}"` })}`;
+      icon: "download", cls: "primary", attrs: ('data-busy data-pull data-tip="Pull ' + esc(answer.pull) + '"') })}`;
   }
   return store.state && dockerDown() ? why : `<span class="err-text">${why}</span>`;
 }
@@ -83,6 +83,28 @@ function settleApply(id) {
   if (!a?.ok) return;
   for (const [name, c] of a.sent) if (a.changes.get(name) === c) a.changes.delete(name);
   delete applying[id];
+}
+
+async function readInstalled(id) {
+  // When what the images bundle cannot be read (an image not pulled, Docker not answering), the rows would say
+  // "Not installed" of it: the reason shows in their place
+  let read = true;
+  try {
+    const answer = await api(`/api/plugins/installed?product=${id}`);
+    if (answer.bundled_error) {
+      delete installed[id];
+      if (id === product) say(unknown(answer));
+      read = false;
+    } else {
+      installed[id] = answer;
+      settleApply(id);
+    }
+  } catch (err) {
+    delete installed[id];
+    if (id === product) say(`<span class="err-text">${esc(err.message)}</span>`);
+    read = false;
+  }
+  return read;
 }
 
 // Reads the catalog of the product on screen and what it loads, then draws them. Answers whether both were read:
@@ -111,24 +133,7 @@ async function load(force = false) {
   }
   // Until what it loads is read, the rows of the product shown before do not stay under its head
   if (!installed[id] && id === product) say(loading("Loading"));
-  // When what the images bundle cannot be read (an image not pulled, Docker not answering), the rows would say
-  // "Not installed" of it: the reason shows in their place
-  let read = true;
-  try {
-    const answer = await api(`/api/plugins/installed?product=${id}`);
-    if (answer.bundled_error) {
-      delete installed[id];
-      if (id === product) say(unknown(answer));
-      read = false;
-    } else {
-      installed[id] = answer;
-      settleApply(id);
-    }
-  } catch (err) {
-    delete installed[id];
-    if (id === product) say(`<span class="err-text">${esc(err.message)}</span>`);
-    read = false;
-  }
+  const read = await readInstalled(id);
   if (id === product) draw();   // the rows, or the line that says why there are none; Apply follows
   return read;
 }
@@ -194,7 +199,8 @@ function stateOf(r) {
 function stateCell(r) {
   const [tone, word, note] = stateOf(r), licensed = !changes.has(r.name) && installed[product].licensed?.[r.name];
   const under = licensed ? noteBadge(licensed) : noteHtml({ note });
-  return `<div class="list-state">${word ? `<span class="pill ${tone}">${word}</span>` : ""}${under}</div>`;
+  const state = word ? `<span class="pill ${tone}">${word}</span>` : "";
+  return `<div class="list-state">${state}${under}</div>`;
 }
 
 // The version that runs, or will once applied: "" means the bundled one, or none
@@ -206,7 +212,12 @@ function chosenVersion(r) {
 
 // The field stays on a removal: choosing the version again undoes it
 function versionCell(r) {
-  if (!r.path) return `<span class="field-text">${r.ext ? esc(r.ext.version) : r.bundled ? esc(bundledVersions(r).join(", ")) : "Not in the catalog"}</span>`;
+  if (!r.path) {
+    let installedVersion = "Not in the catalog";
+    if (r.ext) installedVersion = esc(r.ext.version);
+    else if (r.bundled) installedVersion = esc(bundledVersions(r).join(", "));
+    return `<span class="field-text">${installedVersion}</span>`;
+  }
   const shown = chosenVersion(r) || (r.bundled ? bundledVersions(r).join(", ") : "");
   return `<button class="combo-btn ${changes.has(r.name) ? "changed" : ""}" data-version-for="${esc(r.name)}">
     <span class="value ${shown ? "" : "placeholder"}">${esc(shown || "Choose a version")}</span>${icon("chevron")}</button>`;
@@ -239,7 +250,11 @@ function versionSource(r) {
 
 const featureOf = (r) => installed[product]?.features?.[r.name];
 // How a plugin is installed, in the words of its row: added (an ignored one too), bundled, or not installed
-const installedAs = (r) => (r.ext ? "added" : r.bundled ? "bundled" : "none");
+const installedAs = (r) => {
+  if (r.ext) return "added";
+  if (r.bundled) return "bundled";
+  return "none";
+};
 
 function row(r) {
   const lock = lockReason(r);
@@ -283,14 +298,18 @@ const drafted = (list) => [...list].filter(([name, c]) => !sent(list, name, c));
 function drawActions() {
   const wait = store.wait(), known = !!installed[product], mine = drafted(changes);
   const ready = mine.length && mine.every(([, c]) => c.type === "remove" || c.version);
-  const why = wait || (!mine.length ? "No changes" : !ready ? "Choose a version"
-    : !known ? "Installed plugins unknown" : "");
+  let why = wait || "";
+  if (!why) {
+    if (!mine.length) why = "No changes";
+    else if (!ready) why = "Choose a version";
+    else if (!known) why = "Installed plugins unknown";
+  }
   $("#plugin-unsaved").hidden = !mine.length;
   setOff($("#plugin-discard"), !mine.length, "No changes");
   setHTML($("#plugin-refresh-slot"), actionButton({ key: `catalog:${product}`, verb: "refresh", label: "Refresh",
     icon: "restart", attrs: 'id="plugin-refresh" data-tip="Read the list again"' }));
   setHTML($("#plugin-apply-slot"), actionButton({ key: `plugins:${product}`, verb: "apply", label: "Apply", icon: "apply", cls: "primary",
-    attrs: `id="plugin-apply" ${why ? `aria-disabled="true" data-why="${esc(why)}"` : ""}` }));
+    attrs: `id="plugin-apply" ${why ? 'aria-disabled="true" data-why="' + esc(why) + '"' : ""}` }));
   paintActions($("#plugin-actions"));
 }
 
@@ -358,11 +377,14 @@ function effects() {
   const { ext, services, bundled } = installed[product], mine = drafted(changes);
   const named = (type) => mine.filter(([, c]) => c.type === type).map(([name, c]) => {
     const from = ext[name]?.version;
-    return type === "remove" ? `${pretty(name)} ${from || ""}` : `${pretty(name)} ${from ? `${from} → ` : ""}${c.version}`;
+    const label = pretty(name);
+    if (type === "remove") return `${label} ${from || ""}`;
+    const change = from ? `${from} → ` : "";
+    return `${label} ${change}${c.version}`;
   });
-  const gone = mine.filter(([name, c]) => c.type === "remove" && !bundled[name]).map(([name]) => name);
+  const gone = new Set(mine.filter(([name, c]) => c.type === "remove" && !bundled[name]).map(([name]) => name));
   const needing = store.state.playgrounds.filter((p) => p.on
-    && (p.requires.plugins?.[product] || []).some((name) => gone.includes(name)));
+    && (p.requires.plugins?.[product] || []).some((name) => gone.has(name)));
   const group = store.state.platform.groups.find((g) => g.product === product);
   const runs = services.some((s) => store.service(s)?.state.running);
   return [

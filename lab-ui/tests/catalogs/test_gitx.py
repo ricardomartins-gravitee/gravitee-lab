@@ -347,6 +347,18 @@ class Environment(Case):
         self.patch(gitx, "PROTOCOLS", "https:ssh:file")
         self.assertEqual(gitx.environment()["GIT_ALLOW_PROTOCOL"], "https:ssh:file")
 
+    def test_local_http_connections_do_not_follow_redirects_or_use_an_ambient_proxy(self):
+        a = gitx.parse_address("http://localhost:3000/a/b.git")
+        with mock.patch.dict(os.environ, self.PASSED, clear=True):
+            options, _, local = gitx._prepare("git", ["ls-remote", a.url], "/tmp", gitx.address_env(a))
+            normal, _, remote = gitx._prepare("git", ["ls-remote", GITHUB], "/tmp", {})
+        self.assertIn("http.followRedirects=false", options)
+        self.assertIn("http.proxy=", options)
+        self.assertEqual((local["NO_PROXY"], local["no_proxy"]), ("*", "*"))
+        self.assertNotIn("http.followRedirects=false", normal)
+        self.assertEqual(remote["HTTPS_PROXY"], self.PASSED["HTTPS_PROXY"])
+        self.assertEqual(remote["NO_PROXY"], self.PASSED["NO_PROXY"])
+
     def test_an_http_loopback_address_adds_http_to_the_protocols_of_its_commands_alone(self):
         self.assertEqual(gitx.address_env(gitx.parse_address("http://localhost:3000/a/b.git")),
                          {"GIT_ALLOW_PROTOCOL": "https:ssh:http"})
@@ -432,10 +444,18 @@ class Running(Case):
             started.append(process)
             return process
 
+        actual_signal, signaled = os.killpg, []
+
+        def signal_child(pid, number):
+            child = next(process for process in started if process.pid == pid)
+            signaled.append(number)
+            self.assertIsNone(child.returncode, "the process group is signaled before its leader is reaped")
+            actual_signal(pid, number)
+
         def refuse(text):
             raise KeyboardInterrupt()
         before = set(os.listdir("/dev/fd"))
-        with mock.patch.object(gitx.subprocess, "Popen", watch):
+        with mock.patch.object(gitx.subprocess, "Popen", watch), mock.patch.object(gitx.os, "killpg", signal_child):
             gitfixture.fake_git(self, "echo out; echo err >&2")
             gitx.run(["x"])
             gitx.run(["x"], input=b"in")
@@ -450,6 +470,7 @@ class Running(Case):
             gitfixture.fake_git(self, "echo go >&2; sleep 60")
             with self.assertRaises(KeyboardInterrupt):
                 gitx.stream(["x"], stall=30, cap=60, on_stderr=refuse)
+        self.assertIn(signal.SIGKILL, signaled)
         self.assertEqual(len(started), 7)
         self.assertTrue(all(process.returncode is not None for process in started), "every process was waited for")
         self.assertEqual(set(os.listdir("/dev/fd")) - before, set())
