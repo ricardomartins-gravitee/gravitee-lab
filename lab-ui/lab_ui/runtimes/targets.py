@@ -6,6 +6,7 @@ from threading import Lock
 from uuid import uuid4
 
 from ..paths import LAB_DIR, ROOT, NotFound, utc, write_record
+from .docker import remote_contexts
 from .model import Target, name
 from .providers import PROVIDERS
 
@@ -27,7 +28,10 @@ def _read():
 
 
 def _display(row):
-    return {key: row[key] for key in ("id", "name", "provider", "context", "namespace", "check")}
+    view = {key: row[key] for key in ("id", "name", "provider", "context", "namespace", "check")}
+    if row.get("remote") is True:
+        view["remote"] = True
+    return view
 
 
 def listing():
@@ -55,7 +59,7 @@ def _target(body):
     if context.startswith("-"):
         raise ValueError("Enter a valid context")
     if provider == "docker":
-        return Target(provider, context)
+        return Target(provider, context, remote=body.get("remote") is True)
     path = Path(_field(body, "kubeconfig", "kubeconfig path", 4096)).expanduser()
     if not path.is_absolute():
         raise ValueError("Enter an absolute kubeconfig path")
@@ -70,6 +74,8 @@ def _target(body):
 def add(body):
     label = _field(body, "name", "target name", 80)
     target = _target(body)
+    if target.remote and target.context not in remote_contexts():
+        raise ValueError("Choose an existing SSH Docker context")
     with LOCK:
         rows = _read()
         if any(row["name"].casefold() == label.casefold() for row in rows.values()):
@@ -77,15 +83,21 @@ def add(body):
         key = uuid4().hex
         rows[key] = row = {"id": key, "name": label, "provider": target.provider, "context": target.context,
                            "kubeconfig": target.kubeconfig, "namespace": target.namespace, "check": None}
+        if target.remote:
+            row["remote"] = True
         write_record(ROOT / FILE, rows, mode=0o600)
     return _display(row)
 
 
-def test_connection(key):
+def get(key):
     rows = _read()
     if not isinstance(key, str) or key not in rows:
         raise NotFound("No such runtime target")
-    target = _target(rows[key])
+    return _target(rows[key])
+
+
+def test_connection(key):
+    target = get(key)
     provider = PROVIDERS[target.provider]
     try:
         provider.check_connection(target)

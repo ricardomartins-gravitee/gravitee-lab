@@ -18,6 +18,7 @@ class Target:
     context: str
     kubeconfig: str = ""
     namespace: str = ""
+    remote: bool = False
 
 
 @dataclass
@@ -29,6 +30,8 @@ class Plan:
     identity: dict
     directory: str
     payload: object
+    playground: str = ""
+    target_id: str = ""
 
 
 class Provider(Protocol):

@@ -1,23 +1,19 @@
 """The opt-in runtime command, with private deployment records and explicit removal previews."""
 
 import argparse
-from dataclasses import asdict
-import fcntl
-import hashlib
 import json
 from pathlib import Path
-import re
 import sys
 import uuid
 
-from ..paths import ROOT, write_atomic
-from .model import Plan, Target
+from . import deployments
+from .model import Target
 from .providers import PROVIDERS
 
 
 def _args(argv):
     parser = argparse.ArgumentParser(prog="gravitee-lab runtime", description="Run an explicit bundle on a managed runtime target")
-    parser.add_argument("--state-dir", type=Path, default=ROOT / ".lab" / "deployments")
+    parser.add_argument("--state-dir", type=Path, default=deployments.STATE)
     actions = parser.add_subparsers(dest="action", required=True)
     for action in ("probe", "plan"):
         p = actions.add_parser(action)
@@ -40,10 +36,6 @@ def _args(argv):
     return parser.parse_args(argv)
 
 
-def _fingerprint(resources):
-    return hashlib.sha256(json.dumps(resources, sort_keys=True).encode()).hexdigest()
-
-
 def _deploy(args):
     action = args.action
     if action in ("probe", "plan"):
@@ -55,23 +47,15 @@ def _deploy(args):
                     "capabilities": provider.capabilities}
         deployment = "gravitee-rt-" + uuid.uuid4().hex[:16]
         plan = provider.plan(target, deployment, args.bundle.resolve(strict=True))
-        write_atomic(args.state_dir / (deployment + ".json"), json.dumps(asdict(plan), ensure_ascii=False), mode=0o600)
+        deployments.save(args.state_dir, plan)
         return {"deployment": deployment, "provider": target.provider, "context": target.context, **provider.preview(plan)}
     key = args.deployment
-    if not re.fullmatch(r"gravitee-rt-[0-9a-f]{16}", key):
-        raise ValueError("Choose a runtime deployment ID")
-    record = args.state_dir / (key + ".json")
-    if not record.is_file() or record.is_symlink():
-        raise ValueError("There is no saved plan for this deployment")
-    data = json.loads(record.read_text(encoding="utf-8"))
-    data["target"] = Target(**data["target"])
-    plan = Plan(**data)
-    if plan.id != key:
-        raise ValueError("The deployment does not match its record")
+    plan = deployments.read(args.state_dir, key)
+    record = deployments.record(args.state_dir, key)
     provider = PROVIDERS[plan.target.provider]
     if action == "remove":
         resources = provider.inspect(plan)["removes"]
-        fingerprint = _fingerprint([key, plan.identity, resources])
+        fingerprint = deployments.fingerprint(plan, resources)
         if args.confirm is None:
             return {"deployment": key, "removes": resources, "confirm": fingerprint}
         if args.confirm != fingerprint:
@@ -100,11 +84,7 @@ def main(argv=None):
     try:
         # Serialize mutations, not reads or long-lived port forwards.
         if args.action in ("plan", "start", "stop", "remove"):
-            if args.state_dir.is_symlink():
-                raise ValueError("The runtime record folder cannot be a link")
-            args.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with (args.state_dir / ".lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with deployments.lock(args.state_dir):
                 result = _deploy(args)
         else:
             result = _deploy(args)

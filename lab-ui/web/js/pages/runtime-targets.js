@@ -8,7 +8,7 @@ const URL = "/api/runtime-targets";
 const input = (name, size, placeholder = "") => `<div class="search"><input id="target-${name}" maxlength="${size}"
   placeholder="${placeholder}" spellcheck="false" autocapitalize="off" required></div>`;
 
-let page, addButton, load, error = "", data;
+let page, addButton, load, error = "", data, dockerContexts = [];
 const testing = new Set();
 const get = (name) => $(`#target-${name}`);
 const providerName = (id) => data.providers.find((provider) => provider.id === id)?.name || id;
@@ -41,10 +41,11 @@ function draw() {
       : `<div class="empty" role="status">${loading("Reading runtime targets")}</div>`);
     return;
   }
-  setHTML(targets, data.targets.length ? `<div class="table-wrap"><table class="table" aria-labelledby="runtime-targets-title">
+  setHTML(targets, `<div class="table-wrap"><table class="table" aria-labelledby="runtime-targets-title">
     <thead><tr><th scope="col">Name</th><th scope="col">Provider</th><th scope="col">Context</th>
     <th scope="col">Last check</th><th scope="col">Actions</th></tr></thead>
-    <tbody>${data.targets.map(targetRow).join("")}</tbody></table></div>` : '<div class="empty">No runtime targets yet</div>');
+    <tbody><tr><td><strong>This machine</strong></td><td>Docker</td><td>Automatic</td><td></td><td></td></tr>
+    ${data.targets.map(targetRow).join("")}</tbody></table></div>`);
   setHTML($("[data-runtime-providers]", page), `<table class="table" aria-labelledby="runtime-providers-title">
     <thead><tr><th scope="col">Provider</th><th scope="col">Availability</th></tr></thead>
     <tbody>${data.providers.map(({ name }) => `<tr><td><strong>${esc(name)}</strong></td>
@@ -63,10 +64,12 @@ function show() {
 
 function updateFields() {
   const docker = get("provider").value === "docker";
-  for (const key of ["kubeconfig", "namespace"]) {
-    get(key).disabled = docker;
-    get(key).closest(".field").hidden = docker;
+  for (const key of ["kubeconfig", "namespace", "context", "docker-context"]) {
+    const hide = key === "docker-context" ? !docker : docker;
+    get(key).disabled = hide;
+    get(key).closest(".field").hidden = hide;
   }
+  if (docker && !get("name").value) get("name").value = get("docker-context").value;
 }
 
 async function testConnection(button) {
@@ -104,25 +107,46 @@ function init(root) {
   const open = formDialog("add-runtime-target",
     field("target-name", "Name", input("name", 80)) +
     field("target-provider", "Provider", '<select id="target-provider" required></select>') +
+    field("target-docker-context", "SSH Docker context", '<select id="target-docker-context" required></select>') +
     field("target-context", "Context", input("context", 256)) +
     field("target-kubeconfig", "Kubeconfig path", input("kubeconfig", 4096, "~/.kube/config")) +
     field("target-namespace", "Namespace", input("namespace", 63)),
-    { key: "runtime-target:add", verb: "add", label: "Add target" },
-    () => api(URL, Object.fromEntries(["name", "provider", "context", "kubeconfig", "namespace"]
-      .filter((key) => !get(key).disabled).map((key) => [key, get(key).value.trim()]))),
+    { key: "runtime-target:add", verb: "add", label: "Save and test" },
+    async () => {
+      const provider = get("provider").value, name = get("name").value.trim();
+      const connection = provider === "docker" ? { remote: true, context: get("docker-context").value }
+        : Object.fromEntries(["context", "kubeconfig", "namespace"].map((key) => [key, get(key).value.trim()]));
+      const target = await api(URL, { name, provider, ...connection });
+      try { target.check = await api(`/api/runtime-targets/${target.id}/test`, {}); }
+      catch (err) { toast(err.message, true); }
+      return target;
+    },
     (target) => {
       data.targets.push(target);
       data.targets.sort((a, b) => a.name.localeCompare(b.name));
       draw();
       toast("Runtime target added");
-    });
+    }, () => get("provider").value === "docker" && !dockerContexts.length ? "Create an SSH Docker context first" : "");
   get("provider").addEventListener("input", updateFields);
-  addButton.addEventListener("click", () => open("Add runtime target", () => {
-    setHTML(get("provider"), data.providers.map(({ id, name }) => `<option value="${esc(id)}">${esc(name)}</option>`).join(""));
-    get("provider").selectedIndex = 0;
-    for (const key of ["name", "context", "kubeconfig", "namespace"]) get(key).value = "";
-    updateFields();
-  }));
+  get("docker-context").addEventListener("input", updateFields);
+  addButton.addEventListener("click", async () => {
+    if (addButton.disabled) return;
+    addButton.disabled = true;
+    try { ({ contexts: dockerContexts } = await api("/api/runtime-docker-contexts")); }
+    catch { dockerContexts = []; }
+    finally { addButton.disabled = false; }
+    open("Add runtime target", () => {
+      setHTML(get("provider"), data.providers.map(({ id, name }) => `<option value="${esc(id)}">${esc(name)}</option>`).join(""));
+      get("provider").selectedIndex = 0;
+      setHTML(get("docker-context"), dockerContexts.length
+        ? dockerContexts.map((context) => `<option value="${esc(context)}">${esc(context)}</option>`).join("")
+        : '<option value="">No SSH Docker contexts</option>');
+      get("docker-context").selectedIndex = 0;
+      for (const key of ["name", "context", "namespace"]) get(key).value = "";
+      get("kubeconfig").value = "~/.kube/config";
+      updateFields();
+    });
+  });
   root.addEventListener("click", (event) => {
     const button = event.target.closest("[data-test-target]");
     if (button) testConnection(button);

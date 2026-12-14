@@ -1,0 +1,19 @@
+x-gravitee:
+  kind: playground
+  name: Remote Hello
+  category: Other
+  description: A web page served from a file copied to the Docker host
+
+services:
+  remote-hello:
+    image: nginx:${REMOTE_HELLO_VERSION:-1.28-alpine}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9071:80" # Web UI
+    volumes:
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+    labels:
+      io.gravitee.name: Remote Hello
+      io.gravitee.description: Serves a page staged by the Lab
+      io.gravitee.console.remote-hello.name: Remote Hello
+      io.gravitee.console.remote-hello.url: http://127.0.0.1:9071/

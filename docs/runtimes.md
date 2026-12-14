@@ -9,21 +9,44 @@ A provider implements target checks, planning, startup, inspection, logs, stop, 
 capabilities such as Kubernetes port forwarding. The Lab command keeps a resolved plan and the engine or namespace identity.
 It refuses to use a different target if the selected connection is changed or the namespace is replaced after planning.
 Only the built-in Docker and Kubernetes providers are available. Local and remote describe a connection, not a provider.
-Remote file staging, Podman, catalog-managed native manifests and third-party provider loading are outside this milestone.
+Podman, automatic Compose-to-Kubernetes conversion, and third-party provider loading are outside this milestone.
 
-## Add and test a target in the Lab UI
+## Connect to a remote Docker host
 
-Open **Configure > Runtimes** to see the built-in Docker and Kubernetes providers. Choose **Add target**, give the
-connection a name, select its provider, and enter its Docker or Kubernetes context. For Kubernetes, also enter the path
-to a local kubeconfig and the name of an existing namespace. To find context names, run `docker context ls` or
-`kubectl --kubeconfig PATH config get-contexts`. The Lab UI stores the connection details in `.lab/runtime-targets.json`,
-not the credentials in the kubeconfig.
+The Lab uses local Docker automatically for Shared and Sandboxes. To add another host, configure an SSH Docker context
+using a trusted host key and noninteractive SSH authentication. The remote account must be able to use its default Docker
+socket. For example:
 
-Choose **Test connection** beside the saved target to check the local Docker engine and Compose, or to read the selected
-Kubernetes namespace. **Last check** reports that result, not a live health status. Kubernetes connection tests in the Lab
-UI support kubeconfigs without credential plugins. The test creates no workloads and does not change an active context.
+```sh
+docker context create demo-vm --docker host=ssh://demo@demo.example
+```
 
-The page manages connections only. Use the Lab command to deploy an explicit bundle, entering the target settings again.
+Open **Configure > Runtimes**, choose **Add target**, select the SSH Docker context, and choose **Save and test**.
+This does not switch Docker's active context. The Lab rejects an SSH target that points back at a known local engine.
+
+## Run a Compose playground on remote Docker
+
+Open the source playground's **More > Run on…** dialog, select the target, and choose **Start**. Open a running service
+from the same dialog. The Lab publishes each supported port on the remote host's loopback and opens an SSH tunnel from
+your machine when you choose **Open**. **Stop** keeps the deployment and its private volumes. Use **Delete deployment**
+after stopping it to review and remove the remote containers, volumes, networks, and staged files.
+
+This first workflow supports self-contained Compose playgrounds with prebuilt images, default Compose settings, private
+volumes, and HTTP services published on IPv4 loopback. The Lab copies only regular, read-only bind-mounted files inside
+the playground folder, up to 16 MB total, to a private directory on the host. It does not read local `.env` settings
+into the deployment, mount credential files, start the shared Core on the host, or build images there. A playground
+that needs the Core or catalog dependencies still runs through its normal **Start** action.
+
+Try the pilot with the `remote-hello` Compose fixture in `lab-ui/tests/runtimes/fixtures`. Put the fixture folder in a
+test Lab's Personal playgrounds, start it on a test SSH context, and open its HTTP service. The heading on the page
+comes from the copied bind-mounted file. Stop and delete the test deployment from the dialog.
+
+## Add and test a Kubernetes target
+
+Open **Configure > Runtimes**, choose **Add target**, and select Kubernetes. Enter a local kubeconfig path, a context
+from `kubectl --kubeconfig PATH config get-contexts`, and an existing namespace. The Lab stores the connection details
+in `.lab/runtime-targets.json` without copying kubeconfig credentials. The test reads the selected namespace and supports
+kubeconfigs without credential plugins. Use the runtime command to deploy Kubernetes bundles.
 
 ## Plan a deployment
 

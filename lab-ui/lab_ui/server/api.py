@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, urlparse
 from ..library import apps, check, drift, files, layers, machine, model, personal, playgrounds, plugins, project, starred, updates
 from ..docker import compose, images, terminal
 from ..gravitee import core, license, places, platforms, probe
-from . import dashboard, personas, runtimes, stack
+from . import dashboard, personas, remote_playgrounds, runtimes, stack
+from ..runtimes import ssh_docker
 from ..runtimes import targets as runtime_targets
 from .. import paths
 from ..catalogs import contribute, exports, firstrun, gitx, kept, moving, runtime_images, service, standalone, trust
@@ -732,6 +733,7 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", "/favicon.ico", lambda r: r.answer(204)),   # the page carries its own icon
     ("GET", "/api/state", state),
     ("GET", "/api/runtime-targets", lambda r: runtime_targets.listing()),
+    ("GET", "/api/runtime-docker-contexts", lambda r: {"contexts": runtime_targets.remote_contexts()}),
     ("POST", "/api/runtime-targets", lambda r: runtime_targets.add(r.body)),
     ("POST", f"/api/runtime-targets/{ID}/test", lambda r, tid: runtime_targets.test_connection(tid)),
     ("GET", "/api/runtimes", lambda r: runtimes.listing(project.load(), fresh=r.query.get("refresh") == "1",
@@ -745,6 +747,14 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("POST", f"/api/runtimes/{UNIT}/cleanup", lambda r, pid: runtimes.cleanup(pid, r.body)),
     ("POST", f"/api/playgrounds/{UNIT}/runtimes", lambda r, pid: runtimes.create(project.load(), pid, r.body)),
     ("GET", f"/api/playgrounds/{UNIT}/runtimes", lambda r, pid: runtimes.creation_options(project.load(), pid)),
+    ("GET", f"/api/playgrounds/{UNIT}/remote", lambda r, pid: remote_playgrounds.listing(pid)),
+    ("POST", f"/api/playgrounds/{UNIT}/remote", lambda r, pid: remote_playgrounds.start(pid, r.body.get("target"))),
+    ("GET", f"/api/playgrounds/{UNIT}/remote/{ID}", lambda r, pid, key: remote_playgrounds.inspect(pid, key)),
+    ("POST", f"/api/playgrounds/{UNIT}/remote/{ID}/stop", lambda r, pid, key: remote_playgrounds.stop(pid, key)),
+    ("POST", f"/api/playgrounds/{UNIT}/remote/{ID}/remove",
+     lambda r, pid, key: remote_playgrounds.remove(pid, key, r.body.get("confirm"))),
+    ("POST", f"/api/playgrounds/{UNIT}/remote/{ID}/open",
+     lambda r, pid, key: remote_playgrounds.open_port(pid, key, r.body.get("service"), r.body.get("port"))),
     ("GET", "/api/jobs/([a-f0-9]{8})", stream_job),
     ("GET", "/api/logs", stream_logs),
     ("GET", "/api/dashboard", lambda r: dashboard.read(project.load(), refresh=r.query.get("refresh") == "1")),
@@ -1135,7 +1145,7 @@ def _serve(port, browser):
         sys.exit(f"Port {port} is used by another program. Free it, or use another port: UI_PORT={port + 1} "
                  f"{command()} (the UIs of a playground do not show next to the guide on another port)")
     # Once, from the main thread, before it serves: a closed terminal ends what runs
-    compose.stop_on_signals(gitx.stop_running)
+    compose.stop_on_signals(gitx.stop_running, ssh_docker.close_tunnels)
     address(url, "Keep this terminal open: Ctrl+C stops the Lab UI, and the containers keep running.")
     start_up()
     if browser:

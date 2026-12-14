@@ -9,6 +9,7 @@ import { effectsDialog, paintLinks, platformLinks, progressBar, dockerDown, stat
   GAP, applyBadge, TURNS, fileButtons, settingsButton } from "../components/ui.js";
 import { runJob, busy, showOutput, cancelJob, jobTitle } from "../activity/jobs.js";
 import { runtimeActionEntries, independentAction } from "../dialogs/runtimes.js";
+import { runRemote } from "../dialogs/run-remote.js";
 import { runtimeManagerEntry } from "../dialogs/runtime-manager.js";
 import { openFile, openSettings } from "../dialogs/editor.js";
 import { share } from "../dialogs/create.js";
@@ -201,7 +202,7 @@ export const itemEntries = (x) => [exportable(x) && exportEntry(x), x.kind === "
 
 // The menu of a playground's head: those, then Delete for one of this machine
 const menuOf = (x) => x.runtime?.parent ? [runtimeManagerEntry(x), ...runtimeActionEntries(x)]
-  : [runtimeManagerEntry(x), ...(x.runtime?.mode === "independent" ? runtimeActionEntries(x) : []), ...itemEntries(x),
+  : [{ label: "Run on…", ...held(), onSelect: () => runRemote(x) }, runtimeManagerEntry(x), ...(x.runtime?.mode === "independent" ? runtimeActionEntries(x) : []), ...itemEntries(x),
     ...(x.personal ? [{ separator: true }, deleteEntry(x)] : [])].filter(Boolean);
 
 // A file the server made, as base64, saved where the browser saves downloads
