@@ -198,9 +198,6 @@ def _docker():
     """The Docker row, and what Docker says of itself when it answers"""
     title = "Docker"
     if _windows_docker() or compose.run(["docker", "--version"], timeout=10)[0] == 127:
-<<<<<<< HEAD
-        return _docker_missing(title), None
-=======
         if system() == "wsl":
             return _desktop(title), None
         app = docker_app()
@@ -210,62 +207,38 @@ def _docker():
             return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
                           [_action("open-docker", f"Open {app[1]}", True)]), None
         return _check("docker", "error", title, "Docker is not installed", _install_docker()), None
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
     info = _info()
     if info is None and desktop_cli():
         return _desktop(title), None
     if info is None:
-        return _docker_stopped(title), None
-    return _docker_ready(title, info), info
-
-
-def _docker_missing(title):
-    if system() == "wsl":
-        return _desktop(title)
-    app = docker_app()
-    if app:
-        if _opening(app):
-            return _check("docker", "working", title, f"{app[1]} is starting")
-        return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
-                      [_action("open-docker", f"Open {app[1]}", True)])
-    return _check("docker", "error", title, "Docker is not installed", _install_docker())
-
-
-def _docker_stopped(title):
-    app = docker_app()
-    name = app[1] if app else "Docker"
-    if app and _opening(app):
-        return _check("docker", "working", title, f"{name} is starting")
-    if app:
-        actions = [_action("open-docker", f"Open {name}", True)]
-    elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
-        actions = [_action("start-docker", COPY_COMMAND, True, copy="sudo systemctl start docker")]
-    else:
-        actions = []
-    return _check("docker", "error", title, f"{name} is not running", actions)
-
-
-def _docker_ready(title, info):
+        app = docker_app()
+        name = app[1] if app else "Docker"
+        if app and _opening(app):
+            return _check("docker", "working", title, f"{name} is starting"), None
+        if app:
+            actions = [_action("open-docker", f"Open {name}", True)]
+        elif system() in ("linux", "wsl"):   # in WSL without Docker Desktop, Docker Engine runs in the distribution
+            actions = [_action("start-docker", "Copy the command", True, copy="sudo systemctl start docker")]
+        else:
+            actions = []
+        return _check("docker", "error", title, f"{name} is not running", actions), None
     try:
         text = compose.compose_version()
     except compose.ComposeError:
         text = ""
     found = _version(text)
-    engine = "Docker Engine"
-    if DOCKER_DESKTOP in (info["os"] or ""):
-        engine = DOCKER_DESKTOP
-    elif info["os"] == "OrbStack":
-        engine = "OrbStack"
+    engine = ("Docker Desktop" if "Docker Desktop" in (info["os"] or "") else "OrbStack" if info["os"] == "OrbStack"
+              else "Docker Engine")
     if found is None and Path(BREW_COMPOSE).is_file():
         return _check("docker", "error", title, "Compose is installed, and Docker does not find it",
-                      [_action("link-compose", COPY_COMMAND, True, copy=LINK_COMPOSE)])
+                      [_action("link-compose", "Copy the command", True, copy=LINK_COMPOSE)]), info
     if found is None or compose.too_old(text):
         app = docker_app()
         said = f"Compose {_dotted(found)} is too old" if found else "Compose is missing"
         actions = [_action("open-docker", f"Open {app[1]}", True)] if app else \
             [_action("docker-engine", "Update Docker", True, href=DOCKER_ENGINE)]
-        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions)
-    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}")
+        return _check("docker", "error", title, f"{said}: update {engine} to get Compose 5.0 or later", actions), info
+    return _check("docker", "ok", title, f"{engine} {info['engine']}, Compose {_dotted(found)}"), info
 
 
 def _memory(info):
@@ -453,15 +426,6 @@ def _docker_action(action, cli, app):
         _asked["docker"] = time.monotonic()
 
 
-<<<<<<< HEAD
-def start_docker():
-    """Start the local Docker app if it is down. Leave explicit endpoints and WSL reconnects to the user."""
-    app, cli = docker_app(), desktop_cli()
-    if not (app or cli) or os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
-        return
-    if not _windows_docker() and not _local_engine_down(app):
-        return
-=======
 def _engine_of_wsl():
     # Docker Engine installed in the distribution: its docker is a file of its own, where Docker Desktop's is a link
     found = shutil.which("docker") or ""
@@ -486,32 +450,12 @@ def start_docker():
         # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
         if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
             return
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
     if app and not _opening(app):
         _docker_action("open-docker", cli, app)
     elif cli and not _waiting("docker") and _desktop_status(cli) == "stopped":
         _docker_action("start-desktop", cli, app)
 
 
-<<<<<<< HEAD
-
-def _local_engine_down(app):
-    try:
-        compose.docker_info()
-        return False
-    except compose.ComposeError as error:
-        if "permission denied" in str(error).lower():
-            return False
-    rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
-    local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
-    # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
-    if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
-        return False
-    return True
-
-
-=======
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 def start_docker_background():
     """Let the UI serve its machine checks while Docker is starting."""
     def start():

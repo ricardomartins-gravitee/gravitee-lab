@@ -5,11 +5,6 @@ from .aim_catalog import unmet_need
 from .common import SeedError, adopted, created, files, forget, load, log, making, owned, record
 from .gamma import CATALOG, Gamma
 
-<<<<<<< HEAD
-GUARDRAILS_PATH = "/guardrails"
-
-=======
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 SECTION = "aim-guardrails"
 FOLDERS = ("aim/guardrails",)
 GAMMA = ("aim",)
@@ -86,28 +81,6 @@ def specs(quiet=True):
                 log(SECTION, f"Skipped {spec['name']}: {need} is not set")
             continue
         body, proxies = definition(spec, path.name)
-<<<<<<< HEAD
-        if body["name"] in found:
-            raise SeedError(f"{path.name}: another guardrail has the name '{body['name']}'")
-        found[body["name"]] = (path, body, proxies)
-    return found.values()
-
-
-def _api_export_types():
-    apis = {}
-    for path in files("apim", "apis", suffixes=(".json",)):
-        export = load(path)
-        if not isinstance(export, dict) or not isinstance(export.get("api"), dict):
-            raise SeedError(f"{path.name}: an API export needs an api object")
-        api = export["api"]
-        name = api.get("name", path.name)
-        if not name_of(name):
-            raise SeedError(f"{path.name}: an API export needs a text name")
-        apis.setdefault(name, []).append(api.get("type"))
-    return apis
-
-
-=======
         # The platform takes two names that differ only in case for one
         if body["name"].casefold() in found:
             raise SeedError(f"{path.name}: another guardrail has the name '{body['name']}'")
@@ -115,7 +88,6 @@ def _api_export_types():
     return found.values()
 
 
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 def check():
     """Resolve proxy names from the same API exports APIM will seed, before any module writes."""
     wanted = specs()
@@ -123,9 +95,6 @@ def check():
         return
     if versions.variant("secure-guardrails") != "served":
         raise SeedError(f"Guardrails need {versions.where('secure-guardrails', 'served')}")
-<<<<<<< HEAD
-    apis = _api_export_types() if any(proxies for _, _, proxies in wanted) else {}
-=======
     apis = {}
     if any(proxies for _, _, proxies in wanted):
         for path in files("apim", "apis", suffixes=(".json",)):
@@ -137,25 +106,12 @@ def check():
             if not name_of(name):
                 raise SeedError(f"{path.name}: an API export needs a text name")
             apis.setdefault(name, []).append(api.get("type"))
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
     for path, _, proxies in wanted:
         for name in proxies:
             if apis.get(name) != ["LLM_PROXY"]:
                 raise SeedError(f"{path.name}: '{name}' must name one LLM proxy export in seed/apim/apis")
 
 
-<<<<<<< HEAD
-def active():
-    return bool(specs())
-
-
-def preflight():
-    if active():
-        Guardrails().connect()
-
-
-=======
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 def differs(found, body):
     policies = [{key: policy.get(key, default) for key, default in
                  (("name", None), ("policy", None), ("enabled", True), ("configuration", {}))}
@@ -167,22 +123,10 @@ def api_ids():
     return {row["name"]: row["id"] for row in owned(created(), "apim", ("api",)) if not row.get("env")}
 
 
-<<<<<<< HEAD
-def attachments(entry, imported):
-    """A record from the earlier seeder only held desired names. Inspect all its APIs once to find attachments it missed."""
-    return set(entry.get("attachments", imported.values()))
-
-
-def save(entry, ids, pending):
-    if "attachments" not in entry or set(entry["attachments"]) != ids or entry.get("deployPending") != pending:
-        entry.update(attachments=sorted(ids), deployPending=pending)
-        record(SECTION, KIND, LABEL, entry["name"], entry["id"], attachments=entry["attachments"], deployPending=pending)
-=======
 def save(entry, ids):
     if "attachments" not in entry or set(entry["attachments"]) != ids:
         entry.update(attachments=sorted(ids))
         record(SECTION, KIND, LABEL, entry["name"], entry["id"], attachments=entry["attachments"])
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 
 
 def revision(answer):
@@ -202,21 +146,12 @@ class Guardrails:
         self.aim = self.g.aim
 
     def connect(self):
-<<<<<<< HEAD
-        self.g.connect(SECTION, lambda: self.api.get(GUARDRAILS_PATH, params={"perPage": 1}, what="List guardrails"),
-                       "Guardrails")
-
-    def find(self, name):
-        live = self.api.rows(GUARDRAILS_PATH, CATALOG)
-        named = [row for row in live if row.get("name") == name]
-=======
         self.g.connect(SECTION, lambda: self.api.get("/guardrails", params={"perPage": 1}, what="List guardrails"),
                        "Guardrails")
 
     def find(self, name):
         live = self.api.rows("/guardrails", CATALOG)
         named = [row for row in live if str(row.get("name", "")).casefold() == name.casefold()]
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
         mine = owned(created(), SECTION, ORDER)
         found = next((entry for entry in mine if entry["name"] == name and
                       any(row["id"] == entry["id"] for row in live)), None)
@@ -232,20 +167,11 @@ class Guardrails:
 
     def create(self, body):
         name = body["name"]
-<<<<<<< HEAD
-        with making(SECTION, KIND, LABEL, name, missing=True, attachments=[], deployPending=True):
-            made = self.api.post(GUARDRAILS_PATH, json={key: value for key, value in body.items() if key != "policies"},
-                                 what=f"Create guardrail '{name}'").json()
-            record(SECTION, KIND, LABEL, name, made["id"], attachments=[], deployPending=True)
-        log(SECTION, f"✓ Guardrail created: {name}")
-        return {"name": name, "id": made["id"], "attachments": [], "deployPending": True}
-=======
         with making(SECTION, KIND, LABEL, name, missing=True, attachments=[]):
             made = self.api.post("/guardrails", json=body, what=f"Create guardrail '{name}'").json()
             record(SECTION, KIND, LABEL, name, made["id"], attachments=[])
         log(SECTION, f"✓ Guardrail created: {name}")
         return {"name": name, "id": made["id"], "attachments": []}
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 
     def set_attachment(self, proxy, guardrail, phase=None):
         """Set the guardrail's phase on this proxy, preserving the order of all other entries."""
@@ -266,31 +192,13 @@ class Guardrails:
         if after != before:
             self.aim.put(path, json=after, expect=(200, 202, 204, 404) if phase is None else (200, 202, 204), what=what)
 
-<<<<<<< HEAD
-    def apply(self, body, desired, imported):
-=======
     def apply(self, body, desired):
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
         name = body["name"]
         entry = self.find(name) or self.create(body)
         guardrail = entry["id"]
         path = f"/guardrails/{guardrail}"
         held = self.api.get(path, what=f"Read guardrail '{name}'")
         live = held.json()
-<<<<<<< HEAD
-        attached = attachments(entry, imported)
-        pending = entry.get("deployPending", False)
-        # Remember every candidate before a write so a lost reply cannot hide an attachment from removal.
-        save(entry, attached | desired, pending)
-        changed = differs(live, body)
-        if changed:
-            save(entry, attached | desired, True)
-            self.api.put(path, json=body, headers={"If-Match": revision(held)}, what=f"Write guardrail '{name}'")
-        if changed or pending or live.get("lifecycleState") == "UNDEPLOYED":
-            self.api.post(f"{path}/_deploy", what=f"Deploy guardrail '{name}'")
-            log(SECTION, f"✓ Guardrail deployed: {name}")
-            save(entry, attached | desired, False)
-=======
         attached = set(entry.get("attachments", ()))
         # Remember every candidate before a write so a lost reply cannot hide an attachment from removal.
         save(entry, attached | desired)
@@ -301,26 +209,10 @@ class Guardrails:
         if changed or live.get("lifecycleState") != "DEPLOYED":
             self.api.post(f"{path}/_deploy", what=f"Deploy guardrail '{name}'")
             log(SECTION, f"✓ Guardrail deployed: {name}")
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
         for proxy in sorted(attached - desired):
             self.set_attachment(proxy, guardrail)
         for proxy in sorted(desired):
             self.set_attachment(proxy, guardrail, body["phase"].lower())
-<<<<<<< HEAD
-        save(entry, desired, False)
-
-    def delete(self, entry, imported):
-        guardrail, name = entry["id"], entry["name"]
-        for proxy in sorted(attachments(entry, imported)):
-            self.set_attachment(proxy, guardrail)
-        path = f"/guardrails/{guardrail}"
-        answer = self.api.get(path, expect=(200, 404), what=f"Read guardrail '{name}'")
-        if answer.status_code != 404 and answer.json().get("lifecycleState") != "UNDEPLOYED":
-            self.api.post(f"{path}/_undeploy", expect=(200, 202, 204, 404), what=f"Undeploy guardrail '{name}'")
-            answer = self.api.get(path, expect=(200, 404), what=f"Read guardrail '{name}'")
-        if answer.status_code != 404:
-            self.api.delete(path, headers={"If-Match": revision(answer)}, what=f"Delete guardrail '{name}'")
-=======
         save(entry, desired)
 
     def delete(self, entry):
@@ -334,7 +226,6 @@ class Guardrails:
             if answer.json().get("lifecycleState") != "UNDEPLOYED":
                 self.api.post(f"{path}/_undeploy", expect=(200, 202, 204, 404), what=f"Undeploy guardrail '{name}'")
             self.api.delete(path, what=f"Delete guardrail '{name}'")
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
         forget(entry)
         log(SECTION, f"✓ Deleted guardrail '{name}'")
 
@@ -351,14 +242,9 @@ def seed():
                 raise SeedError(f"{path.name}: the LLM proxy '{name}' has no record from this seed")
         checked.append((body, {imported[name] for name in names}))
     guardrails = Guardrails()
-<<<<<<< HEAD
-    for body, desired in checked:
-        guardrails.apply(body, desired, imported)
-=======
     guardrails.connect()
     for body, desired in checked:
         guardrails.apply(body, desired)
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
 
 
 def remove(records):
@@ -367,11 +253,5 @@ def remove(records):
         return
     guardrails = Guardrails()
     guardrails.connect()
-<<<<<<< HEAD
-    imported = api_ids()
-    for entry in mine:
-        guardrails.delete(entry, imported)
-=======
     for entry in mine:
         guardrails.delete(entry)
->>>>>>> refs/sync-upstream/v1.27.12^{commit}
