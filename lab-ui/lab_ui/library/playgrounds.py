@@ -373,10 +373,10 @@ def _image_checks(project, playground):
             yield dict(_line(name, "warn", f"{word}: {tag}"), help=_tested_help(untested.pop(key), verdict), variable=key)
         else:
             yield dict(_line(name, "ok", tag), variable=key)
-    yield from _untested_images(untested, found)
+    yield from _untested_images(untested, found, word, verdict)
 
 
-def _untested_images(untested, found):
+def _untested_images(untested, found, word, verdict):
     for key, one in untested.items():   # an image it was tested with that it does not ask for a minimum of
         component = found.get(key)
         if component:

@@ -1125,7 +1125,8 @@ class Upgrading(Case):
         self.assertEqual(text.split("\n")[0], f"Acme Hub is on standard 7. This Lab has standard {LEVEL}.")
         self.assertIn("\nWhat is new in standard 8\n  The catalog's own runs on main", text)
         self.assertTrue(text.endswith(f"\nWill change\n  add      {COVERAGE_ACTION}\n  add      {SONAR_WORKFLOW}\n"
-                                      "  update   .github/standard.json\n  update   .github/workflows/ci.yml"), text)
+                                      "  update   .github/standard.json\n  update   .github/workflows/ci.yml\n"
+                                      "  update   .github/workflows/versions.yml"), text)
         self.assertNotIn("Nothing to upgrade", text)
 
     def test_a_pending_plan_without_write_exits_1_and_says_nothing_was_written(self):
