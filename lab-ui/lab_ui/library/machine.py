@@ -2,10 +2,11 @@
 or later, the memory Docker has, the free disk where Docker keeps its images, the ports the platform publishes, and Git 2.25
 or later for the catalogs. The page asks again every few seconds while it shows them, so that a line turns right by itself
 once it is fixed. A fix is a link to open, a command to copy, or, on a Mac and in WSL, Docker Desktop to start, which is run
-here.
+here. When the Lab UI starts, it starts that app itself if Docker is down.
 
     report()        {checks: [{id, state, title, detail, actions}], ready}
     act(id)         runs a fix that runs here; CatalogError `machine_action` (400) for any other
+    start_docker_background()   at the Lab UI's start, starts Docker where start_docker() says, without waiting for it
 
 A state is ok, warn (the lab starts, with a risk), error (it does not), working (a fix is on its way) or idle (known once
 Docker runs). An action is {id, label, primary} and, for a link, `href`; for a command to copy, `copy`."""
@@ -197,7 +198,19 @@ def _docker():
     """The Docker row, and what Docker says of itself when it answers"""
     title = "Docker"
     if _windows_docker() or compose.run(["docker", "--version"], timeout=10)[0] == 127:
+<<<<<<< HEAD
         return _docker_missing(title), None
+=======
+        if system() == "wsl":
+            return _desktop(title), None
+        app = docker_app()
+        if app:
+            if _opening(app):
+                return _check("docker", "working", title, f"{app[1]} is starting"), None
+            return _check("docker", "error", title, f"{app[1]} is installed and has not been started yet",
+                          [_action("open-docker", f"Open {app[1]}", True)]), None
+        return _check("docker", "error", title, "Docker is not installed", _install_docker()), None
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
     info = _info()
     if info is None and desktop_cli():
         return _desktop(title), None
@@ -440,6 +453,7 @@ def _docker_action(action, cli, app):
         _asked["docker"] = time.monotonic()
 
 
+<<<<<<< HEAD
 def start_docker():
     """Start the local Docker app if it is down. Leave explicit endpoints and WSL reconnects to the user."""
     app, cli = docker_app(), desktop_cli()
@@ -447,12 +461,39 @@ def start_docker():
         return
     if not _windows_docker() and not _local_engine_down(app):
         return
+=======
+def _engine_of_wsl():
+    # Docker Engine installed in the distribution: its docker is a file of its own, where Docker Desktop's is a link
+    found = shutil.which("docker") or ""
+    return system() == "wsl" and bool(found) and not found.startswith("/mnt/") and not os.path.islink(found)
+
+
+def start_docker():
+    """At start, open the app that runs Docker on a Mac, or start Docker Desktop for WSL, when it is down. Docker named
+    by DOCKER_HOST, DOCKER_CONTEXT or another context, and an engine of the distribution, are the person's to start."""
+    app, cli = docker_app(), desktop_cli()
+    if not (app or cli) or os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT") or _engine_of_wsl():
+        return
+    if not _windows_docker():
+        try:
+            compose.docker_info()
+            return
+        except compose.ComposeError as error:
+            if "permission denied" in str(error).lower():
+                return
+        rc, context, _ = compose.run(["docker", "context", "show"], timeout=5)
+        local = "orbstack" if app and app[1] == "OrbStack" else "desktop-linux"
+        # A missing CLI is normal before the app's first run. Other contexts may name a different engine.
+        if rc != 127 and (rc != 0 or context.strip() not in ("default", local)):
+            return
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
     if app and not _opening(app):
         _docker_action("open-docker", cli, app)
     elif cli and not _waiting("docker") and _desktop_status(cli) == "stopped":
         _docker_action("start-desktop", cli, app)
 
 
+<<<<<<< HEAD
 
 def _local_engine_down(app):
     try:
@@ -469,6 +510,8 @@ def _local_engine_down(app):
     return True
 
 
+=======
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
 def start_docker_background():
     """Let the UI serve its machine checks while Docker is starting."""
     def start():

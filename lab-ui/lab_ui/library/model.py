@@ -34,7 +34,8 @@ PLAYGROUND_KEYS = ("tags", "duration", "first_start", "source", "chapters", "gui
                    "apps")
 APPLY = "Apply needed"   # what runs behind what is saved, as a row says it
 NEWER = "Needs newer versions"   # a playground whose images are older than it needs
-UNTESTED = "Not tested with these versions"   # a playground whose images are not those it was tested with
+UNTESTED = "Not tested with these versions"   # a playground not known to work on its images: it starts on them as they are
+FAILS = "Fails with these versions"   # a playground its catalog's record says fails on its images: its start offers others
 SETTINGS = "Needs settings"   # what lacks a required setting, or brings an add-on that does
 # Why what needs a license cannot have it, as its tooltip says it
 UNUSABLE = {"unreadable": "The license cannot be read", "invalid": "The license is not signed by GraviteeSource"}
@@ -494,8 +495,10 @@ def _start_note(c, unit, plan, offer):
     if plan and plan.get("switch"):
         return {**_said(NEWER, "warn", layers.too_old(c["project"], unit), target={"kind": "image", "id": None}),
                 "note_causes": _switch_causes(*layers.switch_rows(c["project"], plan["switch"]))}
-    if offer:
-        return {**_said(UNTESTED, "warn", target={"kind": "image", "id": None}), "note_causes": _switch_causes(offer.get("versions", []), offer.get("goes_back", []))}
+    verdict = _verdict(c, unit, plan)
+    if verdict:
+        return _verdict_note(verdict, offer)
+    # A locked on file is said once, in the banner: it is not the note of every row that could start
     if plan and plan["do"] == "start" and plan["blocked"] and plan["blocked"] != c["state"]["locked"]:
         return _blocked_start_note(c, unit, plan["blocked"])
     if plan is None:   # an add-on that lacks settings: its note names them, and opens them
@@ -569,6 +572,27 @@ def _switch_causes(forward, back):
     """The causes of a note about a switch of versions: each image as it is and as it was tested, `older` when it goes back."""
     return [{"kind": "switch", "services": [row["component"]], "have": row["have"], "to": row["to"], "older": row in back}
             for row in forward + back]
+
+
+def _verdict(c, unit, plan):
+    """What a playground about to start is not known to work on, or fails on (tested.untested); None for one that works on its
+    images, and for anything else: one whose start waits, for the license too (its note says that first)."""
+    if unit["kind"] != "playground" or not plan or plan["do"] != "start" or plan["blocked"] or _license_block(c, unit):
+        return None
+    return tested.untested(c["project"], unit)
+
+
+def _verdict_note(verdict, offer):
+    """The note of a playground that fails on its images (`fails`, in the error tone: its start offers the versions in `offer`) or
+    is not known to work on them (no tone: it starts on them). Its causes are each image as it is and as it is in the set it
+    worked on nearest to them; an image no set names a version of is not one of them."""
+    if offer:
+        causes = _switch_causes(offer.get("versions", []), offer.get("goes_back", []))
+    else:
+        causes = [{"kind": "switch", "services": [one["name"]], "have": one["have"], "to": one["tested"], "older": one["goes_back"],
+                   "keeps": True} for one in verdict["images"] if one["tested"]]
+    fails = bool(verdict.get("fails"))
+    return {**_said(FAILS if fails else UNTESTED, "err" if fails else "", target={"kind": "image", "id": None}), "note_causes": causes}
 
 
 def _offer(c, uid, unit, plan):
@@ -1020,6 +1044,19 @@ def _problem(problem, readonly=()):
                 and not (found and found[0] in readonly))
 
 
+def _awaits_settings(project, state, problem):
+    """Whether a file only fails with the values of this machine (`with_core`) because its item, which is off, or an add-on
+    it brings lacks a required setting: its row says Needs settings. One that is on stops every command, and is said."""
+    if not problem.get("with_core"):
+        return False
+    kind, uid = paths.unit_of(problem["file"])
+    if layers.is_on(kind, uid, state["playground"], state["effective"]):
+        return False
+    unit = project[f"{kind}s"][uid]
+    brings = layers.closure(project, [uid] if kind == "addon" else unit["addons"])
+    return bool(layers.unset_settings(unit) or brings & set(state["missing"]))
+
+
 def _by_name(items):
     """By name as a person reads it, a number by its value: "Lab 2" before "Lab 10"."""
     def key(item):
@@ -1204,5 +1241,6 @@ def build(project, state, containers, job, failures, license_features, docker, c
             "links": [{key: link.get(key) for key in ("label", "url", "port", "service", "section", "legacy", "up", "username",
                                                        "password")}
                       for link in c["links"]],
-            "problems": [_problem(problem, readonly) for problem in project["problems"] + state["problems"]],
+            "problems": [_problem(problem, readonly) for problem in project["problems"] + state["problems"]
+                         if not _awaits_settings(project, state, problem)],
             "running": {"explicit": state["explicit"]}}

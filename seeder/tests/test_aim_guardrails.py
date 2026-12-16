@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 """Reusable Guardrails (Secure > Guardrails) from seed/aim/guardrails/: created, given their policies, deployed, and
+=======
+"""Reusable Guardrails (Secure > Guardrails) from seed/aim/guardrails/: created with their policies, deployed, and
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
 turned on for the LLM proxies the file names."""
 
 import itertools
@@ -56,8 +60,14 @@ class World:
         }
 
     def create(self, call):
+<<<<<<< HEAD
         body = {**call.json, "id": f"g-{next(self.next_id)}", "lifecycleState": "UNDEPLOYED", "version": 1,
                 "policies": []}
+=======
+        if any(found["name"].casefold() == call.json["name"].casefold() for found in self.guardrails.values()):
+            return 400, {"message": "A guardrail already has this name"}
+        body = {**call.json, "id": f"g-{next(self.next_id)}", "lifecycleState": "UNDEPLOYED", "version": 1}
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         self.guardrails[body["id"]] = body
         return 201, body, {"ETag": '"1"'}
 
@@ -72,16 +82,30 @@ class World:
         found = self.guardrails[gid]
         if call.headers.get("If-Match") != f'"{found["version"]}"':
             return 412, {}
+<<<<<<< HEAD
         found.update(call.json)
         found["version"] = found.get("version", 1) + 1
+=======
+        if call.json["phase"] != found["phase"] and self.referenced(gid):
+            return 409, {"message": "Cannot change the phase of a Guardrail in use"}
+        found.update(call.json)
+        found["version"] = found.get("version", 1) + 1
+        if found["lifecycleState"] == "DEPLOYED":   # the draft no longer matches what the gateways run
+            found["lifecycleState"] = "PENDING"
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         return 200, found, {"ETag": f'"{found["version"]}"'}
 
     def delete(self, call):
         gid = call.path.rsplit("/", 1)[-1]
         if self.referenced(gid):
             return 409, {"message": "Guardrail still attached"}
+<<<<<<< HEAD
         if call.headers.get("If-Match") != f'"{self.guardrails[gid]["version"]}"':
             return 412, {}
+=======
+        if self.guardrails[gid]["lifecycleState"] != "UNDEPLOYED":
+            return 400, {"message": "Guardrail is deployed"}
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         self.guardrails.pop(gid)
         return 204, None
 
@@ -96,7 +120,10 @@ class World:
         found = self.guardrails.get(gid)
         if found:
             found["lifecycleState"] = "UNDEPLOYED"
+<<<<<<< HEAD
             found["version"] += 1
+=======
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         return 200, found or {}
 
     def sequence(self, call):
@@ -163,11 +190,17 @@ class Guardrails(Seed):
             aim_guardrails.seed()
         self.assertEqual(self.world.guardrails, {})
 
+<<<<<<< HEAD
     def test_preflight_rejects_unavailable_api_and_bad_proxy_references_before_seed_modules(self):
         self.platform.add({("GET", GUARDRAILS + "?perPage=1"): (404, {})})
         cases = (("4.13.4", FILE, "Guardrails need API Management 4.14.0"),
                  ("4.14.0", FILE.replace("ACME Hotels LLMs", "missing"), "must name one LLM proxy"),
                  ("4.14.0", FILE, "Guardrails is not available"))
+=======
+    def test_preflight_rejects_unsupported_versions_and_bad_proxy_references_before_seed_modules(self):
+        cases = (("4.13.4", FILE, "Guardrails need API Management 4.14.0"),
+                 ("4.14.0", FILE.replace("ACME Hotels LLMs", "missing"), "must name one LLM proxy"))
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         for version, content, message in cases:
             with self.subTest(message=message), patch.object(seed.apim, "seed") as apim:
                 self.version(version)
@@ -177,6 +210,7 @@ class Guardrails(Seed):
                 apim.assert_not_called()
                 self.assertEqual(self.platform.changes(), [])
 
+<<<<<<< HEAD
     def test_missing_needs_skips_guardrails_and_their_gamma_requirement(self):
         self.seed_files({FILE_PATH: "needs: GUARDRAILS_ENABLED\n" + FILE})
         self.env(GUARDRAILS_ENABLED=None)
@@ -191,10 +225,37 @@ class Guardrails(Seed):
         with self.assertRaises(common.HttpError):
             aim_guardrails.seed()
         self.assertTrue(common.recorded("aim-guardrails", "guardrail", "g-1"))
+=======
+    def test_missing_needs_skips_guardrails(self):
+        self.seed_files({FILE_PATH: "needs: GUARDRAILS_ENABLED\n" + FILE})
+        self.env(GUARDRAILS_ENABLED=None)
+        aim_guardrails.check()
+        aim_guardrails.seed()
+        self.assertEqual(self.platform.calls, [])
+
+    def test_a_refused_create_records_nothing_and_the_next_run_creates_it(self):
+        self.platform.add({("POST", GUARDRAILS): [(400, {"message": "policy rejected"}), self.world.create]})
+        with self.assertRaises(common.HttpError):
+            aim_guardrails.seed()
+        self.assertFalse(any(row["kind"] == "guardrail" for row in common.created()))
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         aim_guardrails.seed()
         self.assertEqual(set(self.world.guardrails), {"g-1"})
         self.assertEqual(self.world.guardrails["g-1"]["lifecycleState"], "DEPLOYED")
 
+<<<<<<< HEAD
+=======
+    def test_a_guardrail_of_the_same_name_in_another_case_is_not_taken(self):
+        self.world.guardrails["theirs"] = {"id": "theirs", "name": "HOTELS PROMPT CHECK", "lifecycleState": "UNDEPLOYED",
+                                           "version": 1}
+        with self.assertRaisesRegex(common.SeedError, "was not created by this playground"):
+            aim_guardrails.seed()
+        self.seed_files({FILE_PATH: FILE.replace("Hotels prompt check", "Other"),
+                         "aim/guardrails/second.yaml": FILE.replace("Hotels prompt check", "OTHER")})
+        with self.assertRaisesRegex(common.SeedError, "another guardrail has the name"):
+            aim_guardrails.seed()
+
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
     def test_a_lost_create_reply_recovers_and_the_recovered_attachment_is_removed(self):
         def lost(call):
             self.world.create(call)
@@ -208,6 +269,7 @@ class Guardrails(Seed):
         self.assertEqual(self.world.guardrails, {})
         self.assertEqual(self.world.sequences["api-llm"]["request"], [])
 
+<<<<<<< HEAD
     def test_update_recovers_a_failed_deploy_when_the_api_still_says_deployed(self):
         aim_guardrails.seed()
         self.seed_files({FILE_PATH: FILE.replace("action: BLOCK", "action: LOG")})
@@ -215,10 +277,20 @@ class Guardrails(Seed):
         with self.assertRaises(common.HttpError):
             aim_guardrails.seed()
         self.assertEqual(self.world.guardrails["g-1"]["lifecycleState"], "DEPLOYED")
+=======
+    def test_an_update_whose_deploy_failed_is_deployed_by_the_next_run(self):
+        aim_guardrails.seed()
+        self.seed_files({FILE_PATH: FILE.replace("action: BLOCK", "action: REDACT")})
+        self.platform.add({("POST", GUARDRAILS + "/g-1/_deploy"): [(500, {}), self.world.deploy]})
+        with self.assertRaises(common.HttpError):
+            aim_guardrails.seed()
+        self.assertEqual(self.world.guardrails["g-1"]["lifecycleState"], "PENDING")
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         self.platform.calls.clear()
         aim_guardrails.seed()
         self.assertEqual(self.platform.changes(), [("POST", GUARDRAILS + "/g-1/_deploy")])
 
+<<<<<<< HEAD
     def test_reseed_reconciles_phase_and_proxies_while_preserving_other_guardrails(self):
         self.world.sequences["api-llm"]["request"] = [{"guardrailId": "external"}]
         aim_guardrails.seed()
@@ -239,6 +311,32 @@ class Guardrails(Seed):
         with self.assertRaises(common.HttpError):
             aim_guardrails.seed()
         self.assertEqual(self.world.sequences["api-llm"]["request"], [{"guardrailId": "g-1"}])
+=======
+    def test_reseed_changes_proxies_while_preserving_other_guardrails(self):
+        self.world.sequences["api-llm"]["request"] = [{"guardrailId": "external"}]
+        aim_guardrails.seed()
+        common.record("apim", "api", "APIs", "Second LLM", "second")
+        self.world.sequences["second"] = {"request": [{"guardrailId": "other"}], "response": []}
+        self.seed_files({FILE_PATH: FILE.replace("ACME Hotels LLMs", "Second LLM")})
+        aim_guardrails.seed()
+        self.assertEqual(self.world.sequences["api-llm"]["request"], [{"guardrailId": "external"}])
+        self.assertEqual(self.world.sequences["second"]["request"], [{"guardrailId": "other"}, {"guardrailId": "g-1"}])
+        aim_guardrails.remove(common.created())
+        self.assertEqual(self.world.sequences["second"]["request"], [{"guardrailId": "other"}])
+        self.assertEqual(self.world.guardrails, {})
+
+    def test_phase_changes_only_after_detaching_the_guardrail(self):
+        aim_guardrails.seed()
+        self.seed_files({FILE_PATH: FILE.replace("REQUEST", "RESPONSE")})
+        with self.assertRaises(common.HttpError) as rejected:
+            aim_guardrails.seed()
+        self.assertEqual(rejected.exception.status, 409)
+        self.assertEqual(self.world.sequences["api-llm"]["request"], [{"guardrailId": "g-1"}])
+        self.seed_files({FILE_PATH: FILE.replace("proxies:\n  - ACME Hotels LLMs", "proxies: []")})
+        aim_guardrails.seed()
+        self.assertEqual(self.world.sequences["api-llm"]["request"], [])
+        self.seed_files({FILE_PATH: FILE.replace("REQUEST", "RESPONSE")})
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}
         aim_guardrails.seed()
         self.assertEqual(self.world.sequences["api-llm"], {"request": [], "response": [{"guardrailId": "g-1"}]})
 
@@ -261,6 +359,7 @@ class Guardrails(Seed):
         self.assertEqual(self.world.sequences["second"]["request"], [])
         self.assertEqual(self.world.guardrails, {})
 
+<<<<<<< HEAD
     def test_removal_migrates_old_records_and_skips_a_gone_proxy(self):
         aim_guardrails.seed()
         common.record("aim-guardrails", "guardrail", "guardrails", "Hotels prompt check", "g-1",
@@ -269,3 +368,11 @@ class Guardrails(Seed):
         aim_guardrails.remove(common.created())
         self.assertEqual(self.world.sequences["api-llm"]["request"], [])
         self.assertEqual(self.world.guardrails, {})
+=======
+    def test_removal_skips_a_gone_proxy(self):
+        aim_guardrails.seed()
+        self.world.sequences.pop("api-llm")
+        aim_guardrails.remove(common.created())
+        self.assertEqual(self.world.guardrails, {})
+        self.assertFalse(any(row["kind"] == "guardrail" for row in common.created()))
+>>>>>>> refs/sync-upstream/v1.27.12^{commit}

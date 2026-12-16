@@ -13,6 +13,7 @@ REPORTERS = ("GET", "/management/platform/plugins/reporters")
 MODULES = ("GET", "/gamma/organizations/DEFAULT/modules")
 AMP_DEMO = "4.13.0-amp-demo-SNAPSHOT"
 PREVIEW = "4.14.0-alpha.1"
+PREVIEWS_415 = [f"4.15.0-alpha.{n}" for n in (1, 2, 4, 5, 6)]
 
 
 def gateways(*said):
@@ -79,13 +80,21 @@ class Reading(Seed):
     def test_a_build_of_builds_is_seeded_like_its_release_except_where_it_differs(self):
         for text, what, like, wanted in (
                 (AMP_DEMO, "The amp-demo build of API Management", "4.13.0",
-                 {"gamma-modules": "served", "secure-guardrails": "absent",
-                  "mcp-protocol-versions": "single", "agent-registration": "fields",
+                 {"gamma-modules": "served", "secure-guardrails": "absent", "mcp-protocol-versions": "single",
+                  "agent-registration": "fields",
                   "agent-application": "served", "dashboard-module": "none", "authz-schema-documents": "one",
                   "governance": "served", "studio-human-approval": "served"}),
                 (PREVIEW, "The first preview of API Management 4.14.0", "4.13.6",
-                 {"gamma-modules": "served", "secure-guardrails": "absent",
-                  "mcp-protocol-versions": "list", "agent-registration": "card",
+                 {"gamma-modules": "served", "secure-guardrails": "absent", "mcp-protocol-versions": "list",
+                  "agent-registration": "card",
+                  "agent-application": "identity", "dashboard-module": "required", "authz-schema-documents": "several",
+                  "governance": "rules", "studio-human-approval": "switch"}),
+                ("4.15.0-alpha.5", "A preview of API Management 4.15.0", "4.14.9",
+                 {"gamma-modules": "served", "secure-guardrails": "served", "mcp-protocol-versions": "list", "agent-registration": "card",
+                  "agent-application": "identity", "dashboard-module": "required", "authz-schema-documents": "several",
+                  "governance": "rules", "studio-human-approval": "switch"}),
+                ("4.15.0-alpha.6", "A preview of API Management 4.15.0", "4.14.10",
+                 {"gamma-modules": "served", "secure-guardrails": "served", "mcp-protocol-versions": "list", "agent-registration": "card",
                   "agent-application": "identity", "dashboard-module": "required", "authz-schema-documents": "several",
                   "governance": "rules", "studio-human-approval": "switch"})):
             with self.subTest(build=text):
@@ -97,7 +106,7 @@ class Reading(Seed):
 
     def test_a_version_that_is_neither_a_release_nor_a_known_build_stops_the_seed(self):
         with self.assertRaisesRegex(SeedError, "API Management 4.15.0-SNAPSHOT: neither a release nor a build the seeder knows "
-                                               rf"\(known builds: {AMP_DEMO}, {PREVIEW}\)"):
+                                               rf"\(known builds: {AMP_DEMO}, {PREVIEW}, {', '.join(PREVIEWS_415)}\)"):
             versions.note(versions.APIM, ["4.15.0-SNAPSHOT"])
 
     def test_a_build_of_one_product_is_no_build_of_the_other(self):

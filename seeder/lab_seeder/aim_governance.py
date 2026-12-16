@@ -27,7 +27,7 @@ holds a call only where the studio has human approval switched on (aim/studios).
 Everything is found first and written only when it differs, so a second run writes nothing.
 
     Rules         found by name. One the seed did not make stops it; one it made is replaced when it differs from the
-                  file.
+                  file, and deleted when the file no longer names it.
     Settings      written when the platform holds other values. A value the file does not name stays what it is.
     Frameworks    switched on when they are off. One that was on already is not the seed's, and stays on.
     Answers       an agent's `metadata` is written when it changed since the last run, and never for a key the file does
@@ -269,6 +269,7 @@ class Governance:
     def rules(self, bodies, chosen):
         live = self.aim.rows(APPROVAL_RULES_PATH, CATALOG) if bodies else []
         ours = {x["id"] for x in created() if (x["product"], x["kind"]) == (SECTION, "approval-rule")}
+        seeded = set()
         for body in bodies:
             name = body["name"]
             found_controls = controls.of("approval-rule", name)
@@ -276,7 +277,8 @@ class Governance:
                 body["enabled"] = controls.protected()
                 log(SECTION, f"Controls of {name} are {controls.mode()}: {controls.named(found_controls)}")
             found = self._owned_rule(live, ours, name)
-            self._write_rule(body, chosen, name, found)
+            self._write_rule(body, chosen, name, found, seeded)
+        self._drop_unnamed_rules(seeded)
 
     def _owned_rule(self, live, ours, name):
         named = [rule for rule in live if rule["name"] == name]
@@ -288,24 +290,35 @@ class Governance:
                             "delete it, the seed leaves it alone")
         return found
 
-    def _write_rule(self, body, chosen, name, found):
+    def _write_rule(self, body, chosen, name, found, seeded):
         if found is None:
             sent = {"timeToRunSeconds": TIME_TO_RUN_S, **body} if chosen == "rules" else body
             with making(SECTION, "approval-rule", LABELS["approval-rule"], name, missing=True):
                 made = self.aim.post(APPROVAL_RULES_PATH, json=sent).json()
                 record(SECTION, "approval-rule", LABELS["approval-rule"], name, made["id"])
             log(SECTION, f"✓ Approval rule created: {name}")
+            seeded.add(made["id"])
             controls.touched()
-        elif differs(found, body):
+            return
+        seeded.add(found["id"])
+        if differs(found, body):
             # What a replace of the rules variant needs: the version it is based on, who manages the rule, and the
             # time an approved call has to run, which 4.14.0 refuses to be without and the file does not give
             kept = {key: found[key] for key in ("version", "ruleAccess", "timeToRunSeconds")
                     if key in found and key not in body} if chosen == "rules" else {}
-            self.aim.put(f"/approval-rules/{found['id']}", json={**body, **kept})
+            self.aim.put(f"{APPROVAL_RULES_PATH}/{found['id']}", json={**body, **kept})
             log(SECTION, f"✓ Approval rule updated: {name}")
             controls.touched()
         else:
             log(SECTION, f"Approval rule up to date: {name}")
+
+    def _drop_unnamed_rules(self, seeded):
+        for x in created():
+            if (x["product"], x["kind"]) == (SECTION, "approval-rule") and x["id"] not in seeded:
+                self.aim.delete(f"{APPROVAL_RULES_PATH}/{x['id']}")
+                controls.touched()
+                forget(x)
+                log(SECTION, f"✓ Deleted approval rule '{x['name']}': the seed no longer names it")
 
     # --- Compliance -----------------------------------------------------------------------
 

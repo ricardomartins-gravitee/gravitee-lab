@@ -58,6 +58,7 @@ playgrounds/<id>/
   guide.md        the lessons, shown next to the running playground
   seed/           what to create in Gravitee, in each product's own format: apim/, environments/<id>/, am/, openfga/,
                   aim/, authz/, controls.yaml, refills.yaml
+  results.json    in a catalog of the standard: what Gravitee versions found, set by set (written by its workflow, never by hand)
   .state/         what the seed created, on this machine and in each Gravitee Cloud environment it deployed to (git-ignored)
 ```
 
@@ -123,7 +124,7 @@ x-gravitee:
 | `first_start` | How long the first start takes, said next to Start until it is set up, written like `duration`. Required for what is shared |
 | `source` | The repository its apps are built from, shown as a *Source* link |
 | `requires` | What it needs: `images`, `plugins`, `license` and `host`, below |
-| `tested` | The versions it was built and checked on: a list of sets, the latest last, each `{VERSION_VARIABLE: "version"}`, the version in quotes. See [Tested versions](#tested-versions) |
+| `tested` | The versions it was built and checked on: a list of sets, each `{VERSION_VARIABLE: "version"}`, the version in quotes. See [Tested versions](#tested-versions) |
 | `consoles` | Its UIs next to the guide, below |
 | `terminal` | The service whose container holds the shell under its UIs, where the guide's commands run: one of its own, or of an add-on it brings, not its seed. See [`terminal`](#terminal) |
 | `accounts` | The sign-ins its guide uses, shown with copy buttons in *Details* and where the guide links to one ([accounts in a guide](#accounts-in-a-guide)): `for`, then `username` and `password`, or `key`. A `password` and a `key` are settings, never literals: [accounts and secrets](#accounts-and-secrets) |
@@ -162,7 +163,7 @@ What counts: a privileged container, the network, the processes, the shared memo
 
 ```yaml
 x-gravitee:
-  tested:                                  # the versions it was built and checked on, the latest set last
+  tested:                                  # the versions it was built and checked on
     - APIM_VERSION: "4.13.0"              # older sets stay tested: add a set, do not replace one
     - APIM_VERSION: "4.13.3"
       APIM_REGISTRY: graviteeio            # a tag is in one registry: a set may name it, and a switch goes to it
@@ -170,33 +171,43 @@ x-gravitee:
 ```
 
 A playground says the versions it was built and checked on, not the ones it asks for at least (`requires.images`). A version it lists
-there is also enough for its minimum. Only a release (`4.13.7`) is taken as it is: any other version (a pre-release such as
-`4.14.0-alpha.5`, a demo build, `latest`) is not tested unless the playground names that very version, in `tested` or as the
-`requires.images` it asks for. Without a tested version to go to, *Before you start* says to choose a release on the Images page,
-and Start starts on the images as they are. Gravitee changes things between versions, whatever its numbers say, and a playground that is not run on its versions may end on its
-seed after the whole setup. In a catalog of the standard, the nightly `versions.yml` tries each playground on the newest releases and
-writes the sets that work ([Gravitee versions](writing-a-catalog.md#gravitee-versions)): a set written by hand is the starting point. Each item is a set: what was checked together. The saved images are tested when they match
-every image of one set:
+there is also enough for its minimum. Each item is a set: what was checked together. In a catalog of the standard, `versions.yml` tries
+each playground on the newest releases ([Gravitee versions](writing-a-catalog.md#gravitee-versions)) and keeps every result in its
+record, `results.json` in its folder: the set, *works*, *fails* or *not tried*, the date and the run. Every Lab installs the record with
+the playground. A set written by hand in `tested` is the starting point, and the workflow keeps it.
 
-- A version it was tested with matches itself, whatever the image is built on (`-debian`).
-- A release matches the releases of its minor version: tested on `4.13.0`, `4.13.7` is fine and `4.14.0` is not.
+The Lab judges the images saved against every set the playground worked on, those of `tested` and those its record says work, so a
+person who stays on an older release keeps a tested playground:
+
+- A version it worked on matches itself, whatever the image is built on (`-debian`).
+- A release matches the later releases of its minor version: tested on `4.13.0`, `4.13.7` is fine and `4.14.0` is not. An earlier
+  patch (`4.12.9` when it was tested on `4.12.25`) is not known, unless a set of the record names it.
 - A preview (`4.14.0-alpha.3`), a demo build (`4.13.0-amp-demo-SNAPSHOT`) and a tag without numbers (`latest`,
   `amp-demo-latest`, `master-latest`) match only themselves: they say nothing of what comes after them, and a moving one
   nothing of what it holds today.
+- A later release is not known when its record says a set failed on the way to it: tested on `4.13.20`, failed on `4.13.21`, then
+  `4.13.22` is not known until a set of it works. *Before you start* says what failed and when.
 
 What started well on this machine counts too. Once a start ended well, seed included, the Lab UI keeps the versions of the
 images the playground is judged on, and the image each one was, in `.lab/tested.json` (not shared, 20 per playground): starting it
 again on them is not a warning. A tag that is not a release (a demo build, `latest`) is kept with its image, since it is rebuilt under
 the same name: once it moved, it is not tested any more. These are what worked here, not what its authors checked: to declare
 them, add a set to `tested` in its file, or share the playground, which writes the latest of them into its copy when the file declares none.
-A playground that judges no image keeps its start all the same, as a run with no version: Share asks for one. A playground that declares no set and asks no minimum of an image is not judged. One that asks a minimum is judged on that image: a version that is not a release, and that it does not name, is not tested, unless it started well here.
+A playground that judges no image keeps its start all the same, as a run with no version: Share asks for one. A playground that declares no set, has no record and asks no minimum of an image is not judged. One that asks a minimum is judged on that image: a version that is not a release, and that it does not name, is not tested, unless it started well here.
 
-Its Start then offers the start that goes to the versions it was tested with, as when the images saved are older than it asks: the
-warning beside Start shows each image as it is (*Current*) and as it was *Tested*, and the dialog has the same steps, *Changes versions*
-(or *Goes back*, in the danger tone, when a version would go back to an older one: the data a newer version wrote, Mongo or an application
-type, may not open on it), then what restarts. *Switch and start* saves the images of the latest set that differ and starts; *Start
-without switching* starts on the images as they are. *Before you start* says it on the line of each image (*Can go to … at start*). An image that neither a set nor `requires.images` names is not judged. Add a set when the playground is checked on other versions, and leave the
-older ones: they stay tested. `make check` says when a name is not the version variable of an image.
+The card of a playground says one of two things:
+
+- *Not tested with these versions*: nothing says it works or fails on them. Start starts on the images as they are, and the
+  note shows each image as it is and as it is in the nearest set it worked on, to choose on the Images page.
+- *Fails with these versions*, in the error tone: its record says it fails on these very versions. Its Start offers the start
+  that goes to the nearest set it worked on, as when the images saved are older than it asks: the dialog has the steps *Changes
+  versions* (or *Goes back*, in the danger tone, when a version would go back to an older one: the data a newer version wrote, Mongo
+  or an application type, may not open on it), then what restarts. *Switch and start* saves the images of that set that differ and
+  starts; *Start without switching* starts on the images as they are.
+
+The nearest set meets what the playground asks, goes back on no image when one can, then changes the fewest minor versions, then is
+the newest. An image that neither a set nor `requires.images` names is not judged. `make check` says when a name is not the version
+variable of an image, and when a `results.json` cannot be read.
 
 ### `include`
 
@@ -488,7 +499,7 @@ except API exports and shared policy groups, which are `.json`.
 | `seed/am/domain.yaml`, `applications/*.yaml`, `protected-resources/*.yaml` | Domain with its scopes, users, applications, MCP servers. An application or agent that signs in with its own key and no secret gives `oauth.tokenEndpointAuthMethod: private_key_jwt` and `oauth.jwksUri` (where AM fetches its public keys) or `oauth.jwks` (the keys), as Gamma's Agent Identity sets an agent in JWKS mode; an agent's `scopes: []` takes away any scope it holds; an application gets the response types of the flows its `grantTypes` name (`authorization_code`, `implicit`), unless `oauth.responseTypes` names them | AM Management API |
 | `seed/am/gamma-link.yaml` | The link from Gamma to the AM domain | Gamma and AM APIs |
 | `seed/openfga/*.yaml` | OpenFGA store file (`fga store import`) | OpenFGA API |
-| `seed/aim/<resource>/*.yaml` | Agent Management: credentials, providers, model sources (`model-sources`, one of each kind), models (in a model source or the manual one), the providers of an LLM proxy of `seed/apim` taken from model sources (`llm-proxies`), MCP servers, knowledge, skills, agents (registered from their card, `url`, or from 4.14 (4.14.0-alpha.1 and 4.14.x) entered by hand from their `definition`; from 4.14 an agent file may name its `sponsor`, a user; on the amp-demo build and from 4.14 it may carry its `identity` and its `access` to the plan of a studio, of an MCP proxy (`mcpProxy`), or of an API that seed/apim makes, with an `apiKey` on a plan of API keys, and from 4.14 a file that gives `access` gives an `identity` too, and its `identity` may be the `clientId` of a `provider`), Agent Identity Providers (`agent-identity-providers`, from 4.14: a `name` and its `issuerUrl`, the issuer of the identity provider as people reach it), API tools (only the `operations` listed, tailored when asked), workflow tools (an Arazzo document over APIs of `seed/apim`, its canvas and the key it sends each one whose backend asks for one, published as one MCP tool), workspaces (a component may name its own endpoint, `target`, with a price on each model: the amp-demo build takes no other), MCP proxies and studios (with their `subscriptions` and `analytics`, and a studio's `authorization`: `agentIdentityResolution` for a policy that reads the agent, the status and text of a refusal), dashboards, governance (approval rules and settings, compliance; from 4.14 the rules alone, each with its `approvers`, users or groups, its `timeToDecideSeconds` and its `timeToRunSeconds` (3600 at a create when the file gives none)), Secure Guardrails (`guardrails`, from 4.14); a file with `needs: NAME` is skipped while the setting NAME is empty | Gamma and Automation APIs |
+| `seed/aim/<resource>/*.yaml` | Agent Management: credentials, providers, model sources (`model-sources`, each of its own name, with its `key` in a credential of the environment; a Gamma that keeps one source of each kind stops the seed at a second), models (in a model source or the manual one), the providers of an LLM proxy of `seed/apim` taken from model sources (`llm-proxies`), MCP servers, knowledge, skills, agents (registered from their card, `url`, or from 4.14 (4.14.0-alpha.1 and 4.14.x) entered by hand from their `definition`; from 4.14 an agent file may name its `sponsor`, a user; on the amp-demo build and from 4.14 it may carry its `identity` and its `access` to the plan of a studio, of an MCP proxy (`mcpProxy`), or of an API that seed/apim makes, with an `apiKey` on a plan of API keys, and from 4.14 a file that gives `access` gives an `identity` too, and its `identity` may be the `clientId` of a `provider`), Agent Identity Providers (`agent-identity-providers`, from 4.14: a `name` and its `issuerUrl`, the issuer of the identity provider as people reach it), API tools (only the `operations` listed, tailored when asked), workflow tools (an Arazzo document over APIs of `seed/apim`, its canvas and the key it sends each one whose backend asks for one, published as one MCP tool), workspaces (a component may name its own endpoint, `target`, with a price on each model: the amp-demo build takes no other), MCP proxies and studios (with their `subscriptions` and `analytics`, and a studio's `authorization`: `agentIdentityResolution` for a policy that reads the agent, the status and text of a refusal), dashboards, governance (approval rules and settings, compliance; from 4.14 the rules alone, each with its `approvers`, users or groups, its `timeToDecideSeconds` and its `timeToRunSeconds` (3600 at a create when the file gives none)); Guardrails (`guardrails`, from API Management 4.14); a file with `needs: NAME` is skipped while the setting NAME is empty | Gamma and Automation APIs |
 | `seed/edge/configuration.yaml` | Shared environment configuration: gateway and reactor URLs, proxy DNS domains and ordered routes, Shadow AI domains and reporting interval | Edge Management Gamma API |
 | `seed/authz/entities.yaml`, `policies/*.yaml`, `schema.yaml`, `schemas/*.yaml` | Authorization Management: what the policies are about (with `sync: access-management`, the users, groups and agents of Access Management, and with `catalog`, what the AI catalog holds), GAPL policies of each type, the schema of the editor | Gamma API |
 | `seed/k8s/*.yaml` | Kubernetes manifests: a namespace, a Secret, a `ManagementContext` for the Gravitee Kubernetes Operator. One manifest to a file, in name order | Server-side apply on the cluster of `KUBECONFIG` |
@@ -552,10 +563,18 @@ source, as the console's "From catalog" provider does:
 ```yaml
 # seed/aim/model-sources/anthropic.yaml
 name: Anthropic
-kind: anthropic                  # the source is llm.provider.<kind>: Gamma keeps one source of each kind
+kind: anthropic                  # the source is llm.provider.<kind>, one of Gamma's templates
 baseUrl: ${ANTHROPIC_URL}
 format: ANTHROPIC                # OPEN_AI, OPEN_AI_COMPATIBLE, GEMINI, ANTHROPIC, BEDROCK or VERTEX_AI
 auth: {type: API_KEY, headerName: x-api-key}   # NONE, API_KEY, BEARER or SERVICE_ACCOUNT; headerName for API_KEY only
+
+# seed/aim/model-sources/model-server.yaml
+name: Model server
+kind: custom                     # a provider of your own, with an OpenAI-compatible API
+baseUrl: ${MODEL_SERVER_URL}
+format: OPEN_AI_COMPATIBLE
+auth: {type: BEARER}
+key: "${MODEL_SERVER_KEY:-}"     # kept in the credential "Model server key"; empty: no key, and no auth
 
 # seed/aim/models/claude-haiku.yaml
 entityId: claude-haiku
@@ -575,6 +594,14 @@ providers:
 
 Use the model file's `entityId` under `models`. The seed finds it in that provider's source whether Gamma stores the id
 with or without the source prefix.
+
+A source of a BEARER or API_KEY auth may give its secret, `key`: the seed keeps it in a credential of the environment,
+"<source> key" ("<source> key (<header>)" for an API_KEY), which the source names, as the console's Add models does. A `custom` source needs one to send a key, and
+its LLM proxy's provider then gives no `credentials`. Gamma stores the secret encrypted, so the Management API needs
+`api.secrets.encryption.key`, and the endpoints of the LLM proxy name it, so the gateway needs the same key and the
+`gravitee` secret provider (`api.secrets.providers`). A `key` that is empty is no key: the source is made with no auth.
+The record keeps a fingerprint of the key, never the key: another one is sent to the credential, and a credential the
+source no longer names is deleted once the source names another or none (Gamma refuses to delete one a source names).
 
 Gamma writes one endpoint for each provider, named after the id of its source: a policy that names an endpoint cannot name
 it in the API's file. A candidate of `ai-routing` leaves its `provider` empty instead, which resolves the model across every
@@ -613,6 +640,28 @@ and deletes it.
 
 Gamma gives a workflow tool and a studio an id of its own each time the seed makes one, and takes none from the file: a guide
 links to the list that shows them, never to one of them.
+
+On API Management 4.14.0 and later, put one reusable guardrail (Secure > Guardrails) in each YAML file of
+`seed/aim/guardrails/`. Declare Lab contract 10 or later, and list the license feature `gamma-aim-guardrails` in
+`requires.license`. Each entry in `proxies` names an LLM proxy export of `seed/apim/apis/`.
+
+```yaml
+name: Company prompt check
+phase: REQUEST
+apiTypes: [llm-proxy]
+policies:
+  - name: Block example key shapes
+    policy: guardrail-llm-rule
+    configuration: {pattern: "EXAMPLE[0-9]{8}", action: BLOCK}
+proxies:
+  - Company LLM proxy
+```
+
+Use `REQUEST` or `RESPONSE` for the phase. The seed creates the guardrail with its policies, deploys it and turns it on
+for each proxy in that phase, after the guardrails the proxy already has, which it leaves as they are. A second run writes
+nothing. API Management refuses a phase change while a proxy uses the guardrail: to change it, seed once with an empty
+`proxies` list, then set the new phase and list the proxies again. A removal turns the guardrail off on its proxies, then
+undeploys and deletes it.
 
 A studio file (`seed/aim/studios/`) says its tools, its plan or its `access`, and its authorization check. A tool is
 `{server, tool}` for an MCP server's, `{api, tool}` for one made from an API and `{workflow}` for a workflow tool, each with
@@ -990,6 +1039,9 @@ replaces or deletes only what that record says it created:
   `seed/apim/applications` no longer gives, is deleted (archived, which closes its subscriptions) right before the agent
   takes the client ID: the platform gives a client ID to one application of the environment.
 - An AM scope the domain already has is left as it is, and the seed deletes only the scopes it made.
+- A policy of Authorization Management or an approval rule that it made, and that the seed no longer names (renamed, or
+  taken out of the files), is deleted by the next run, Re-seed included. A playground that no longer seeds them at all (no
+  `seed/authz/`, or neither file of `seed/aim/governance/`) skips that step, and its removal deletes them.
 - A Gamma credential's secret is sent again when the file gives another, a key fixed or rotated in the settings of the
   playground and then Re-seed: the credential keeps its id, so the providers that name it get the new key. The record keeps a
   fingerprint of the secret, never the secret.
@@ -1476,6 +1528,11 @@ between the two (from 4.13.1 to 4.13.5), which a test holds; a change that does 
 |---|---|---|---|---|
 | `4.13.0-amp-demo-SNAPSHOT`: The amp-demo build of API Management | API Management | 4.13.0 | The MCP protocol versions of a studio and of an MCP proxy: single, a studio is made with `protocolVersion`, the one value its file gives, and the lists of an MCP proxy file are skipped with a warning: this build sets no protocol versions on an MCP proxy; The application of an agent of the AI catalog (`identity` and `access` of an agent file): served, the seed makes the application and subscribes it; an Agent Identity Provider stops the seed before any change; The module of a dashboard: none, a dashboard is created with no module; Named schema documents of Authorization Management (`seed/authz/schemas/`): one, the files of `seed/authz/schemas/` are skipped with a warning: `seed/authz/schema.yaml` is the one document; Approvals and compliance of Agent Management (`seed/aim/governance/`): served, the seed writes the approval settings and rules, and the compliance answers; Human approval on a studio (`humanApproval` of a studio file): served, the seed switches it and writes the hold window of its flow | The models of an AI workspace are a component with an endpoint of its own (`target`, a price on each model) |
 | `4.14.0-alpha.1`: The first preview of API Management 4.14.0 | API Management | 4.13.6 | Human approval on a studio (`humanApproval` of a studio file): switch, the seed switches it, and reads it, through its own route: the step is in a flow of the platform's that the API does not show, so a studio file that gives `holdWindowMs` stops the seed before any change; How an agent of the AI catalog is registered (`seed/aim/agents/`): card, the platform reads the card itself (`_parseCard`) and the agent is registered from it, as Add agent > From agent card does, with the `riskClassification` of the file's `metadata` as a field of its own. An agent file may also name its `sponsor`, a user, or give its `definition` in place of a card: an entry made by hand, origin CUSTOM, as Add agent > Custom makes it. The sponsor and the entry by hand were read on 4.14.0-alpha.1 only; Approvals and compliance of Agent Management (`seed/aim/governance/`): rules, the seed writes the approval rules, each with its approvers, the time they have to decide and the time an approved call has to run (`timeToRunSeconds`, 3600 when the file gives none); a playground that gives approval settings or compliance stops before any change, and so does a rule that gives `ttlSeconds`, `onExpiry` or `cost`; The application of an agent of the AI catalog (`identity` and `access` of an agent file): identity, the seed links the agent to the AM application of its client id, which makes the agent's application, and subscribes it; Re-seed resumes a subscription that was paused. An agent file that gives `access` gives an `identity` too, or the seed stops before any change. An identity may be the client id of an Agent Identity Provider (`seed/aim/agent-identity-providers/`), which the seed registers and associates with the agent; read on 4.14.0-alpha.1 only | As on a release |
+| `4.15.0-alpha.1`: A preview of API Management 4.15.0 | API Management | 4.14.6 | Nowhere | As on a release |
+| `4.15.0-alpha.2`: A preview of API Management 4.15.0 | API Management | 4.14.7 | Nowhere | As on a release |
+| `4.15.0-alpha.4`: A preview of API Management 4.15.0 | API Management | 4.14.8 | Nowhere | As on a release |
+| `4.15.0-alpha.5`: A preview of API Management 4.15.0 | API Management | 4.14.9 | Nowhere | As on a release |
+| `4.15.0-alpha.6`: A preview of API Management 4.15.0 | API Management | 4.14.10 | Nowhere | As on a release |
 | `4.14.0-SNAPSHOT`: A master build of Access Management, before 4.14.0 | Access Management | 4.13.6 | Nowhere | As on a release |
 
 The two tables are `RELEASES` and `BUILDS` in `seeder/lab_seeder/versions.py`, which writes them, and a test keeps this page
@@ -1503,8 +1560,8 @@ to, and list where it differs. Read each row on the platform itself, never from 
 Some answers come in more than one shape, depending on the list, the release or the build, and the seeder reads each shape
 it meets, from the answer itself: no row of a version decides them. `make compat` checks on each image the shape of each row
 it has a probe for (`READS` in `seeder/compat.py`); the TLS row was read on imports into API Management 4.12. Measured on
-the images of API Management 4.13.0 to 4.13.5, 4.14.3, 4.14.4 and amp-demo (4.12 has no Gamma the seeder fills), and of Access
-Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6, 4.14.0, 4.14.1 and master:
+the images of API Management 4.13.0 to 4.13.5, 4.14.3, 4.14.4, 4.14.10 and amp-demo (4.12 has no Gamma the seeder fills), and of
+Access Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6, 4.14.0, 4.14.1, 4.14.5 and master:
 
 | What comes in more than one shape | What the seed file writes | What the seeder does |
 |---|---|---|
@@ -1519,6 +1576,8 @@ Management 4.12.0, 4.12.14, 4.13.0 to 4.13.6, 4.14.0, 4.14.1 and master:
 | A catalog model's id: `model.<entityId>`, or from API Management 4.14.0 `model.<slug of its source>.<entityId>` for a model in a model source | `entityId: <id>` | Finds the model by the last part of its id, in the source its file names (`aim_catalog.model_rows`, `authz.called`) |
 | A model source read back: from 4.14.0 its definition holds a `slug` the seed does not send | Nothing | Leaves the `slug` out when it compares (`aim_catalog.seed_model_sources`) |
 | The credentials of an LLM proxy's provider read back: from 4.14.0 they hold the auth `type` | Nothing | Leaves the `type` out when it compares (`aim_catalog.compared`) |
+| A create of a second model source of one kind: the first one back, unchanged, or, on API Management 4.14.6, a second source | `kind: <template>` in each file | Stops with the two names when the answer is a source it had already listed, before it deletes anything (`aim_catalog.seed_model_sources`) |
+| Deleting a model source an LLM proxy uses: on API Management 4.14.6, a 409 | Nothing | When a file's source changed kind, deletes the new one again and stops, so that the record and the platform agree (`aim_catalog.seed_model_sources`) |
 
 ### Environments and developer portals
 
