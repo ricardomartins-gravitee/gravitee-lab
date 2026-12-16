@@ -150,7 +150,7 @@ cd gravitee-lab
 make ui
 ```
 
-`gravitee-lab` and `make ui` do the same. `make ui` creates what a fresh clone lacks (`.env`, the demo certificates, the plugin folders and `.lab/on.yml`), starts the Lab UI and opens http://localhost:9000, on its Dashboard. Its first visit checks your machine (Docker, its memory, the disk, the ports, Git) and gives the fix of anything missing: [Your machine](lab-ui.md#your-machine).
+`gravitee-lab` and `make ui` do the same. `make ui` creates what a fresh clone lacks (`.env`, the demo certificates, the plugin folders and `.lab/on.yml`), starts the Lab UI and opens http://localhost:9000, on its Dashboard. When Docker Desktop or OrbStack on a Mac, or Docker Desktop for WSL 2, is stopped, the Lab UI starts it. Its first visit checks your machine (Docker, its memory, the disk, the ports, Git) and gives the fix of anything missing: [Your machine](lab-ui.md#your-machine).
 
 On macOS and WSL 2, the Lab UI starts the local Docker app if it is installed but stopped. The page opens while Docker starts.
 On Linux, or when Docker needs your attention, follow the instructions under **Your machine**.

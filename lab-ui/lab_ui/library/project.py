@@ -97,13 +97,24 @@ def _read_from(files):
             *([ENV_FILE] if CORE_FILE in files else [])]
 
 
+def _compose():
+    """The version of the Compose that reads the project (compose.compose_version, kept a minute), "" when there is none: a
+    Docker updated while the Lab UI runs reads again what the older one refused ("conflicts with imported resource" before
+    5.0)."""
+    try:
+        return compose.compose_version()
+    except compose.ComposeError:
+        return ""
+
+
 def fingerprint(inputs=None):
-    """Changes when a file the project is read from changes, appears or goes: the core, the root .env, what says which
-    catalogs there are, and for each unit what it was read from, as `inputs` (by default the last gather) found it: its
-    include closure (what it includes, and what that includes) with the .env next to each file (_read_from), its guide,
-    and the folders and files of a playground's seed (`seed_files`: what its deploy, its license and its notes read; a
-    folder changes when an entry comes or goes). The next gather follows them again once one of them changed. It runs at
-    every state poll, so it is a stat of each and nothing else."""
+    """Changes when the Compose that reads the project does (_compose), or when a file it is read from changes, appears or
+    goes: the core, the root .env, what says which catalogs there are, and for each unit what it was read from, as `inputs`
+    (by default the last gather) found it: its include closure (what it includes, and what that includes) with the .env
+    next to each file (_read_from), its guide, and the folders and files of a playground's seed (`seed_files`: what its
+    deploy, its license and its notes read; a folder changes when an entry comes or goes). The next gather follows them
+    again once one of them changed. It runs at every state poll, so it is a stat of each and a version kept a minute,
+    nothing else."""
     inputs = (_cache.get("inputs") if inputs is None else inputs) or {}
     reach = inputs.get("reach") or {}
     files = [CORE_FILE, ENV_FILE, understood.LOCK_FILE, *_catalog_files(), *(inputs.get("seed_files") or ())]
@@ -119,7 +130,7 @@ def fingerprint(inputs=None):
         except OSError:   # not there, or gone since the folders were read: not read either way
             continue
         entries.append((path, info.st_mtime_ns, info.st_size))
-    return hashlib.sha256(repr(sorted(entries)).encode()).hexdigest()[:16]
+    return hashlib.sha256(repr((_compose(), sorted(entries))).encode()).hexdigest()[:16]
 
 
 def _raw(path, skip=(), timeout=None):
@@ -509,13 +520,14 @@ _memo, _memo_lock = {}, threading.Lock()   # what was read of each unit of a cat
 
 
 def _stamp(files, skip, core=False):
-    """What a reading was made from: the size and time of these files, those of the .env next to each (_read_from), the
-    includes left out (`skip`), and with `core`, the core and the root .env, which a reading with the core interpolates. A
-    unit read as written (`--no-interpolate`, one file and what it includes) reads neither; the core as written still
-    reads the root .env (_read_from). Not the environment of the process: `forget()` is for that."""
+    """What a reading was made from: the Compose that made it (_compose), the size and time of these files, those of the
+    .env next to each (_read_from), the includes left out (`skip`), and with `core`, the core and the root .env, which a
+    reading with the core interpolates. A unit read as written (`--no-interpolate`, one file and what it includes) reads
+    neither; the core as written still reads the root .env (_read_from). Not the environment of the process: `forget()`
+    is for that."""
     root = os.fspath(ROOT)
     names = [*([CORE_FILE, ENV_FILE] if core else []), *_read_from(files)]
-    parts = sorted(skip)
+    parts = [_compose(), *sorted(skip)]
     for name in names:
         try:
             info = os.stat(f"{root}/{name}")
@@ -694,6 +706,41 @@ def _guides(ids, stubs):
     return found
 
 
+OUTCOMES = ("works", "fails", "not tried")   # what a result of a playground's record says (paths.RESULTS)
+
+
+def _result(one):
+    """Whether an entry of a playground's record reads as one: the set of versions tried, as {variable: version}, how it went
+    (OUTCOMES) and the day, each a text; the files, the Lab and the run it was had on, when there, too."""
+    return isinstance(one, dict) and isinstance(one.get("versions"), dict) and bool(one["versions"]) \
+        and all(isinstance(key, str) and isinstance(value, str) for key, value in one["versions"].items()) \
+        and one.get("result") in OUTCOMES and isinstance(one.get("date"), str) \
+        and all(isinstance(one[key], str) for key in ("files", "lab", "run") if key in one)
+
+
+def _results(ids, stubs, report):
+    """The record of each playground that has one (paths.RESULTS): its entries, each a set of versions tried and how it went. A
+    stub's is not read. A record that is not JSON, or not {"results": [entry]}, is said to `report(pid, path, message)` and read as
+    none: the playground is then judged on its own `tested`."""
+    found = {}
+    for pid in ids:
+        if paths.unit_file("playground", pid) in stubs:
+            continue
+        path = paths.unit_results("playground", pid)
+        text, why = _read(path)
+        if why == "missing":
+            continue
+        try:
+            entries = json.loads(text)["results"] if why is None else None
+        except (ValueError, KeyError, TypeError):
+            entries = None
+        if not isinstance(entries, list) or not all(map(_result, entries)):
+            report(pid, path, "Cannot be read: a record of results is {\"results\": [{versions, result, date}]}")
+            continue
+        found[pid] = entries
+    return found
+
+
 def _contract(core):
     """What the core says of the level of everything units rely on: {contract, contract_min, seeder_image}. A level
     that is no whole number from 1 is 1, as is one the core does not carry."""
@@ -752,10 +799,18 @@ def gather():
     raw = {path: found["raw"] for path, found in loaded.items() if found["raw"] is not None}
     problems, catalog_problems = _gather_problems(loaded, tiers)
     plain = {file for file in unit_files if file in raw and tiers[file] == "local" and not reach.get(file, {}).get("missing")}
+
+    def report(pid, path, message):   # a file of a playground: the catalog's when the playground is, as above
+        if tiers.get(paths.unit_file("playground", pid)) in JUDGED:
+            catalog_problems.setdefault(resolve.target_of(paths.unit_file("playground", pid))[0], []).append(
+                {"file": path, "display": path.split("/", 3)[3], "message": message})
+        else:
+            problems.append({"file": path, "message": message})
     own_configs = {path: found["own_config"] for path, found in loaded.items() if found.get("own_config") is not None}
     # what a catalog's unit is judged against, and a unit of this machine read alone for its notes
     core, core_error = _core_config() if judged or own_configs else (None, None)
     by_kind = {kind: [found[1] for found in map(paths.unit_of, unit_files) if found and found[0] == kind] for kind in KINDS}
+    results = _results(by_kind["playground"], stubs, report)
     catalogs = registry.inputs()
     return {"raw": raw, "license_usable": _usable(raw),
             "includes": {path: _direct(path, screen) for path in raw},
@@ -763,6 +818,7 @@ def gather():
             "resolved": _resolved(raw, problems, plain),
             "environ": dict(os.environ), "env": _env_values(),
             "guides": _guides(by_kind["playground"], stubs),
+            "results": results,
             "seeds": {pid: _seed_names(pid, tiers.get(paths.unit_file("playground", pid)) in JUDGED)
                       for pid in by_kind["playground"]},
             "uses": {pid: _seed_uses(pid, tiers.get(paths.unit_file("playground", pid)) in JUDGED)
@@ -1111,6 +1167,8 @@ def _playground(uid, inputs, core_names, problems):
             "tags": meta.get("tags") or [], "source": meta.get("source"),
             "duration": meta.get("duration"), "first_start": meta.get("first_start"),
             "requires": meta.get("requires") or {}, "tested": meta.get("tested") or [],
+            # What the workflow Gravitee versions of its catalog found, set by set: what it worked on besides `tested`
+            "results": inputs.get("results", {}).get(uid, []),
             "accounts": _accounts(uid, meta.get("accounts") or [], inputs),
             # Its UIs next to the guide, in order: services, each shown by its first console
             "consoles": meta.get("consoles") or [],

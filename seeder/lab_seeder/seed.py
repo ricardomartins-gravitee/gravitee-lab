@@ -92,7 +92,6 @@ def main():
         require_modules(gamma_modules())
         for module in MODULES:   # what this version cannot do of the seed's files stops it before any change
             getattr(module, "check", lambda: None)()
-        aim_guardrails.preflight()
         am.seed(openfga.seed())
         for module in AFTER_AM:
             module.seed()

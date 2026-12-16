@@ -1867,6 +1867,22 @@ class Hostile(Case):
         self.assertEqual([file for file in asked if "reach" in file], [])
         self.assertEqual(built["addons"]["reach"]["blocked"], {"reasons": ["Reads files outside its folder"]})
 
+    def test_the_record_of_a_playground_comes_with_it_and_one_that_does_not_read_is_a_problem_of_its_catalog(self):
+        entry = {"versions": {"APIM_VERSION": "4.14.8"}, "result": "works", "date": "2026-12-15", "run": "https://example.test/runs/1"}
+
+        def record(text):
+            return lambda case: case.write(".lab/catalogs/fixture/playgrounds/shop/results.json", text)
+        _, built = read(self, more=record(json.dumps({"results": [entry]})))
+        self.assertEqual(built["playgrounds"]["shop"]["results"], [entry])
+        for text in ("{", json.dumps({"results": [{**entry, "result": "passed"}]}), json.dumps([entry]),
+                     json.dumps({"results": [{**entry, "versions": {"APIM_VERSION": 4.14}}]})):
+            with self.subTest(text=text):
+                _, built = read(self, more=record(text))
+                self.assertEqual([(one["display"], one["message"].split(":")[0]) for one in built["catalog_problems"]["fixture"]],
+                                 [("playgrounds/shop/results.json", "Cannot be read")])
+                self.assertEqual((built["playgrounds"]["shop"]["results"], built["problems"]), ([], []),
+                                 "judged on its tested alone, and never the banner")
+
     def test_a_unit_whose_file_is_broken_is_a_problem_of_its_catalog_and_the_rest_load(self):
         def broken(case):
             case.write(".lab/catalogs/fixture/addons/broken/compose.yml", "services: [\n")
@@ -2690,6 +2706,10 @@ class Remembered(Case):
         project.forget()
         self.assertGreater(len(self.reads()), 8)
 
+    def test_another_compose_reads_everything_again(self):
+        self.patch(compose, "compose_version", lambda: "99.0.0")
+        self.assertGreater(len(self.reads()), 8)
+
 
 @unittest.skipUnless(fixtures.have_compose(), "the Docker CLI with Compose 5 or later is not installed")
 class CoreAndRootEnv(Case):
@@ -2783,6 +2803,10 @@ class Fingerprints(Case):
         self.project()
         self.assertTrue(self.changes(lambda: fixtures.install(self, "lab-new")))
         self.assertTrue(self.changes(lambda: shutil.rmtree(self.root / ".lab/catalogs/lab-new")))
+
+    def test_another_compose_changes_it(self):
+        self.project()
+        self.assertTrue(self.changes(lambda: self.patch(compose, "compose_version", lambda: "99.0.0")))
 
     def test_a_staging_folder_is_not_part_of_it(self):
         self.project()

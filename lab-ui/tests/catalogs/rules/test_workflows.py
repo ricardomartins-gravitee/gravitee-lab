@@ -576,7 +576,7 @@ class Passing(unittest.TestCase):
             "publish": {"plan": "Whether this ref may publish, and what to build", "images": "Build and push the images",
                         "release": "The notes and the index"},
             "e2e": {"plan": "Plan the jobs", "e2e": "Try it"},
-            "versions": {"plan": "Plan the jobs", "try": "Try it", "record": "Write the versions that passed"},
+            "versions": {"plan": "Plan the jobs", "try": "Try it", "record": "Write the results"},
         }
         for file, jobs in readers.items():
             workflow = yaml.load(text_of(file), Loader=yaml.BaseLoader)

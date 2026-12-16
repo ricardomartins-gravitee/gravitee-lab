@@ -52,6 +52,9 @@ def at(level):
            for path, data in files.items() if path not in later}
     out[".github/standard.json"] = out[".github/standard.json"].replace(b'"standard": %d' % standard.LEVEL, b'"standard": %d' % level)
     out[".github/workflows/ci.yml"] = out[".github/workflows/ci.yml"].replace(b"timeout-minutes: 15", b"timeout-minutes: 14", 1)
+    if ".github/workflows/versions.yml" in out and level < 25:
+        out[".github/workflows/versions.yml"] = out[".github/workflows/versions.yml"].replace(
+            b"its record holds no result of yet", b"it does not say it was tested with yet", 1)
     if SONAR_WORKFLOW in out and level < 22:
         out[SONAR_WORKFLOW] = out[SONAR_WORKFLOW].replace(b"/coverage/${report##*/}", b"/coverage/python-*.xml", 1)
     if SONAR_WORKFLOW in out and level < 21:
@@ -708,7 +711,8 @@ class Drift(Case):
 
     def test_a_file_a_level_changed_is_behind_below_it_and_edited_by_hand_at_it(self):
         self.assertEqual([(each.code, each.severity, each.path) for each in self.check(at(LEVEL - 1))],
-                         [("SD03", "warning", ".github/workflows/ci.yml"), ("SD03", "warning", SONAR_WORKFLOW)])
+                         [("SD03", "warning", ".github/workflows/ci.yml"),
+                          ("SD03", "warning", ".github/workflows/versions.yml")])
         same = edited(render(), ".github/workflows/ci.yml", lambda text: text.replace("    name: Checks\n", ""))
         self.assertEqual([(each.code, each.severity) for each in self.check(same)], [("SD02", "error")])
 
@@ -1090,7 +1094,7 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         self.assertEqual(self.actions(plan), {".github/workflows/ci.yml": "update", ".github/standard.json": "update",
-                                              SONAR_WORKFLOW: "update"})
+                                              ".github/workflows/versions.yml": "update"})
         self.assertEqual([each["level"] for each in plan["notes"]], [LEVEL])
         self.assertTrue(plan["pending"])
         self.assertEqual((plan["have"], plan["level"]), (LEVEL - 1, LEVEL))
@@ -1121,7 +1125,8 @@ class Upgrading(Case):
         self.assertEqual(text.split("\n")[0], f"Acme Hub is on standard 7. This Lab has standard {LEVEL}.")
         self.assertIn("\nWhat is new in standard 8\n  The catalog's own runs on main", text)
         self.assertTrue(text.endswith(f"\nWill change\n  add      {COVERAGE_ACTION}\n  add      {SONAR_WORKFLOW}\n"
-                                      "  update   .github/standard.json\n  update   .github/workflows/ci.yml"), text)
+                                      "  update   .github/standard.json\n  update   .github/workflows/ci.yml\n"
+                                      "  update   .github/workflows/versions.yml"), text)
         self.assertNotIn("Nothing to upgrade", text)
 
     def test_a_pending_plan_without_write_exits_1_and_says_nothing_was_written(self):
@@ -1136,10 +1141,11 @@ class Upgrading(Case):
         repo = self.repo(files=at(LEVEL - 1))
         plan = self.plan(repo)
         written = standard.upgrade_apply(repo.root, plan)
-        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml", SONAR_WORKFLOW])
+        self.assertEqual(written, [".github/standard.json", ".github/workflows/ci.yml", ".github/workflows/versions.yml"])
         self.assertEqual(standard.marker_level((repo.root / ".catalog/standard.mk").read_text(), ".catalog/standard.mk"), LEVEL - 1)   # no byte changed
         self.assertEqual((repo.root / ".github/workflows/ci.yml").read_bytes(), render()[".github/workflows/ci.yml"])
-        self.assertEqual((repo.root / SONAR_WORKFLOW).read_bytes(), render()[SONAR_WORKFLOW])
+        self.assertEqual((repo.root / ".github/workflows/versions.yml").read_bytes(),
+                         render(**EVERYTHING)[".github/workflows/versions.yml"])
         self.assertEqual(standard.drift(FolderTree(repo.root)), [])
         again = self.plan(repo)
         self.assertEqual((again["pending"], self.actions(again)), (False, {}))

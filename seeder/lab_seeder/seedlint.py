@@ -86,7 +86,7 @@ Problem = namedtuple("Problem", "check path line message")
 Report = namedtuple("Report", "problems playgrounds files")   # the playgrounds that have a seed, the seed files read
 TITLES = {"variable": "Seed variable", "read": "Seed file", "parse": "Seed file",
           "environment": "Seed environment", "playground": "Seed service", "studio": "Seed studio",
-          "fields": "Seed fields", "agent": "Seed agent"}
+          "fields": "Seed fields", "agent": "Seed agent", "guardrail": "Seed guardrail"}
 
 
 class Unreadable(common.SeedError):
@@ -822,7 +822,7 @@ def _domain_findings(path, folder, spec, out):
             aim_guardrails.definition(spec, str(path.name))
         # malformed seed fields are findings, never a crash
         except Exception as e:  # noqa: BLE001
-            out.append(Problem("fields", str(path), 0, _short(_flat(e))))
+            out.append(Problem("guardrail", str(path), 0, _short(_flat(e))))
 
 
 def _environment_cross_checks(folder, environment, unread, out):

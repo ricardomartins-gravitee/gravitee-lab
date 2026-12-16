@@ -1,5 +1,5 @@
 """The versions of Gravitee a playground is tried on, so that what it says it was tested with (`x-gravitee.tested`) follows
-Gravitee's releases, and the record of what passed. The catalogs' workflow *Gravitee versions* runs it every night, through
+Gravitee's releases, and the sets it keeps there. The catalogs' workflow *Gravitee versions* runs it every night, through
 `catalog.py ci versions-plan` and `versions-record`: the plan here, a run of each set (`server.py --e2e ITEM --versions JSON`),
 then the record.
 
@@ -8,12 +8,15 @@ registries; a minor version of Gravitee (4.13) is a line. Only the images of Gra
 image comes from Gravitee's registry): another version in a set is carried over as it is. What it is tried on is, for each of the
 MINORS newest lines that every image a followed variable starts publishes (`images.tags`), the newest release of that line, and
 the newest pre-release of a line that has no release yet, above every release. A line below what its `requires.images` asks is
-left out, and so is a set that is not newer than the one it has for that line.
+left out, and so is a set that is not newer than the one it has for that line. Its own sets of releases are tried again whenever
+its files or the Lab change, and no set is tried twice on the same files and Lab (`plan`, `known`).
 
-What passes replaces the set of its line, or adds one. A line that falls out of the MINORS newest goes, and so does a pre-release
-once a release of its line is there. A set of a build that is no version (amp-demo-latest), and a registry that is not Docker
-Hub's, are the playground's own: never tried here, never touched. The sets are written with the builds first, then the
-pre-releases, then the releases oldest first: the last set is the one a Start offers to switch to (`layers.untested`), a release."""
+What passes replaces the set of its line in `tested`, or adds one, and a set that fails goes from it: `tested` holds the newest set
+each line works on, which a pull request tries again. Every set tried, working or not, is in the playground's record (`results.json`,
+written by `catalogs/ci/versions.py`), and stays there. A line that falls out of the MINORS newest goes from `tested`, and so does a
+pre-release once a release of its line is there. A set of a build that is no version (amp-demo-latest), and a registry that is not
+Docker Hub's, are the playground's own: never tried here, never touched. The sets are written with the builds first, then the
+pre-releases, then the releases oldest first."""
 
 import json
 import re
@@ -124,17 +127,6 @@ def _newer(versions, than, keys):
     return [order(versions[key]) for key in keys] > [order(than[key]) for key in keys]
 
 
-def _common_versions(keys, tags):
-    """The newest releases on each shared minor line, plus a pre-release when every image is on that line."""
-    lines = {key: newest(tags(key)) for key in keys}
-    common = set.intersection(*(set(releases) for releases, _ in lines.values()))
-    chosen = [{key: lines[key][0][line] for key in keys} for line in sorted(common)[-MINORS:]]
-    pres = [lines[key][1] for key in keys]
-    if all(pres) and len({pre[0][:2] for pre in pres}) == 1:
-        chosen.append(dict(zip(keys, pres)))
-    return chosen
-
-
 def candidates(unit, tags, follow=None):
     """The sets of versions to try a playground on: [{variable: version}], oldest first. `tags(variable)` gives the tag names of
     the image a version variable says; `follow`, the variables of Gravitee's images (None: every one)."""
@@ -144,9 +136,20 @@ def candidates(unit, tags, follow=None):
     asked = (unit.get("requires") or {}).get("images") or {}
     if any(key in asked and not _numbered(asked[key]) for key in keys):
         return []   # it asks a build of its own: only that build runs it
-    chosen = _common_versions(keys, tags)
+    lines = {key: newest(tags(key)) for key in keys}
+    common = set.intersection(*(set(releases) for releases, _ in lines.values()))
+    chosen = [{key: lines[key][0][line] for key in keys} for line in sorted(common)[-MINORS:]]
+    pres = [lines[key][1] for key in keys]
+    if all(pres) and len({pre[0][:2] for pre in pres}) == 1:
+        chosen.append(dict(zip(keys, pres)))
     numeric = _numeric(unit, set(keys))
-    have = _tested_release_lines(numeric, keys)
+    have = {}
+    for found in numeric:
+        versions = _versions(found, set(keys))
+        if all(key in versions for key in keys):
+            line = _line_of(versions, keys)
+            if line not in have or _newer(versions, have[line], keys):
+                have[line] = versions
     latest = numeric[-1] if numeric else {}
     carried = {key: str(value) for key, value in latest.items()
                if key not in keys and key[:-len("_REGISTRY")] + "_VERSION" not in keys}
@@ -160,18 +163,6 @@ def candidates(unit, tags, follow=None):
             continue
         sets.append({**{key: written(version) for key, version in versions.items()}, **extra, **carried})
     return sets
-
-
-def _tested_release_lines(numeric, keys):
-    have = {}
-    for found in numeric:
-        versions = _versions(found, set(keys))
-        if not all(key in versions for key in keys):
-            continue
-        line = _line_of(versions, keys)
-        if line not in have or _newer(versions, have[line], keys):
-            have[line] = versions
-    return have
 
 
 def followed(built):
@@ -188,13 +179,15 @@ def said(unit, versions, follow=None):
     return ", ".join(f"{key} {value}" for key, value in versions.items() if VERSION_KEY.fullmatch(key) and key in keys)
 
 
-def plan(built, ns=None, tags=None, warn=None, night=0, failed=None):
-    """The jobs of a night: [{item, versions (a JSON object as text), name}] for each shared playground of the catalog `ns`
-    (every catalog when None) and each set it is to be tried on, MAX_JOBS at most: the playgrounds are taken in turn from the
-    one `night` (a day's number) points at, so that one whose sets keep failing never takes the place of the others for good.
-    `tags(built, variable, registry)` lists the tags of a version variable, those each image it starts has (`images.tags`). A
-    playground whose tags cannot be read is said to `warn(sentence)` and left for the next night. `failed(uid, said)` is true of
-    a set that failed on the files the playground has now: it is not tried again until they change."""
+def plan(built, ns=None, tags=None, warn=None, night=0, known=None):
+    """The jobs of a run: [{item, versions (a JSON object as text), name}] for each shared playground of the catalog `ns` (every
+    catalog when None) and each set it is to be tried on, MAX_JOBS at most: the playgrounds are taken in turn from the one `night`
+    (a day's number) points at, so that one whose sets keep failing never takes the place of the others for good. A playground is
+    tried on the newest releases it has no set for (candidates), then on its sets of releases (`tested`), so that what it says
+    it works on is tried again on the files it has now. `tags(built, variable, registry)` lists the tags of a version variable,
+    those each image it starts has (`images.tags`). A playground whose tags cannot be read is said to `warn(sentence)` and left
+    for the next run. `known(uid, versions)` is true of a set its record holds a result of on the files the playground has now
+    and the Lab that runs: it is not tried again until either changes."""
     tags = tags or (lambda project, key, registry: [tag["name"] for tag in images.tags(project, key, registry)])
     follow = followed(built)
     jobs = []
@@ -202,45 +195,51 @@ def plan(built, ns=None, tags=None, warn=None, night=0, failed=None):
               if not paths.personal(uid) and (ns is None or unit.get("catalog") == ns)]
     turn = night % len(shared) if shared else 0
     for uid, unit in shared[turn:] + shared[:turn]:
-        found = _night_candidates(built, unit, tags, follow, warn)
+        hub = registries(unit, variables(unit, follow))
+
+        def listed(key, hub=hub):
+            return tags(built, key, hub.get(key[:-len("_VERSION")] + "_REGISTRY", "graviteeio"))
+        try:
+            found = candidates(unit, listed, follow)
+        except (OSError, ValueError, LookupError, RuntimeError) as error:
+            if warn:
+                warn(f"{unit['name']}: its versions could not be read ({' '.join(str(error).split())[:120]}): next night")
+            found = []
+        found += [{key: str(value) for key, value in tested.items()} for tested in _numeric(unit, follow)]
+        planned = set()
         for versions in found:
-            label = said(unit, versions, follow)
-            if failed and failed(uid, label):
+            text = json.dumps(versions, sort_keys=True)
+            if text in planned or (known and known(uid, versions)):
                 continue
-            jobs.append({"item": f"playground:{uid}", "versions": json.dumps(versions, sort_keys=True),
-                         "name": f"{unit['name']} on {label}"})
+            planned.add(text)
+            jobs.append({"item": f"playground:{uid}", "versions": text, "name": f"{unit['name']} on {said(unit, versions, follow)}"})
     if len(jobs) > MAX_JOBS and warn:
         warn(f"{len(jobs)} sets to try: {MAX_JOBS} tonight, the rest the next nights")
     return jobs[:MAX_JOBS]
-
-
-def _night_candidates(built, unit, tags, follow, warn):
-    hub = registries(unit, variables(unit, follow))
-
-    def listed(key, hub=hub):
-        return tags(built, key, hub.get(key[:-len("_VERSION")] + "_REGISTRY", "graviteeio"))
-    try:
-        return candidates(unit, listed, follow)
-    except (OSError, ValueError, LookupError, RuntimeError) as error:
-        if warn:
-            warn(f"{unit['name']}: its versions could not be read ({' '.join(str(error).split())[:120]}): next night")
-        return []
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The record
 # ---------------------------------------------------------------------------------------------------------------------
 
-def merged(sets, passed, keys=None):
-    """The sets a playground says it was tested with once `passed` (sets that a run tried well) are in: a passed set replaces
-    the set of its line when it is newer, a line out of the MINORS newest goes, and so does a pre-release whose line has a
-    release. `keys`, the variables a set is judged on, in order (`variables`; those of the first set by default). A set that
-    says only some of them (an older set, before the playground used Access Management) stays under its own line until a set
-    that says them all is there for that line. The builds come first as they were, then the pre-releases, then the releases
-    oldest first."""
+def merged(sets, passed, keys=None, failed=()):
+    """The sets a playground says it was tested with (`tested`: the newest it works on of each line, which a pull request tries
+    again) once `passed` (sets that a run tried well, every one its record says works) are in: a passed set replaces the set of its
+    line when it is newer, a set `failed` names (those its record says fail now) goes, a line out of the MINORS newest goes, and so
+    does a pre-release whose line has a release. Every set it worked on stays in its record, whatever is kept here. A set of `tested`
+    that neither `passed` nor `failed` names is one a person wrote, not one a run found: it stays as it is, in its place among the
+    others. `keys`, the variables a set is judged on, in order (`variables`; those of the first set by default). A set that says
+    only some of them (an older set, before the playground used Access Management) stays under its own line until a set that says
+    them all is there for that line. The builds come first as they were, then the pre-releases, then the releases oldest first."""
     follow = set(keys) if keys else None
+    bad = [_versions(found, follow) for found in failed]
+    ran = bad + [_versions(found, follow) for found in passed]
     builds = [found for found in sets if found and not _versions(found, follow)]
-    numbered = [found for found in [*sets, *passed] if found and _versions(found, follow)]
+    own = [found for found in sets if found and _versions(found, follow) and _versions(found, follow) not in ran]
+    numbered = [found for found in [*sets, *passed] if found and _versions(found, follow) and _versions(found, follow) in ran
+                and _versions(found, follow) not in bad]
+    if own:
+        return [*builds, *_placed(merged([], numbered, keys) if numbered else [], own, keys, follow)]
     if not numbered:
         return builds
     keys = keys or [key for key in numbered[0] if VERSION_KEY.fullmatch(key)]
@@ -268,11 +267,23 @@ def merged(sets, passed, keys=None):
     return [*builds, *(found for line in pres for found in of(line, True)), *(found for line in releases for found in of(line, False))]
 
 
-TESTED = re.compile(r"^ {2}tested:[^\n]*\n(?:(?: {4}[^\n]*|[ \t]*)\n)*", re.M)
-TESTED_HEADER = re.compile(r" {2}tested:[ \t]*(?:#.*)?")
-TESTED_ENTRY = re.compile(r" {4}[- ] [A-Z][A-Z0-9_]*: .*")
-TESTED_COMMENT = re.compile(r" {4}#.*")
-KEY = re.compile(r"^ {2}[A-Za-z_][A-Za-z0-9_-]*:", re.M)
+def _placed(sets, own, keys, follow):
+    """The sets `merged` keeps with those a person wrote (`own`) each put among them by its version: the pre-releases first, then
+    the releases oldest first."""
+    def rank(found):
+        versions = _versions(found, follow)
+        key = next((key for key in keys or [] if key in versions), None) or next(iter(versions))
+        return versions[key][1] is None, order(versions[key])
+    builds = [found for found in sets if not _versions(found, follow)]
+    numbered = [found for found in sets if _versions(found, follow)]
+    for found in own:
+        place = next((index for index, kept in enumerate(numbered) if rank(kept) > rank(found)), len(numbered))
+        numbered.insert(place, found)
+    return [*builds, *numbered]
+
+
+TESTED = re.compile(r"^  tested:[^\n]*\n(?:(?:    [^\n]*|[ \t]*)\n)*", re.M)
+KEY = re.compile(r"^  [A-Za-z_][A-Za-z0-9_-]*:", re.M)
 
 
 def _ordered(found, order=()):
@@ -303,13 +314,6 @@ def _block(sets, order=()):
     return "\n".join(lines) + "\n"
 
 
-def _tested_block(block):
-    """Validate each line of the indentation-sensitive tested block captured by TESTED."""
-    header, *lines = block.split("\n")
-    return TESTED_HEADER.fullmatch(header) is not None and all(
-        not line.strip(" \t") or TESTED_ENTRY.fullmatch(line) or TESTED_COMMENT.fullmatch(line) for line in lines)
-
-
 def write(text, sets):
     """The compose file of a playground (`text`) with `tested` saying `sets`: the block replaced where it is, or put after
     `requires`, at the end of `x-gravitee`. ValueError for a file this does not write the way a person would read it: line ends
@@ -324,29 +328,24 @@ def write(text, sets):
     end = re.search(r"^[^\s#]", text[start.end():], re.M)
     end = start.end() + end.start() if end else len(text)
     body = text[start.end():end]
-    if not re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)* {2}[A-Za-z_]", body):
+    if not re.match(r"(?:[ \t]*(?:#[^\n]*)?\n)*  [A-Za-z_]", body):
         raise ValueError("the keys of its x-gravitee are not indented by two spaces")
     if not body.endswith("\n"):
         body += "\n"
-    body = _tested_lines(body, sets)
-    return text[:start.end()] + body + text[end:]
-
-
-def _tested_lines(body, sets):
     found = TESTED.search(body)
     if found:
         block = found.group(0)
-        if re.match(r"[ \t]*-", body[found.end():]) or not _tested_block(block):
+        if re.match(r"[ \t]*-", body[found.end():]) or not re.fullmatch(r"  tested:[ \t]*(?:#[^\n]*)?\n(?:    [- ] [A-Z][A-Z0-9_]*: [^\n]*\n|[ \t]*\n|    #[^\n]*\n)*", block):
             raise ValueError("its tested is not a list of sets indented under its key")
-        order = list(dict.fromkeys(re.findall(r"^ {4}[ -] ([A-Z][A-Z0-9_]*):", block, re.M)))
+        order = list(dict.fromkeys(re.findall(r"^    [ -] ([A-Z][A-Z0-9_]*):", block, re.M)))
         trailing = block[len(block.rstrip("\n")) + 1:] if block.endswith("\n\n") else ""
         body = body[:found.start()] + _block(sets, order) + trailing + body[found.end():]
     else:
-        if re.search(r"^ {2}tested:", body, re.M):
+        if re.search(r"^  tested:", body, re.M):
             raise ValueError("its tested is not a list of sets indented under its key")
         keys = list(KEY.finditer(body))
         after = next((key for key in keys if key.group(0) == "  requires:"), None)
         place = next((key.start() for key in keys if after and key.start() > after.start()), None)
         place = place if place is not None else len(body.rstrip("\n")) + 1
         body = body[:place] + _block(sets) + body[place:]
-    return body
+    return text[:start.end()] + body + text[end:]
