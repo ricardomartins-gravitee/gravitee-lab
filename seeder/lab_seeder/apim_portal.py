@@ -48,7 +48,8 @@ listing's pages; the platform deletes them with their API.
 
 The platform makes an empty APIs folder in the top bar of an environment, and the Automation API refuses a portal with a path
 that an item it did not make holds. Before it makes the portal, the seed removes an empty folder at one of its paths; any other
-item there stops the seed.
+item there stops the seed. A platform with no default portal yet answers 404 to that list: there is no folder to remove, and
+the portal is made next.
 
 A hrid held by an object the seed did not create stops the seed: it never changes it. What it created is recorded, with the
 environment and the hrid, and a second run changes nothing.
@@ -554,7 +555,14 @@ class Portals:
         what = f"Portal {hrid} in {env}"
         if self.ask(what, self.automation, "GET", f"{self.auto(env)}/portals/{hrid}", passed=(404,)).status_code != 404:
             return
-        tree = self.navigation(env)
+        try:
+            tree = self.navigation(env)
+        except HttpError as error:
+            # 4.14 lists the top bar of the default portal. Until this seed makes that portal, the list is a 404 and there is
+            # nothing to remove. Any other refusal still stops the seed.
+            if error.status == 404 and "Default portal of environment" in reason(error.body or ""):
+                return
+            raise
         for where in [path for path in folder.titles if path.count("/") == 1]:
             taken = next((item for item in tree.items.values() if not item.get("parentId") and normal(item.get("title")) == where), None)
             if not taken:
