@@ -1393,6 +1393,27 @@ class Occupied(Portals):
             self.run_seed()
         self.assertIn("default", self.world.items["mallard"])
 
+    def test_a_missing_default_portal_is_an_empty_top_bar(self):
+        """4.14 answers 404 until a default portal exists. The seed makes the portal next, and the listing still runs."""
+        nav = ("GET", re.compile(V2 + "/[^/]+/portal-navigation-items"))
+
+        def listed(call):
+            env = self.world.env(call)
+            if not any(key[0] == env and key[1] == "portal" and key[2] is None for key in self.world.store):
+                return 404, {"httpStatus": 404, "message": f"Default portal of environment [ {env} ] not found",
+                             "parameters": {"id": env}, "details": []}
+            return 200, {"items": copy.deepcopy(list(self.world.items[env].values()))}
+
+        self.platform.add({nav: self.world.known(listed)})
+        self.assertIn(("PUT", f"{AUTO}/mallard/portals"), self.run_seed())
+        self.assertIn("portal", [x["kind"] for x in common.created()])
+
+    def test_another_navigation_404_still_stops_the_seed(self):
+        nav = ("GET", re.compile(V2 + "/[^/]+/portal-navigation-items"))
+        self.platform.add({nav: lambda call: (404, {"httpStatus": 404, "message": "Portal navigation item not found"})})
+        with self.assertRaisesRegex(SeedError, "^Navigation of mallard: HTTP 404"):
+            self.run_seed()
+
     def test_a_portal_that_is_there_is_never_cleared(self):
         self._seeded()
         self.made("Guides")
